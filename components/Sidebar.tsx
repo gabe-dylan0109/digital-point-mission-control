@@ -1,0 +1,105 @@
+'use client';
+
+import type { User, ViewId } from '../lib/types';
+import { isExecutive } from '../lib/data';
+import {
+  LayoutGrid, Package, Calendar, MessageSquare, Lock, Sun, LogOut
+} from 'lucide-react';
+import Logo from './Logo';
+
+interface SidebarProps {
+  currentView: ViewId;
+  setCurrentView: (v: ViewId) => void;
+  currentUser: User;
+  dark: boolean;
+  onToggleTheme: () => void;
+  onLogout: () => void;
+  onProfileClick: () => void;
+}
+
+const NAV_ITEMS: { id: ViewId; label: string; icon: React.ElementType; execOnly?: boolean }[] = [
+  { id: 'board', label: 'Mission Board', icon: LayoutGrid },
+  { id: 'armory', label: 'The Armory', icon: Package },
+  { id: 'timeline', label: 'Timeline / Calendar', icon: Calendar },
+  { id: 'messages', label: 'Messages', icon: MessageSquare },
+  { id: 'vault', label: 'Executive Vault', icon: Lock, execOnly: true },
+];
+
+export default function Sidebar({
+  currentView, setCurrentView, currentUser, dark, onToggleTheme, onLogout, onProfileClick
+}: SidebarProps) {
+  const exec = isExecutive(currentUser);
+  const t = {
+    bg: dark ? 'bg-[#0f0f0f] border-zinc-800' : 'bg-[#fcfcfc] border-zinc-200',
+    text: dark ? 'text-zinc-300' : 'text-zinc-600',
+    active: dark ? 'bg-zinc-800 text-white' : 'bg-zinc-200 text-zinc-900',
+    hover: dark ? 'hover:bg-zinc-800/60' : 'hover:bg-zinc-100',
+    sub: dark ? 'text-zinc-500' : 'text-zinc-400',
+    profile: dark ? 'border-zinc-800' : 'border-zinc-200',
+  };
+
+  return (
+    <nav className={`w-64 border-r flex flex-col p-4 shrink-0 ${t.bg}`}>
+      <div className="flex items-center justify-center gap-2.5 mb-4 px-6">
+        <Logo dark={dark} size="h-24" />
+      </div>
+      <p className={`text-[9px] tracking-[0.2em] uppercase mb-4 px-6 ${t.sub}`}>Mission Control</p>
+
+      <div className="space-y-0.5 flex-1 -mt-2">
+        {NAV_ITEMS.filter(item => !item.execOnly || exec).map(item => (
+          <button
+            key={item.id}
+            onClick={() => setCurrentView(item.id)}
+            className={`flex items-center gap-3 w-full px-3 py-2 rounded-lg text-sm transition-colors ${
+              currentView === item.id ? t.active : `${t.text} ${t.hover}`
+            }`}
+          >
+            <item.icon size={16} />
+            {item.label}
+          </button>
+        ))}
+      </div>
+
+      <div className={`mt-auto pt-3 border-t space-y-2 ${t.profile}`}>
+        <button
+          onClick={onToggleTheme}
+          className={`flex items-center gap-3 w-full px-3 py-2 rounded-lg text-sm ${t.text} ${t.hover} transition-colors`}
+        >
+          <Sun size={16} />
+          Light mode
+        </button>
+
+        <div
+          onClick={onProfileClick}
+          className={`flex items-center gap-3 p-2 rounded-lg cursor-pointer ${t.hover} transition-colors`}
+        >
+          <img
+            src={`/headshots/${currentUser.name}.png`}
+            alt={currentUser.name}
+            className="w-9 h-9 rounded-full object-cover shrink-0"
+            onError={(e) => {
+              const target = e.currentTarget as HTMLImageElement;
+              target.src = `/headshots/${currentUser.name}.jpeg`;
+            }}
+          />
+          <div className="flex-1 min-w-0">
+            <div className={`text-sm font-semibold truncate ${dark ? 'text-white' : 'text-zinc-900'}`}>
+              {currentUser.name}
+              {currentUser.isDeptHead && (
+                <span className="text-cyan-400 text-[10px] ml-1">— DEPT HEAD</span>
+              )}
+            </div>
+            <div className={`text-[10px] truncate ${t.sub}`}>{currentUser.role}</div>
+          </div>
+          <button
+            onClick={(e) => { e.stopPropagation(); onLogout(); }}
+            className={`p-1 ${t.sub} hover:text-red-400 transition-colors`}
+            aria-label="Logout"
+          >
+            <LogOut size={14} />
+          </button>
+        </div>
+      </div>
+    </nav>
+  );
+}

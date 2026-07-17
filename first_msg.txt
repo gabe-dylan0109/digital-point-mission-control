@@ -1,0 +1,141 @@
+<USER_REQUEST>
+<directive>
+Fix the Comms Terminal UI/UX bugs in `app/page.tsx`: 
+1. Fix the double-message glitch by rewriting the message submission state update to be strictly immutable.
+2. Fix the view-bleeding glitch (ghost bubbles in the Compose view) by replacing nested ternaries with strict `&&` conditional blocks.
+3. Add iOS-style demarcating borders to the Compose contact list.
+</directive>
+
+<implementation_steps>
+[ STEP 1: FIX THE GHOST BUBBLES & DEMARCATION LINES ]
+1. Locate the DRAWER BODY inside the Comms Terminal. We are replacing the confusing nested ternary logic with three strict, independent conditions so the views can never overlap.
+2. Update the Drawer Body to look exactly like this:
+   ```tsx
+   <div className="flex-1 overflow-y-auto p-4 flex flex-col gap-1">
+     
+     {/* VIEW 1: COMPOSE (NEW CHAT) */}
+     {isComposing && (
+       dk.filter(member => member.id !== user?.id).map(member => (
+         <div 
+           key={member.id} 
+           onClick={() => {
+             const existingThread = activeUserChats.find(t => t.userId === member.id);
+             if (!existingThread) {
+               const newThread = { userId: member.id, name: member.name.split(' — ')[0], unread: 0, messages: [] };
+               setGlobalChats(prev => ({ ...prev, [user!.id]: [newThread, ...(prev[user!.id] || [])] }));
+             }
+             setActiveThreadId(member.id);
+             setIsComposing(false);
+           }}
+           className="flex items-center gap-4 p-3 border-b border-zinc-200 dark:border-zinc-800/60 cursor-pointer hover:bg-black/5 dark:hover:bg-white/5 transition-colors last:border-b-0"
+         >
+           <div className="w-10 h-10 rounded-full bg-gradient-to-br from-zinc-200 to-zinc-300 dark:from-zinc-800 dark:to-zinc-900 flex items-center justify-center text-xs font-bold shadow-inner">
+             {member.initials}
+           </div>
+           <span className="text-sm font-medium text-black dark:text-white">{member.name.split(' — ')[0]}</span>
+         </div>
+       ))
+     )}
+
+     {/* VIEW 2: RECENT CHATS LIST */}
+     {!isComposing && !activeThreadId && (
+       activeUserChats.map(chat => (
+         <div 
+           key={chat.userId} 
+           onClick={() => {
+             setActiveThreadId(chat.userId);
+             setGlobalChats(prev => {
+               const next = { ...prev };
+               const myChats = [...(next[user!.id] || [])];
+               const idx = myChats.findIndex(t => t.userId === chat.userId);
+               if (idx >= 0) myChats[idx] = { ...myChats[idx], unread: 0 };
+               next[user!.id] = myChats;
+               return next;
+             });
+           }}
+           className="p-4 mx-2 rounded-2xl cursor-pointer hover:bg-black/5 dark:hover:bg-white/5 transition-all duration-300 flex justify-between items-center group"
+         >
+           {/* ... Keep your existing Recent Chat list UI here ... */}
+         </div>
+       ))
+     )}
+
+     {/* VIEW 3: THREAD (MESSAGE BUBBLES) */}
+     {!isComposing && activeThreadId && (
+       activeUserChats.find(c => c.userId === activeThreadId)?.messages.map(msg => (
+         // ... Keep your existing iMessage bubble UI here ...
+       ))
+     )}
+   </div>
+[ STEP 2: HIDE INPUT WHEN COMPOSING ]
+
+Locate the Input Area (<div className="p-4 bg-transparent mb-2">) at the bottom of the drawer.
+
+Update its conditional wrapper to ensure it strictly hides during compose mode:
+
+TypeScript
+{!isComposing && activeThreadId && (
+  <div className="p-4 bg-transparent mb-2">
+    {/* ... existing form ... */}
+  </div>
+)}
+[ STEP 3: FIX THE DOUBLE MESSAGE STATE BUG ]
+
+Locate the onSubmit handler in the Input Area form.
+
+Replace the entire setGlobalChats block with this strictly immutable logic:
+
+TypeScript
+setGlobalChats(prev => {
+  const next = { ...prev };
+  const me = user.id;
+  const them = activeThreadId;
+
+  // Strict array copies to prevent reference mutation
+  const myChats = [...(next[me] || [])];
+  const theirChats = me === them ? myChats : [...(next[them] || [])];
+
+  const msgId = Date.now().toString();
+  const msgForMe = { id: msgId + '-me', senderId: 'me', text: newMessageText, timestamp };
+  const msgForThem = { id: msgId + '-them', senderId: me, text: newMessageText, timestamp };
+
+  // 1. Update Sender Inbox
+  const myIdx = myChats.findIndex(t => t.userId === them);
+  if (myIdx >= 0) {
+    myChats[myIdx] = { ...myChats[myIdx], messages: [...myChats[myIdx].messages, msgForMe] };
+  } else {
+    const themName = dk.find(m => m.id === them)?.name.split(' — ')[0] || them;
+    myChats.unshift({ userId: them, name: themName, unread: 0, messages: [msgForMe] });
+  }
+  next[me] = myChats;
+
+  // 2. Update Recipient Inbox (Skip if messaging self)
+  if (me !== them) {
+    const theirIdx = theirChats.findIndex(t => t.userId === me);
+    if (theirIdx >= 0) {
+      theirChats[theirIdx] = { ...theirChats[theirIdx], unread: theirChats[theirIdx].unread + 1, messages: [...theirChats[theirIdx].messages, msgForThem] };
+    } else {
+      const myName = dk.find(m => m.id === me)?.name.split(' — ')[0] || me;
+      theirChats.unshift({ userId: me, name: myName, unread: 1, messages: [msgForThem] });
+    }
+    next[them] = theirChats;
+  }
+
+  return next;
+});
+</implementation_steps>
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-07-15T04:35:43Z.
+
+The user's current state is as follows:
+Active Document: c:\Users\afriy\Desktop\dyl\infosec\Digital Point\overhaul\Digital point ERP 2\mission-control\app\page.tsx (LANGUAGE_TSX)
+Cursor is on line: 2243
+Other open documents:
+- c:\Users\afriy\Desktop\dyl\infosec\Digital Point\overhaul\Digital point ERP 2\mission-control\app\page.tsx (LANGUAGE_TSX)
+Running terminal commands:
+- npm run dev (in c:\Users\afriy\Desktop\dyl\infosec\Digital Point\overhaul\Digital point ERP 2\mission-control, running for 8m39s)
+</ADDITIONAL_METADATA>
+<USER_SETTINGS_CHANGE>
+The user changed setting `Model Selection` from None to Gemini 3.1 Pro (High). No need to comment on this change if the user doesn't ask about it. If reporting what model you are, please use a human readable name instead of the exact string.
+</USER_SETTINGS_CHANGE>

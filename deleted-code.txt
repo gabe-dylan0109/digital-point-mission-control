@@ -1,0 +1,870 @@
+          <section key={col.key} className="flex-1 min-w-0">
+            <header className="flex items-center justify-between mb-3 px-1">
+              <div className="flex items-center gap-2">
+                <col.icon size={14} className={t.muted} />
+                <h3 className="text-sm font-semibold">{col.label}</h3>
+                <span className={`font-mono text-[11px] ${t.faint}`}>{colTasks.length}</span>
+              </div>
+              {user.tier === TIER.EXECUTIVE && col.key === 'backlog' && (
+                <button onClick={onAddTask} className={`text-xs font-medium ${t.muted} hover:text-indigo-500`}>+ New Task</button>
+              )}
+            </header>
+            <div className="grid gap-2.5">
+              {colTasks.map((task) => <TaskCard key={task.id} dk={dk} t={t} task={task} onTaskClick={onTaskClick} />)}
+            </div>
+          </section>
+        );
+      })}
+    </div>
+  );
+}
+
+function AssigneeSelector({ dk, t, user, assigneeId, onChange, isExecBoard }: any) {
+  const availableAssignees = useMemo(() => {
+    const allUsers = Object.values(USERS);
+    if (isExecBoard) return allUsers.filter(member => member.tier === TIER.EXECUTIVE);
+    if (user.tier === TIER.EXECUTIVE) return allUsers;
+    return allUsers.filter(member => member.department === user.department);
+  }, [user, isExecBoard]);
+  return (
+    <select
+      value={assigneeId}
+      onChange={(e) => onChange(e.target.value)}
+      className={`w-full rounded-xl border px-3.5 py-2 text-sm outline-none transition-colors ${t.input}`}
+    >
+      {availableAssignees.map((u) => (
+        <option key={u.id} value={u.id}>{u.name} — {u.role}</option>
+      ))}
+    </select>
+  );
+}
+
+function TaskDrawer({ dk, t, task, onClose, onPatch, onDelete, user, isExecBoard }) {
+  const descRef = useRef(null);
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [draftTask, setDraftTask] = useState(task);
+
+  useEffect(() => {
+    setDraftTask(task);
+  }, [task]);
+
+  const hasAccess = user.tier === TIER.EXECUTIVE || task.department === user.department;
+
+  if (!hasAccess) {
+    return (
+      <>
+        <div className="fixed inset-0 z-40 bg-black/40 backdrop-blur-[2px]" onClick={onClose} />
+        <aside className={`fixed right-0 top-0 z-50 h-full w-full max-w-lg overflow-y-auto border-l shadow-2xl flex flex-col justify-center p-8 ${t.surface} ${t.border}`}>
+          <div className="p-8 text-center border border-red-900 bg-red-950/20 text-red-500 rounded-xl">
+            <h3 className="font-bold uppercase tracking-widest">Access Denied</h3>
+            <p className="text-xs mt-2">You do not have permission to view tasks in the {task.department} department.</p>
+            <button onClick={onClose} className="mt-4 underline text-xs hover:text-red-400 transition-colors">Return to Board</button>
+          </div>
+        </aside>
+      </>
+    );
+  }
+
+  return (
+    <>
+      <div className="fixed inset-0 z-40 bg-black/40 backdrop-blur-[2px]" onClick={onClose} />
+      <aside className={`fixed right-0 top-0 z-50 h-full w-full max-w-lg overflow-y-auto border-l shadow-2xl ${t.surface} ${t.border}`}>
+        <header className={`sticky top-0 flex items-center gap-3 border-b px-5 py-4 backdrop-blur ${t.border} ${dk ? 'bg-zinc-900/85' : 'bg-white/85'}`}>
+          <span className={`font-mono text-xs ${t.faint}`}>{task.id}</span>
+          
+          {/* Gate: Only Executives can see/click Delete */}
+          {user.tier === TIER.EXECUTIVE && (
+            <div className="ml-auto">
+
+              {!showDeleteConfirm ? (
+
+                <button 
+
+                  onClick={() => setShowDeleteConfirm(true)} 
+
+                  className="text-xs font-bold text-zinc-500 hover:text-white transition-colors uppercase tracking-wider"
+
+                >
+
+                  Delete Task
+
+                </button>
+
+              ) : (
+
+                <div className="flex items-center gap-3 p-3 rounded-lg border border-zinc-700 bg-zinc-900/50">
+
+                  <span className="text-xs font-bold text-white uppercase tracking-wider">Confirm Purge?</span>
+
+                  <div className="flex gap-2 ml-auto">
+
+                    <button 
+
+                      onClick={() => setShowDeleteConfirm(false)} 
+
+                      className="px-3 py-1.5 text-xs font-bold text-zinc-400 hover:text-white transition-colors"
+
+                    >
+
+                      Cancel
+
+                    </button>
+
+                    <button 
+
+                      onClick={onDelete} 
+
+                      className="px-3 py-1.5 text-xs font-bold bg-white text-black rounded uppercase tracking-wider hover:bg-zinc-200 transition-colors"
+
+                    >
+
+                      Destroy
+
+                    </button>
+
+                  </div>
+
+                </div>
+
+              )}
+
+            </div>
+          )}
+
+          {/* Close button stays on right (use ml-auto if Delete is hidden) */}
+          <button onClick={onClose} className={`${user.tier !== TIER.EXECUTIVE ? 'ml-auto' : ''} p-1.5 rounded-lg transition-colors ${t.ghostBtn}`}><X size={16} /></button>
+        </header>
+        <div className="p-5 grid gap-6">
+          <input value={draftTask.title} onChange={(e) => setDraftTask({ ...draftTask, title: e.target.value })} className={`w-full rounded-xl border px-3.5 py-2.5 text-base font-semibold outline-none ${t.input}`} />
+          <div>
+            <p className={`text-xs font-medium mb-2 ${t.muted}`}>Status</p>
+            <StatusSegmentedControl dk={dk} value={draftTask.status} onChange={(status) => setDraftTask({ ...draftTask, status })} />
+          </div>
+          <div>
+            <p className={`text-xs font-medium mb-2 ${t.muted}`}>Assignee</p>
+            <AssigneeSelector dk={dk} t={t} user={user} assigneeId={draftTask.assigneeId} onChange={(assigneeId) => setDraftTask({ ...draftTask, assigneeId })} isExecBoard={isExecBoard} />
+          </div>
+          <div>
+            <p className={`text-xs font-medium mb-2 ${t.muted}`}>Department</p>
+            <select 
+              value={draftTask.department}
+              disabled={user.tier !== TIER.EXECUTIVE}
+              onChange={(e) => setDraftTask({...draftTask, department: e.target.value as Department})}
+              className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none ${t.input} ${user.tier !== TIER.EXECUTIVE ? 'opacity-50 cursor-not-allowed' : ''}`}
+            >
+              <option value="software">Software</option>
+              <option value="design">Design</option>
+              <option value="data">Data</option>
+              <option value="comms">Comms & PR Dept</option>
+              <option value="executive">Executive</option>
+            </select>
+          </div>
+          <div>
+            <p className={`text-xs font-medium mb-2 ${t.muted}`}>Due Date</p>
+            <input 
+              type="date" 
+              value={draftTask.dueDate || ''} 
+              onChange={(e) => setDraftTask({ ...draftTask, dueDate: e.target.value })} 
+              disabled={user?.role !== 'Executive Director' && user?.tier !== 'Tier 1 — Executive'}
+              className={`w-full rounded-xl border px-3.5 py-2 text-sm outline-none ${t.input} ${
+                (user?.role !== 'Executive Director' && user?.tier !== 'Tier 1 — Executive')
+                  ? 'opacity-50 cursor-not-allowed border-transparent bg-transparent pointer-events-none' 
+                  : 'hover:border-zinc-600 cursor-pointer'
+              }`} 
+            />
+          </div>
+          <textarea ref={descRef} rows={6} value={draftTask.description} onChange={(e) => setDraftTask({ ...draftTask, description: e.target.value })} className={`w-full rounded-xl border px-3.5 py-2.5 text-sm ${t.input}`} placeholder="Add description..." />
+          <div>
+            <p className={`text-xs font-medium mb-2 ${t.muted}`}>External resource URL</p>
+            <input value={draftTask.resourceUrl || ''} onChange={(e) => setDraftTask({ ...draftTask, resourceUrl: e.target.value })} className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none ${t.input}`} placeholder="https://..." />
+            {draftTask.resourceUrl && (
+              <div className="mt-3"><a href={draftTask.resourceUrl} target="_blank" className={`flex items-center gap-2 px-4 py-2.5 rounded-xl border transition-colors ${t.ghostBtn}`}><ExternalLink size={16} /> Open external resource</a></div>
+            )}
+          </div>
+
+          <div className="mt-8 flex justify-end">
+            <button 
+              onClick={() => {
+                onPatch(draftTask);
+                onClose();
+              }} 
+              className="px-6 py-2.5 bg-black dark:bg-white text-white dark:text-black font-bold uppercase tracking-wider text-xs rounded-xl hover:opacity-80 transition-opacity"
+            >
+              Save Changes
+            </button>
+          </div>
+        </div>
+      </aside>
+    </>
+  );
+}
+
+/* ============================================================================
+ * 12 · EXECUTIVE VAULT — Tier 1 exclusive. Never mounted for Tier 2.
+ * ========================================================================== */
+
+function TrashButton({ onClick, t }) {
+  return (
+    <button
+      onClick={onClick}
+      className={`p-1.5 rounded-lg transition-colors ${t.ghostBtn}`}
+    >
+      <X size={14} />
+    </button>
+  );
+}
+
+function AddItemButton({ onClick, label, t }) {
+  return (
+    <button
+      onClick={onClick}
+      className={`flex items-center gap-1.5 text-xs font-medium ${t.muted} hover:text-zinc-900 dark:hover:text-zinc-100 transition-colors`}
+    >
+      <Plus size={14} />
+      {label}
+    </button>
+  );
+}
+
+function VaultTable({ columns, rows, renderRow, onAdd, onDelete, addLabel, t }) {
+  return (
+    <div className={`rounded-2xl border overflow-hidden shadow-sm ${t.surfaceSolid} ${t.border}`}>
+      <table className="w-full text-sm">
+        <thead>
+          <tr className={`text-left text-[11px] uppercase tracking-wider ${t.faint}`}>
+            {columns.map((c) => (
+              <th key={c} className={`px-5 py-3 font-medium ${c === '' ? 'w-12' : ''}`}>{c}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r.id} className={`border-t ${t.border} ${t.row}`}>
+              {renderRow(r)}
+              {onDelete && (
+
+                <td className="px-3 py-3.5 text-right">
+
+                  <TrashButton onClick={() => onDelete(r.id)} t={t} />
+
+                </td>
+
+              )}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {onAdd && (
+
+        <div className={`border-t px-4 py-3 ${t.border}`}>
+
+          <AddItemButton onClick={onAdd} label={addLabel} t={t} />
+
+        </div>
+
+      )}
+    </div>
+  );
+}
+
+const PARITY_SCHEDULE = [
+  { role: 'Corporate War Chest', pct: 0.20 },
+  { role: 'Dylan — Executive Director', pct: 0.20 },
+  { role: 'Duke — Executive Director', pct: 0.20 },
+  { role: 'Rodney — Lead Software Engineer', pct: 0.10 },
+  { role: 'Kenneth — Lead UI/UX Architect', pct: 0.10 },
+  { role: 'Kelvin — Data Analytics', pct: 0.10 },
+  { role: 'Nadia — PR Lead', pct: 0.10 },
+];
+
+function TreasuryTab({ dk, t }) {
+  const [activeProject, setActiveProject] = useState('Gov AI Tender');
+  const [projectRevenue, setProjectRevenue] = useState(85000);
+  const [totalHistoricalRevenue, setTotalHistoricalRevenue] = useState(475000);
+
+  return (
+    <div>
+      <div className="mb-8">
+        <p className="text-xs font-bold uppercase tracking-wider mb-2 text-zinc-500 dark:text-zinc-400">Global War Chest (All-Time)</p>
+        <h2 className="text-4xl font-mono text-zinc-900 dark:text-white">{ghs(totalHistoricalRevenue * 0.30)}</h2>
+      </div>
+
+      <div className={`p-5 border rounded-xl mb-6 ${t.surface} ${t.border}`}>
+        <div className="flex gap-4 mb-4">
+          <div className="flex-1">
+            <label className={`block text-xs font-medium mb-1.5 ${t.muted}`}>Select Active Project</label>
+            <select 
+              value={activeProject} 
+              onChange={(e) => setActiveProject(e.target.value)} 
+              className="w-full rounded-lg border px-3 py-2 text-sm outline-none cursor-pointer bg-transparent text-zinc-900 dark:text-white border-zinc-200 dark:border-zinc-700"
+            >
+              <option value="Gov AI Tender" className="bg-white dark:bg-zinc-900 text-zinc-900 dark:text-white">Gov AI Tender</option>
+              <option value="Yogurt App — Phase 2" className="bg-white dark:bg-zinc-900 text-zinc-900 dark:text-white">Yogurt App — Phase 2</option>
+              <option value="Fintech Dashboard Audit" className="bg-white dark:bg-zinc-900 text-zinc-900 dark:text-white">Fintech Dashboard Audit</option>
+            </select>
+          </div>
+          <div className="flex-1">
+            <label className={`block text-xs font-medium mb-1.5 ${t.muted}`}>Project Revenue (GH₵)</label>
+            <input 
+              type="number" 
+              value={projectRevenue} 
+              onChange={(e) => setProjectRevenue(Number(e.target.value))} 
+              className="w-full bg-transparent outline-none text-zinc-900 dark:text-white border-b border-zinc-200 dark:border-zinc-700" 
+            />
+          </div>
+        </div>
+      </div>
+
+      <div className={`rounded-2xl border overflow-hidden shadow-sm ${t.surfaceSolid} ${t.border}`}>
+        <table className="w-full text-sm">
+          <thead>
+            <tr className={`text-left text-[11px] uppercase tracking-wider ${t.faint}`}>
+              <th className="px-5 py-3 font-medium">Role</th>
+              <th className="px-5 py-3 font-medium">Share</th>
+              <th className="px-5 py-3 font-medium">Amount</th>
+              <th className="px-5 py-3 font-medium text-right">Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            {PARITY_SCHEDULE.map((item, idx) => (
+              <tr key={idx} className={`border-b last:border-0 ${t.border} ${t.row}`}>
+                <td className="px-5 py-3.5 text-sm font-bold">{item.role}</td>
+                <td className={`px-5 py-3.5 font-mono text-xs ${t.muted}`}>{item.pct * 100}%</td>
+                <td className="px-5 py-3.5 font-mono">{ghs(projectRevenue * item.pct)}</td>
+                <td className="px-5 py-3.5 text-right">
+                  <span className={`inline-flex items-center px-2 py-1 rounded-md text-[10px] font-bold uppercase tracking-wider border ${t.border} ${t.muted}`}>Locked</span>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+function EditableCell({ value, onChange }) {
+  return (
+    <input
+      type="text"
+      title={value}
+      value={value}
+      onChange={onChange}
+      className="w-full bg-transparent outline-none text-zinc-900 dark:text-white border-b border-zinc-200 dark:border-zinc-700"
+    />
+  );
+}
+
+function EditableAmount({ value, onChange, className }: any) {
+  const [editing, setEditing] = useState(false);
+  return editing ? (
+    <input
+      type="number"
+      autoFocus
+      value={value}
+      onBlur={() => setEditing(false)}
+      onChange={(e) => onChange(Number(e.target.value))}
+      className={className}
+    />
+  ) : (
+    <div
+      onClick={() => setEditing(true)}
+      className={`${className} cursor-pointer min-h-[28px] flex items-center`}
+    >
+      {ghs(value)}
+    </div>
+  );
+}
+
+function ComplianceTab({ dk, items, setItems, t }) {
+  const addRow = () =>
+    setItems((prev) => [...prev, {
+      id: `cp_${Date.now()}`, obligation: 'New obligation', authority: 'GRA', due: 'TBD', amount: 0, status: 'Upcoming',
+    }]);
+  const del = (id) => setItems((prev) => prev.filter((p) => p.id !== id));
+  const updateRow = (id, field, value) => setItems((prev) => prev.map((item) => item.id === id ? { ...item, [field]: value } : item));
+
+  const inputClass = "w-full bg-transparent outline-none text-zinc-900 dark:text-white border-b border-zinc-200 dark:border-zinc-700";
+
+  return (
+    <VaultTable
+      columns={['Obligation', 'Authority', 'Due', 'Amount', 'Status', '']}
+      rows={items}
+      onAdd={addRow} onDelete={del} addLabel="Add obligation" t={t}
+      renderRow={(c) => (
+        <>
+          <td className="px-5 py-3.5 font-medium max-w-[200px]">
+            <EditableCell 
+              value={c.obligation}
+              onChange={(e) => updateRow(c.id, 'obligation', e.target.value)}
+            />
+          </td>
+          <td className={`px-5 py-3.5 max-w-[150px] ${t.muted}`}>
+            <EditableCell 
+              value={c.authority}
+              onChange={(e) => updateRow(c.id, 'authority', e.target.value)}
+            />
+          </td>
+          <td className={`px-5 py-3.5 font-mono text-xs max-w-[120px] ${t.muted}`}>
+            <EditableCell 
+              value={c.due}
+              onChange={(e) => updateRow(c.id, 'due', e.target.value)}
+            />
+          </td>
+          <td className="px-5 py-3.5 font-mono max-w-[120px]">
+            <EditableAmount value={c.amount} onChange={(v: any) => updateRow(c.id, 'amount', v)} className={inputClass} />
+          </td>
+          <td className="px-5 py-3.5">
+            <select 
+              value={c.status.toUpperCase()} 
+              onChange={(e) => updateRow(c.id, 'status', e.target.value)} 
+              className="bg-transparent border text-[10px] font-bold uppercase tracking-wider rounded px-2 py-1.5 outline-none appearance-none cursor-pointer text-zinc-900 dark:text-white border-zinc-200 dark:border-zinc-700"
+            >
+              <option value="UPCOMING" className="bg-white dark:bg-zinc-900 text-zinc-900 dark:text-white">UPCOMING</option>
+              <option value="DUE SOON" className="bg-white dark:bg-zinc-900 text-zinc-900 dark:text-white">DUE SOON</option>
+              <option value="COMPLIANT" className="bg-white dark:bg-zinc-900 text-zinc-900 dark:text-white">COMPLIANT</option>
+              <option value="OVERDUE" className="bg-white dark:bg-zinc-900 text-zinc-900 dark:text-white">OVERDUE</option>
+            </select>
+          </td>
+        </>
+      )}
+    />
+  );
+}
+
+function CrmTab({ dk, deals, setDeals, t }) {
+  const addRow = () =>
+    setDeals((prev) => [...prev, {
+      id: `cr_${Date.now()}`, client: 'New client', deal: 'Untitled engagement',
+      lastContacted: '—', nextAction: 'Define next action', stage: 'Pending',
+    }]);
+  const del = (id) => setDeals((prev) => prev.filter((p) => p.id !== id));
+  const updateRow = (id, field, value) => setDeals((prev) => prev.map((item) => item.id === id ? { ...item, [field]: value } : item));
+
+  const inputClass = "w-full bg-transparent outline-none text-zinc-900 dark:text-white border-b border-zinc-200 dark:border-zinc-700";
+
+  return (
+    <VaultTable
+      columns={['Client', 'Deal', 'Last Contacted', 'Next Action', 'Stage', '']}
+      rows={deals}
+      onAdd={addRow} onDelete={del} addLabel="Add deal" t={t}
+      renderRow={(d) => (
+        <>
+          <td className="px-5 py-3.5 font-medium whitespace-nowrap max-w-[200px]">
+            <EditableCell 
+              value={d.client}
+              onChange={(e) => updateRow(d.id, 'client', e.target.value)}
+            />
+          </td>
+          <td className={`px-5 py-3.5 max-w-[200px] ${t.muted}`}>
+            <EditableCell 
+              value={d.deal}
+              onChange={(e) => updateRow(d.id, 'deal', e.target.value)}
+            />
+          </td>
+          <td className={`px-5 py-3.5 font-mono text-xs max-w-[120px] ${t.muted}`}>
+            <EditableCell 
+              value={d.lastContacted}
+              onChange={(e) => updateRow(d.id, 'lastContacted', e.target.value)}
+            />
+          </td>
+          <td className={`px-5 py-3.5 text-xs max-w-[200px] ${t.muted}`}>
+            <EditableCell 
+              value={d.nextAction}
+              onChange={(e) => updateRow(d.id, 'nextAction', e.target.value)}
+            />
+          </td>
+          <td className="px-5 py-3.5">
+            <select 
+              value={d.stage.toUpperCase()} 
+              onChange={(e) => updateRow(d.id, 'stage', e.target.value)} 
+              className="bg-transparent border text-[10px] font-bold uppercase tracking-wider rounded px-2 py-1.5 outline-none appearance-none cursor-pointer text-zinc-900 dark:text-white border-zinc-200 dark:border-zinc-700"
+            >
+              <option value="LEAD" className="bg-white dark:bg-zinc-900 text-zinc-900 dark:text-white">LEAD</option>
+              <option value="PENDING" className="bg-white dark:bg-zinc-900 text-zinc-900 dark:text-white">PENDING</option>
+              <option value="NEGOTIATION" className="bg-white dark:bg-zinc-900 text-zinc-900 dark:text-white">NEGOTIATION</option>
+              <option value="CLOSED WON" className="bg-white dark:bg-zinc-900 text-zinc-900 dark:text-white">CLOSED WON</option>
+              <option value="CLOSED LOST" className="bg-white dark:bg-zinc-900 text-zinc-900 dark:text-white">CLOSED LOST</option>
+            </select>
+          </td>
+        </>
+      )}
+    />
+  );
+}
+
+function RbacTab({ dk, t }) {
+  const [clearances, setClearances] = useState(
+    Object.values(USERS).map((u) => ({ id: u.id, tier: u.tier }))
+  );
+  const setTier = (id, tier) =>
+    setClearances((prev) => prev.map((c) => (c.id === id ? { ...c, tier: Number(tier) } : c)));
+
+  return (
+    <div className={`rounded-2xl border overflow-hidden shadow-sm ${t.surfaceSolid} ${t.border}`}>
+      <table className="w-full text-sm">
+        <thead>
+          <tr className={`text-left text-[11px] uppercase tracking-wider ${t.faint}`}>
+            <th className="px-5 py-3 font-medium">Member</th>
+            <th className="px-5 py-3 font-medium">Role</th>
+            <th className="px-5 py-3 font-medium">Clearance</th>
+            <th className="px-5 py-3 font-medium text-right">Vault Access</th>
+          </tr>
+        </thead>
+        <tbody>
+          {Object.values(USERS).map((u) => {
+            const c = clearances.find((x) => x.id === u.id);
+            return (
+              <tr key={u.id} className={`border-t ${t.border} ${t.row}`}>
+                <td className="px-5 py-3.5">
+                  <div className="flex items-center gap-2.5"><Avatar user={u} dk={dk} /> <span className="font-medium">{u.name}</span></div>
+                </td>
+                <td className={`px-5 py-3.5 ${t.muted}`}>{u.role}</td>
+                <td className="px-5 py-3.5">
+                  <select
+                    value={c.tier}
+                    onChange={(e) => setTier(u.id, e.target.value)}
+                    className={`rounded-lg border px-2.5 py-1.5 text-xs outline-none ${t.input}`}
+                  >
+                    <option value={1}>Tier 1 — Executive</option>
+                    <option value={1.5}>Tier 1.5 — Comms (isolated)</option>
+                    <option value={2}>Tier 2 — Engineering</option>
+                  </select>
+                </td>
+                <td className="px-5 py-3.5 text-right">
+                  <span className={`inline-flex items-center px-2 py-1 rounded-md text-[10px] font-bold uppercase tracking-wider border ${
+                    c.tier === TIER.EXECUTIVE 
+                      ? 'bg-black text-white dark:bg-white dark:text-black border-black dark:border-white' 
+                      : 'bg-zinc-100 text-zinc-500 dark:bg-zinc-900 dark:text-zinc-500 border-zinc-200 dark:border-zinc-800'
+                  }`}>
+                    {c.tier === TIER.EXECUTIVE ? 'GRANTED' : 'DENIED'}
+                  </span>
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+      <p className={`px-5 py-3 border-t text-[11px] ${t.border} ${t.faint}`}>
+        Mock interface — production tier writes must round-trip Supabase and re-mint JWT claims.
+      </p>
+    </div>
+  );
+}
+
+function CalendarView({ tasks, execTasks, user, dk, t, onPatchTask, onPatchExecTask }: any) {
+  const [selectedCalTask, setSelectedCalTask] = useState<any>(null);
+
+  const calendarTasks = useMemo(() => {
+    if (user?.tier === TIER.EXECUTIVE) {
+      return [...tasks, ...execTasks];
+    } else {
+      return tasks.filter((t: any) => t.assigneeId === user?.id);
+    }
+  }, [tasks, execTasks, user]);
+
+  const today = new Date();
+  const [currentMonth, setCurrentMonth] = useState(new Date(today.getFullYear(), today.getMonth(), 1));
+
+  const days = useMemo(() => {
+    const arr = [];
+    const year = currentMonth.getFullYear();
+    const month = currentMonth.getMonth();
+    const firstDay = new Date(year, month, 1).getDay();
+    let date = new Date(year, month, 1 - firstDay);
+    for (let i = 0; i < 35; i++) {
+      arr.push(new Date(date));
+      date.setDate(date.getDate() + 1);
+    }
+    return arr;
+  }, [currentMonth]);
+
+  return (
+    <div className="flex flex-col h-full gap-4 w-full">
+      <div className="flex items-center justify-between mb-2">
+        <h2 className="text-xl font-bold">{currentMonth.toLocaleString('default', { month: 'long', year: 'numeric' })}</h2>
+        <div className="flex gap-2">
+          <button onClick={() => setCurrentMonth(new Date(currentMonth.getFullYear(), currentMonth.getMonth() - 1, 1))} className={`px-3 py-1 rounded text-[10px] font-bold uppercase tracking-wider ${t.hover} border ${dk ? 'border-zinc-800' : 'border-zinc-300'}`}>Prev</button>
+          <button onClick={() => setCurrentMonth(new Date(currentMonth.getFullYear(), currentMonth.getMonth() + 1, 1))} className={`px-3 py-1 rounded text-[10px] font-bold uppercase tracking-wider ${t.hover} border ${dk ? 'border-zinc-800' : 'border-zinc-300'}`}>Next</button>
+        </div>
+      </div>
+
+      <div className={`grid grid-cols-7 border-t border-l ${dk ? 'border-zinc-800' : 'border-zinc-300'} text-black dark:text-white`}>
+        {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map(day => (
+          <div key={day} className={`p-2 text-center text-[10px] font-bold uppercase tracking-wider border-b border-r ${dk ? 'border-zinc-800 bg-zinc-900/50 text-zinc-400' : 'border-zinc-300 bg-zinc-50 text-zinc-500'}`}>
+            {day}
+          </div>
+        ))}
+        {days.map((d, i) => {
+          const localDate = new Date(d.getTime() - (d.getTimezoneOffset() * 60000));
+          const dateString = localDate.toISOString().split('T')[0];
+          const dayTasks = calendarTasks.filter((task: any) => task.dueDate === dateString);
+          
+          return (
+            <div key={i} className={`min-h-[120px] p-1.5 border-b border-r ${dk ? 'border-zinc-800' : 'border-zinc-300'} ${d.getMonth() === currentMonth.getMonth() ? '' : dk ? 'bg-zinc-900/30' : 'bg-zinc-50'}`}>
+              <div className={`text-xs mb-1.5 font-mono ${d.getMonth() === currentMonth.getMonth() ? '' : t.muted}`}>
+                {d.getDate()}
+              </div>
+              <div className="flex flex-col gap-1">
+                {dayTasks.map((task: any) => {
+                  const assignee = Object.values(USERS).find((u: any) => u.id === task.assigneeId) as any;
+                  let statusColor = "bg-zinc-500";
+                  if (task.status === 'in_progress' || task.status === 'in-progress') statusColor = "bg-blue-500";
+                  if (task.status === 'review') statusColor = "bg-yellow-500";
+                  if (task.status === 'deployed') statusColor = "bg-green-500";
+
+                  return (
+                    <div 
+                      key={task.id} 
+                      onClick={() => setSelectedCalTask(task)}
+                      className={`flex items-center justify-between p-1 px-2 mb-1 text-[10px] rounded-md cursor-pointer transition-colors ${dk ? 'bg-zinc-800 hover:bg-zinc-700 text-white' : 'bg-zinc-100 hover:bg-zinc-200 text-black'}`}
+                      title={task.title}
+                    >
+                      <div className="flex items-center gap-1.5 overflow-hidden">
+                        <span className={`w-2 h-2 rounded-full shrink-0 ${statusColor}`} />
+                        <span className="font-bold shrink-0">{task.id}</span>
+                        <span className="truncate opacity-80">{task.title}</span>
+                      </div>
+                      <span className="font-bold ml-2 shrink-0 uppercase text-[9px]">
+                        {assignee?.initials}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {selectedCalTask && (
+        <TaskDrawer
+          dk={dk}
+          isExecBoard={selectedCalTask.id.startsWith('EX-')}
+          onClose={() => setSelectedCalTask(null)}
+          t={t}
+          task={selectedCalTask}
+          user={user}
+          onDelete={() => {}}
+          onPatch={(updates: any) => {
+            if (selectedCalTask.id.startsWith('EX-')) {
+              onPatchExecTask(selectedCalTask.id, updates);
+            } else {
+              onPatchTask(selectedCalTask.id, updates);
+            }
+            setSelectedCalTask({ ...selectedCalTask, ...updates });
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+function ExecutiveVault({ vaultState, dk, t, user }) {
+  const [tab, setTab] = useState('treasury');
+  const { payouts, setPayouts, compliance, setCompliance, crm, setCrm, execTasks, setExecTasks } = vaultState;
+  const [selectedExecTask, setSelectedExecTask] = useState<any>(null);
+  const [isDraftingExecTask, setIsDraftingExecTask] = useState(false);
+
+  return (
+    <div className="p-8 max-w-5xl">
+      <SectionHeader
+        icon={Vault} title="Executive Vault"
+        sub="Tier 1 clearance. This subtree is never mounted for lower tiers."
+        t={t}
+      />
+
+      <div className={`inline-flex rounded-xl p-1 gap-1 mb-6 ${t.seg}`}>
+        {VAULT_TABS.map((v) => {
+          const Icon = v.icon;
+          return (
+            <button
+              key={v.key}
+              onClick={() => setTab(v.key)}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium transition-all
+                ${tab === v.key ? t.segActive : `${t.muted} hover:opacity-80`}`}
+            >
+              <Icon size={13} /> {v.label}
+            </button>
+          );
+        })}
+      </div>
+
+      {tab === 'treasury'   && <TreasuryTab dk={dk} payouts={payouts} setPayouts={setPayouts} t={t} />}
+      {tab === 'compliance' && <ComplianceTab dk={dk} items={compliance} setItems={setCompliance} t={t} />}
+      {tab === 'crm'        && <CrmTab dk={dk} deals={crm} setDeals={setCrm} t={t} />}
+      {tab === 'rbac'       && <RbacTab dk={dk} t={t} />}
+      {tab === 'Executive Ops' && (
+        <div className="mt-4">
+          <KanbanBoard 
+            tasks={execTasks}
+            onTaskClick={(task) => setSelectedExecTask(task)}
+            onPatch={(id, updates) => setExecTasks(execTasks.map(t => t.id === id ? { ...t, ...updates } : t))}
+            onDelete={(id) => setExecTasks(execTasks.filter(t => t.id !== id))}
+            onAddTask={() => setIsDraftingExecTask(true)}
+            t={t}
+            user={user}
+            dk={dk}
+          />
+          {isDraftingExecTask && (
+            <NewTaskModal 
+              dk={dk} t={t} user={user} 
+              isExecBoard={true}
+              onClose={() => setIsDraftingExecTask(false)}
+              onCreate={(draft) => {
+                const maxId = Math.max(...execTasks.map(t => parseInt(t.id.split('-')[1]) || 0), 0);
+                setExecTasks([...execTasks, { id: `EX-${String(maxId + 1).padStart(3, '0')}`, ...draft }]);
+                setIsDraftingExecTask(false);
+              }}
+            />
+          )}
+          {selectedExecTask && (
+            <TaskDrawer 
+              task={selectedExecTask}
+              dk={dk} t={t} user={user}
+              isExecBoard={true}
+              onClose={() => setSelectedExecTask(null)}
+              onPatch={(updates) => {
+                setExecTasks(execTasks.map(task => task.id === selectedExecTask.id ? { ...task, ...updates } : task));
+                setSelectedExecTask({ ...selectedExecTask, ...updates });
+              }}
+              onDelete={() => {
+                setExecTasks(execTasks.filter(task => task.id !== selectedExecTask.id));
+                setSelectedExecTask(null);
+              }}
+            />
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+
+function SectionHeader({ icon: Icon, title, sub, action, t }) {
+  return (
+    <div className="flex items-start justify-between gap-4 mb-6">
+      <div>
+        <div className="flex items-center gap-2">
+          {Icon && <Icon size={16} className={t.muted} />}
+          <h2 className="text-base font-semibold">{title}</h2>
+        </div>
+        {sub && <p className={`text-xs mt-1 ${t.muted}`}>{sub}</p>}
+      </div>
+      {action}
+    </div>
+  );
+}
+
+
+function Modal({ title, onClose, children, t }: any) {
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+      {/* Backdrop */}
+      <div className="absolute inset-0 bg-black/50 backdrop-blur-sm" onClick={onClose} />
+      
+      {/* Modal Surface */}
+      <div className="relative w-full max-w-md bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl shadow-2xl p-6">
+        <div className="flex items-center justify-between mb-6">
+          <h3 className="font-semibold text-zinc-900 dark:text-zinc-100">{title}</h3>
+          <button onClick={onClose} className="p-1.5 hover:bg-zinc-100 dark:hover:bg-zinc-800 rounded-lg text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100 transition-colors">
+            <X size={16} />
+          </button>
+        </div>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+function NewArmoryAssetModal({ onClose, onCreate, t }) {
+  const [label, setLabel] = useState('');
+  const [url, setUrl] = useState('');
+  const [meta, setMeta] = useState('');
+  const [isDragging, setIsDragging] = useState(false);
+  
+  const submit = () => {
+    if (!label.trim()) return;
+    onCreate({ id: 'as_' + Date.now(), icon: Package, label, url: url || 'https://storage.digitalpoint.co/asset', meta });
+    onClose();
+  };
+  const field = `w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none transition-colors ${t.input}`;
+  return (
+    <Modal title="Add Armory Asset" onClose={onClose} t={t}>
+      <label className={`block text-xs font-medium mb-1.5 ${t.muted}`}>Label</label>
+      <input value={label} onChange={(e) => setLabel(e.target.value)} className={`${field} mb-4`} autoFocus />
+      <div 
+        className={`mb-4 flex flex-col items-center justify-center p-8 border-2 border-dashed rounded-xl cursor-pointer transition-colors ${
+          isDragging 
+            ? 'border-black bg-zinc-100 dark:border-white dark:bg-zinc-800' 
+            : 'border-zinc-300 bg-zinc-50 hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-900/50 dark:hover:bg-zinc-800'
+        }`}
+        onDragOver={(e) => { e.preventDefault(); setIsDragging(true); }}
+        onDragLeave={() => setIsDragging(false)}
+        onDrop={(e) => { e.preventDefault(); setIsDragging(false); }}
+      >
+        <Package size={24} className="mb-2 opacity-50 text-black dark:text-white" />
+        <span className="text-sm font-medium text-black dark:text-white">Drag & drop files here</span>
+        <span className="text-[11px] opacity-70 text-black dark:text-white">or click to browse</span>
+      </div>
+      <label className={`block text-xs font-medium mb-1.5 ${t.muted}`}>Metadata</label>
+      <input value={meta} onChange={(e) => setMeta(e.target.value)} className={`${field} mb-6`} />
+      <button onClick={submit} className={`w-full rounded-xl py-2.5 text-sm font-semibold ${t.primaryBtn}`}>
+        Add Asset
+      </button>
+    </Modal>
+  );
+}
+
+function ArmoryView({ assets, onAdd, onDelete, t }) {
+  const [creating, setCreating] = useState(false);
+  return (
+    <div className="p-8 max-w-4xl">
+      <SectionHeader 
+        icon={Package} 
+        title="The Armory" 
+        sub="Shared asset repository — libraries, guidelines and sealed credentials." 
+        action={
+          <button onClick={() => setCreating(true)} className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-sm font-semibold transition-colors ${t.primaryBtn}`}>
+            <Plus size={14} /> New Asset
+          </button>
+        }
+        t={t} 
+      />
+      <div className="grid sm:grid-cols-2 gap-3">
+        {assets.map((a) => {
+          const Icon = a.icon || Package;
+          return (
+            <div key={a.id} className={`group relative rounded-2xl border p-5 shadow-sm transition-all hover:shadow-md ${t.surfaceSolid} ${t.border}`}>
+              <a href={a.url} target="_blank" rel="noreferrer" className="block">
+                <div className="flex items-start justify-between mb-4">
+                  <div className={`p-2.5 rounded-xl ${t.seg}`}><Icon size={18} /></div>
+                  <ExternalLink size={14} className={`${t.faint} opacity-0 group-hover:opacity-100 transition-opacity`} />
+                </div>
+                <p className="text-sm font-semibold mb-1 w-11/12">{a.label}</p>
+                <p className={`text-[11px] font-mono ${t.muted}`}>{a.meta}</p>
+              </a>
+              <div className="absolute top-4 right-4 opacity-0 group-hover:opacity-100 transition-opacity z-10">
+                <TrashButton onClick={() => onDelete(a.id)} t={t} />
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      {creating && <NewArmoryAssetModal onClose={() => setCreating(false)} onCreate={onAdd} t={t} />}
+    </div>
+  );
+}
+
+
+/* ============================================================================
+ * 14 · SIDEBAR NAVIGATION
+ * ========================================================================== */
+
+function Sidebar({ dk, t, user, view, onView, onLogout, onToggleTheme, onSettingsClick }: any) {
+  const isExec = user.tier === TIER.EXECUTIVE;
+
+  const nav = [
+    { key: 'board',       label: 'Mission Board',       icon: LayoutGrid, show: true },
+    { key: 'armory',      label: 'The Armory',          icon: Package,    show: true },
+    { key: 'timeline',    label: 'Timeline / Calendar', icon: CalendarRange, show: true },

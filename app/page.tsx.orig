@@ -1,0 +1,656 @@
+Created At: 2026-07-15T04:36:27Z
+Completed At: 2026-07-15T04:36:27Z
+File Path: `file:///c:/Users/afriy/Desktop/dyl/infosec/Digital%20Point/overhaul/Digital%20point%20ERP%202/mission-control/app/page.tsx`
+Total Lines: 2248
+Total Bytes: 107272
+Showing lines 1601 to 2248
+The following code has been modified to include a line number before every line, in the format: <line_number>: <original_line>. Please note that any changes targeting the original code should remove the line number, colon, and leading space.
+1601:  * 15 · ROOT COMPONENT
+1602:  * ========================================================================== */
+1603: 
+1604: function NewTaskModal({ dk, t, user, onClose, onCreate, isExecBoard }: any) {
+1605:   const [title, setTitle] = useState('');
+1606:   const [dueDate, setDueDate] = useState('');
+1607:   const [assigneeId, setAssigneeId] = useState(user.id);
+1608:   const [department, setDepartment] = useState<Department>(user.tier === TIER.EXECUTIVE ? 'software' : user.department);
+1609: 
+1610:   return (
+1611:     <>
+1612:       <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4" onClick={onClose}>
+1613:         <div className={`w-full max-w-md p-6 rounded-2xl shadow-2xl border ${t.surface} ${t.border}`} onClick={(e) => e.stopPropagation()}>
+1614:           <h2 className="text-lg font-bold mb-4">Draft New Task</h2>
+1615:           <div className="grid gap-4">
+1616:             <div>
+1617:               <label className={`block text-xs font-medium mb-1.5 ${t.muted}`}>Task Title</label>
+1618:               <input autoFocus value={title} onChange={(e) => setTitle(e.target.value)} className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none ${t.input}`} placeholder="What needs to be done?" />
+1619:             </div>
+1620:             <div>
+1621:               <label className={`block text-xs font-medium mb-1.5 ${t.muted}`}>Due Date (Required)</label>
+1622:               <input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none ${t.input}`} />
+1623:             </div>
+1624:             {user.tier === TIER.EXECUTIVE && (
+1625:               <div>
+1626:                 <label className={`block text-xs font-medium mb-1.5 ${t.muted}`}>Assignee</label>
+1627:                 <AssigneeSelector dk={dk} t={t} user={user} assigneeId={assigneeId} onChange={setAssigneeId} isExecBoard={isExecBoard} />
+1628:               </div>
+1629:             )}
+1630:             {user.tier === TIER.EXECUTIVE && (
+1631:               <div>
+1632:                 <label className={`block text-xs font-medium mb-1.5 ${t.muted}`}>Department</label>
+1633:                 <select 
+1634:                   value={department} 
+1635:                   onChange={(e) => setDepartment(e.target.value as Department)}
+1636:                   className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none ${t.input}`}
+1637:                 >
+1638:                   <option value="software">Software</option>
+1639:                   <option value="design">Design</option>
+1640:                   <option value="data">Data</option>
+1641:                   <option value="executive">Executive</option>
+1642:                 </select>
+1643:               </div>
+1644:             )}
+1645:           </div>
+1646:           <div className="flex justify-end gap-3 mt-6">
+1647:             <button onClick={onClose} className={`px-4 py-2 text-sm font-medium rounded-xl transition-colors ${t.ghostBtn}`}>Cancel</button>
+1648:             <button 
+1649:               onClick={() => {
+1650:                 if (!title.trim() || !dueDate) return;
+1651:                 onCreate({ title, dueDate, assigneeId, department, status: 'backlog', description: '', resourceUrl: '' });
+1652:               }} 
+1653:               className="px-4 py-2 text-sm font-bold bg-black text-white dark:bg-white dark:text-black rounded-xl hover:opacity-80 transition-opacity disabled:opacity-50"
+1654:               disabled={!title.trim() || !dueDate}
+1655:             >
+1656:               Deploy Task
+1657:             </button>
+1658:           </div>
+1659:         </div>
+1660:       </div>
+1661:     </>
+1662:   );
+1663: }
+1664: 
+1665: const migrateTasks = (tasks: any[]): Task[] => {
+1666:   return tasks.map(task => {
+1667:     let dept = task.department;
+1668:     if (!dept) {
+1669:       const assignee = Object.values(USERS).find((u: any) => u.id === task.assigneeId) as any;
+1670:       dept = assignee ? assignee.department : 'executive';
+1671:     }
+1672:     return {
+1673:       ...task,
+1674:       department: dept
+1675:     };
+1676:   });
+1677: };
+1678: 
+1679: function SettingsModal({ user, dk, onClose, tasks }: any) {
+1680:   const t = theme(dk);
+1681:   const [activeTab, setActiveTab] = useState<'profile' | 'directory'>('profile');
+1682:   const [isAvatarZoomed, setIsAvatarZoomed] = useState(false);
+1683: 
+1684:   const userMetrics = useMemo(() => {
+1685:     if (!tasks) return { active: 0, completed: 0 };
+1686:     const allUserTasks = tasks.filter((t: any) => t.assigneeId === user.id);
+1687:     return {
+1688:       active: allUserTasks.filter((t: any) => t.status !== 'deployed').length,
+1689:       completed: allUserTasks.filter((t: any) => t.status === 'deployed').length
+1690:     };
+1691:   }, [tasks, user.id]);
+1692:   
+1693:   return (
+1694:     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in">
+1695:       <div className={`w-full max-w-2xl rounded-2xl border shadow-2xl flex flex-col overflow-hidden ${t.surface} ${t.border}`}>
+1696:         
+1697:         {/* Header & Tabs */}
+1698:         <div className={`px-6 pt-6 pb-0 border-b flex items-center justify-between ${t.border}`}>
+1699:           <div className="flex items-center gap-6">
+1700:             <button 
+1701:               onClick={() => setActiveTab('profile')}
+1702:               className={`text-xs font-bold uppercase tracking-wider pb-3 border-b-2 transition-colors ${activeTab === 'profile' ? (dk ? 'border-white text-white' : 'border-black text-black') : 'border-transparent text-zinc-500 hover:text-zinc-400'}`}
+1703:             >
+1704:               My Profile
+1705:             </button>
+1706:             {user.tier === TIER.EXECUTIVE && (
+1707:               <button 
+1708:                 onClick={() => setActiveTab('directory')}
+1709:                 className={`text-xs font-bold uppercase tracking-wider pb-3 border-b-2 transition-colors ${activeTab === 'directory' ? (dk ? 'border-white text-white' : 'border-black text-black') : 'border-transparent text-zinc-500 hover:text-zinc-400'}`}
+1710:               >
+1711:                 Company Directory
+1712:               </button>
+1713:             )}
+1714:           </div>
+1715:           <button onClick={onClose} className={`mb-3 p-1.5 rounded-lg transition-colors ${t.ghostBtn}`}><X size={16} /></button>
+1716:         </div>
+1717: 
+1718:         {/* Content */}
+1719:         <div className="p-8 overflow-y-auto max-h-[70vh]">
+1720:           {activeTab === 'profile' && (
+1721:             <div className="max-w-md">
+1722:               <div className="flex items-center gap-6 mb-8">
+1723:                 {user.avatarUrl ? (
+1724:                   <img 
+1725:                     src={user.avatarUrl} 
+1726:                     alt={user.name} 
+1727:                     onClick={() => setIsAvatarZoomed(true)}
+1728:                     className="w-24 h-24 rounded-full object-cover border border-zinc-300 dark:border-zinc-700 cursor-zoom-in hover:opacity-80 transition-opacity" 
+1729:                   />
+1730:                 ) : (
+1731:                   <div className="w-24 h-24 rounded-full bg-zinc-200 dark:bg-zinc-800 flex items-center justify-center text-3xl font-bold">
+1732:                     {user.initials}
+1733:                   </div>
+1734:                 )}
+1735:                 <div className="flex gap-4">
+1736:                   <div className={`flex flex-col items-center justify-center border rounded-lg p-3 w-20 ${dk ? 'bg-zinc-900 border-zinc-800' : 'bg-zinc-100 border-zinc-300'}`}>
+1737:                     <span className="text-2xl font-mono font-bold text-black dark:text-white">{userMetrics.active}</span>
+1738:                     <span className="text-[9px] font-bold uppercase tracking-wider text-zinc-500 mt-1 text-center">Active</span>
+1739:                   </div>
+1740:                   <div className={`flex flex-col items-center justify-center border rounded-lg p-3 w-20 ${dk ? 'bg-zinc-900 border-zinc-800' : 'bg-zinc-100 border-zinc-300'}`}>
+1741:                     <span className="text-2xl font-mono font-bold text-black dark:text-white">{userMetrics.completed}</span>
+1742:                     <span className="text-[9px] font-bold uppercase tracking-wider text-zinc-500 mt-1 text-center">Deployed</span>
+1743:                   </div>
+1744:                 </div>
+1745:               </div>
+1746:               
+1747:               <div className="grid gap-6">
+1748:                 <div>
+1749:                   <p className={`text-xs font-bold uppercase tracking-wider mb-2 ${t.muted}`}>Full Name</p>
+1750:                   <input disabled value={user.name} className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none opacity-50 cursor-not-allowed ${t.input}`} />
+1751:                 </div>
+1752:                 
+1753:                 <div className="grid grid-cols-2 gap-4">
+1754:                   <div>
+1755:                     <p className={`text-xs font-bold uppercase tracking-wider mb-2 ${t.muted}`}>Department</p>
+1756:                     {user.tier === TIER.EXECUTIVE ? (
+1757:                       <select value={user.department} onChange={() => {}} className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none ${t.input}`}>
+1758:                         <option value="software">Software</option>
+1759:                         <option value="design">Design</option>
+1760:                         <option value="data">Data</option>
+1761:                         <option value="comms">Comms & PR</option>
+1762:                         <option value="executive">Executive Ops</option>
+1763:                       </select>
+1764:                     ) : (
+1765:                       <input disabled value={user.department} className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none opacity-50 cursor-not-allowed capitalize ${t.input}`} />
+1766:                     )}
+1767:                   </div>
+1768:                   <div className="flex-1">
+1769:                     <label className={`text-[10px] font-bold uppercase tracking-wider block mb-2 ${t.muted}`}>Job Title</label>
+1770:                     <input 
+1771:                       type="text" 
+1772:                       value={user.role || 'Department Head'} 
+1773:                       disabled 
+1774:                       className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none opacity-50 cursor-not-allowed ${t.input}`}
+1775:                     />
+1776:                   </div>
+1777:                 </div>
+1778: 
+1779:                 <div className="flex gap-4">
+1780:                   <div className="flex-1">
+1781:                     <label className="text-[10px] text-zinc-500 font-bold uppercase tracking-wider block mb-2">System Email</label>
+1782:                     <input type="email" defaultValue={user.email} className={`w-full bg-transparent outline-none text-black dark:text-white border-b ${dk ? 'border-zinc-700' : 'border-zinc-300'} pb-1`} />
+1783:                   </div>
+1784:                   <div className="flex-1">
+1785:                     <label className="text-[10px] text-zinc-500 font-bold uppercase tracking-wider block mb-2">Emergency Contact</label>
+1786:                     <input type="tel" defaultValue={user.phone} className={`w-full bg-transparent outline-none text-black dark:text-white border-b ${dk ? 'border-zinc-700' : 'border-zinc-300'} pb-1`} />
+1787:                   </div>
+1788:                 </div>
+1789: 
+1790:                 <div className="mt-4 pt-6 border-t border-zinc-200 dark:border-zinc-800">
+1791:                   <h4 className="text-sm font-bold mb-4">Change Password</h4>
+1792:                   <div className="grid gap-4">
+1793:                     <input type="password" placeholder="Current Password" disabled className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none opacity-50 cursor-not-allowed ${t.input}`} />
+1794:                     <input type="password" placeholder="New Password" disabled className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none opacity-50 cursor-not-allowed ${t.input}`} />
+1795:                   </div>
+1796:                 </div>
+1797:               </div>
+1798:             </div>
+1799:           )}
+1800: 
+1801:           {activeTab === 'directory' && user.tier === TIER.EXECUTIVE && (
+1802:             <div className="grid gap-3">
+1803:               {Object.values(USERS).map((u: any) => (
+1804:                 <div key={u.id} className={`flex items-center gap-4 p-4 rounded-xl border ${t.border}`}>
+1805:                   {u.avatarUrl ? (
+1806:                     <img src={u.avatarUrl} alt={u.name} className="w-8 h-8 rounded-full object-cover border border-zinc-300 dark:border-zinc-700" />
+1807:                   ) : (
+1808:                     <div className="w-8 h-8 rounded-full bg-zinc-200 dark:bg-zinc-800 flex items-center justify-center text-xs font-bold">
+1809:                       {u.initials}
+1810:                     </div>
+1811:                   )}
+1812:                   
+1813:                   <div className="min-w-0 w-48">
+1814:                     <p className="text-sm font-bold truncate">{u.name}</p>
+1815:                     <p className={`text-[10px] uppercase tracking-wider ${t.muted}`}>{u.role}</p>
+1816:                   </div>
+1817:                   
+1818:                   <select value={u.department} onChange={() => {}} className="bg-transparent text-black dark:text-white border-b border-zinc-200 dark:border-zinc-700 text-sm py-1 outline-none w-32 ml-auto">
+1819:                     <option value="software">Software</option>
+1820:                     <option value="design">Design</option>
+1821:                     <option value="data">Data</option>
+1822:                     <option value="comms">Comms & PR</option>
+1823:                     <option value="executive">Executive Ops</option>
+1824:                   </select>
+1825: 
+1826:                   <select value={u.tier} onChange={() => {}} className="bg-transparent text-black dark:text-white border-b border-zinc-200 dark:border-zinc-700 text-sm py-1 outline-none w-48">
+1827:                     <option value={TIER.EXECUTIVE}>Tier 1 — Executive</option>
+1828:                     <option value={TIER.POD}>Tier 2 — Engineering</option>
+1829:                   </select>
+1830:                 </div>
+1831:               ))}
+1832:             </div>
+1833:           )}
+1834:         </div>
+1835:       </div>
+1836: 
+1837:       {isAvatarZoomed && user.avatarUrl && (
+1838:         <div 
+1839:           className="fixed inset-0 z-[100] flex items-center justify-center bg-black/90 cursor-zoom-out"
+1840:           onClick={() => setIsAvatarZoomed(false)}
+1841:         >
+1842:           <img 
+1843:             src={user.avatarUrl} 
+1844:             alt={user.name} 
+1845:             className="max-w-md w-full h-auto rounded-lg shadow-2xl border border-zinc-800"
+1846:           />
+1847:         </div>
+1848:       )}
+1849:     </div>
+1850:   );
+1851: }
+1852: 
+1853: export default function MissionControl() {
+1854:   const [dk, setDk] = useState(true);
+1855:   const [user, setUser] = useState<any>(null);
+1856:   // projectId and view states are currently managed locally.
+1857:   const [view, setView] = useState('board');
+1858:   const [projectId, setProjectId] = useState(PROJECTS[0].id);
+1859:   const [isDraftingTask, setIsDraftingTask] = useState(false);
+1860:   const [tasks, setTasks] = useState<Task[]>(migrateTasks(SEED_TASKS));
+1861:   const [execTasks, setExecTasks] = useState<Task[]>(migrateTasks(SEED_EXEC_TASKS));
+1862:   const [armoryAssets, setArmoryAssets] = useState(ARMORY_ASSETS);
+1863:   const [payouts, setPayouts] = useState(SEED_PAYOUTS);
+1864:   const [compliance, setCompliance] = useState(SEED_COMPLIANCE);
+1865:   const [crm, setCrm] = useState(SEED_CRM);
+1866:   const [openTaskId, setOpenTaskId] = useState<any>(null);
+1867:   const [searchQuery, setSearchQuery] = useState('');
+1868:   const [selectedDept, setSelectedDept] = useState<Department | 'all'>('all');
+1869:   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+1870:   
+1871:   const [isCommsOpen, setIsCommsOpen] = useState(false);
+1872:   const [globalChats, setGlobalChats] = useState<Record<string, ChatThread[]>>(initialGlobalChats);
+1873:   const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
+1874:   const [newMessageText, setNewMessageText] = useState('');
+1875:   const [isComposing, setIsComposing] = useState(false);
+1876: 
+1877:   const activeUserChats = user ? (globalChats[user.id] || []) : [];
+1878:   const totalUnread = activeUserChats.reduce((sum, chat) => sum + chat.unread, 0);
+1879: 
+1880:   useEffect(() => {
+1881:     setActiveThreadId(null);
+1882:     setIsComposing(false);
+1883:   }, [user?.id]);
+1884: 
+1885:   const t = theme(dk);
+1886:   const isExec = user?.tier === TIER.EXECUTIVE;
+1887: 
+1888:   useEffect(() => {
+1889:     const tasksWithoutDept = tasks.filter(t => !t.department);
+1890:     if (tasksWithoutDept.length > 0) {
+1891:       console.warn('Tasks missing department silo:', tasksWithoutDept);
+1892:     }
+1893:   }, [tasks]);
+1894: 
+1895:   /* ---- RBAC + tenancy filter: scoping happens BEFORE render -------------- */
+1896:   const visibleTasks = useMemo(() => {
+1897:     if (!user) return [];
+1898:     if (!tasks || tasks.length === 0) return [];
+1899: 
+1900:     // Step 1: Role-Based Access Control (Data Gate)
+1901:     let accessibleTasks = tasks;
+1902:     if (user.tier === TIER.EXECUTIVE) {
+1903:       accessibleTasks = selectedDept === 'all' ? tasks : tasks.filter(t => t.department?.toLowerCase() === selectedDept.toLowerCase());
+1904:     } else {
+1905:       // Tier 2: Hard-locked to their own department
+1906:       accessibleTasks = tasks.filter(t => t.department?.toLowerCase() === user.department?.toLowerCase());
+1907:     }
+1908: 
+1909:     // Step 2: Global Search Filter
+1910:     if (searchQuery.trim()) {
+1911:       const q = searchQuery.toLowerCase();
+1912:       return accessibleTasks.filter(t => 
+1913:         t.id.toLowerCase().includes(q) || 
+1914:         t.title.toLowerCase().includes(q) || 
+1915:         (t.assigneeId && t.assigneeId.toLowerCase().includes(q))
+1916:       );
+1917:     }
+1918: 
+1919:     return accessibleTasks;
+1920:   }, [tasks, user, searchQuery, selectedDept]);
+1921: 
+1922:   const reviewCount = useMemo(() => 
+1923:     visibleTasks.filter(t => t.status === 'review').length
+1924:   , [visibleTasks]);
+1925: 
+1926:   /* ---- Mutations (map 1:1 to Supabase .update() / .insert()) ------------- */
+1927:   const updateTask = (id, patch) =>
+1928:     setTasks((prev) => prev.map((task) => (task.id === id ? { ...task, ...patch } : task)));
+1929:   const patchCompliance = (id, patch) =>
+1930:     setCompliance((prev) => prev.map((row) => (row.id === id ? { ...row, ...patch } : row)));
+1931: 
+1932:   /* V3: vault row insertion — new empty editable rows pushed into state. */
+1933:   const addComplianceRow = () =>
+1934:     setCompliance((prev) => [...prev, { id: nextRowId('c'), item: '', due: '', state: 'pending' }]);
+1935: 
+1936:   const login = (u) => { setUser(u); setView('board'); setOpenTaskId(null); setIsSettingsOpen(false); };
+1937:   const logout = () => { setUser(null); setOpenTaskId(null); setSearchQuery(''); setIsSettingsOpen(false); };
+1938: 
+1939:   /* ---- Gate: authentication first ----------------------------------------- */
+1940:   if (!user) {
+1941:     return <LoginScreen dk={dk} t={t} onLogin={login} onToggleTheme={() => setDk((v) => !v)} />;
+1942:   }
+1943: 
+1944:   const openTask = openTaskId ? tasks.find((task) => task.id === openTaskId) : null;
+1945:   // Defense-in-depth: Tier 2 can never inspect a task outside their scope.
+1946:   const drawerTask = openTask && (isExec || openTask.assigneeId === user.id) ? openTask : null;
+1947: 
+1948:   const VIEW_TITLES: any = {
+1949:     board: null, // board renders the ProjectSwitcher instead of a title
+1950:     armory: 'The Armory',
+1951:     timeline: 'Timeline / Calendar',
+1952:     vault: 'Executive Vault',
+1953:   };
+1954: 
+1955:   return (
+1956:     <div className={`flex h-screen overflow-hidden antialiased ${t.app} ${dk ? 'dark' : ''}`}>
+1957:       <Sidebar
+1958:         dk={dk} t={t} user={user} view={view}
+1959:         onView={setView} onLogout={logout} onToggleTheme={() => setDk((v) => !v)}
+1960:         onSettingsClick={() => setIsSettingsOpen(true)}
+1961:       />
+1962: 
+1963:       <main className="flex-1 overflow-y-auto">
+1964:         <div className="mx-auto max-w-6xl px-8 py-8">
+1965:           <header className="mb-8 flex flex-wrap items-center gap-4">
+1966:             {view === 'board' ? (
+1967:               /* V3: interactive project switcher replaces the static <h1>. */
+1968:               <ProjectSwitcher dk={dk} t={t} projects={PROJECTS} activeId={projectId} onSelect={setProjectId} />
+1969:             ) : (
+1970:               <h1 className="text-lg font-semibold">{VIEW_TITLES[view]}</h1>
+1971:             )}
+1972: 
+1973:             {view === 'board' && (
+1974:               <div className={`ml-auto flex items-center gap-2 rounded-xl border px-3 py-2 ${t.surface} ${t.border}`}>
+1975:                 <Search size={14} className={t.faint} />
+1976:                 <input
+1977:                   value={searchQuery}
+1978:                   onChange={(e) => setSearchQuery(e.target.value)}
+1979:                   placeholder="Search tasks or IDs…"
+1980:                   className="bg-transparent text-sm outline-none w-48 placeholder:text-inherit"
+1981:                 />
+1982:               </div>
+1983:             )}
+1984:           </header>
+1985: 
+1986:           {view === 'board' && (
+1987:             <>
+1988:               {user.tier === TIER.EXECUTIVE && (
+1989:                 <div className="flex items-center gap-4 mb-6 p-4 border border-zinc-800 bg-zinc-900/50 rounded-lg">
+1990:                   {/* Executive Metric Bar */}
+1991:                   <div className="flex flex-col">
+1992:                     <span className="text-[10px] text-zinc-500 font-bold uppercase tracking-wider">Review Bottleneck</span>
+1993:                     <span className="text-xl font-mono text-white">{reviewCount} Tasks Pending</span>
+1994:                   </div>
+1995: 
+1996:                   {/* Department Switcher */}
+1997:                   <div className="ml-auto">
+1998:                     <select 
+1999:                       value={selectedDept} 
+2000:                       onChange={(e) => setSelectedDept(e.target.value as 'all' | Department)}
+2001:                       className="bg-black text-white p-2 text-xs font-bold uppercase tracking-wider rounded border border-zinc-700 outline-none"
+2002:                     >
+2003:                       <option value="all">Company-Wide</option>
+2004:                       <option value="software">Software</option>
+2005:                       <option value="design">Design</option>
+2006:                       <option value="data">Data</option>
+2007:                       <option value="comms">Comms & PR Dept</option>
+2008:                       <option value="executive">Executive Ops</option>
+2009:                     </select>
+2010:                   </div>
+2011:                 </div>
+2012:               )}
+2013:               <KanbanBoard
+2014:                 dk={dk}
+2015:                 t={t}
+2016:                 tasks={visibleTasks}
+2017:                 onTaskClick={(task) => setOpenTaskId(task.id)}
+2018:                 user={user}
+2019:                 onAddTask={() => setIsDraftingTask(true)}
+2020:                 onPatch={() => {}}
+2021:                 onDelete={() => {}}
+2022:               />
+2023:             </>
+2024:           )}
+2025:                     {view === 'armory' && <ArmoryView assets={armoryAssets} onAdd={(a) => setArmoryAssets(p => [...p, a])} onDelete={(id) => setArmoryAssets(p => p.filter(a => a.id !== id))} t={t} />}
+2026:           
+2027:           {view === 'timeline' && (
+2028:             <CalendarView 
+2029:               tasks={tasks}
+2030:               execTasks={execTasks}
+2031:               user={user}
+2032:               dk={dk}
+2033:               t={t}
+2034:               onPatchTask={(id: string, updates: any) => setTasks((prev) => prev.map((task) => (task.id === id ? { ...task, ...updates } : task)))}
+2035:               onPatchExecTask={(id: string, updates: any) => setExecTasks((prev) => prev.map((task) => (task.id === id ? { ...task, ...updates } : task)))}
+2036:             />
+2037:           )}
+2038: 
+2039:           {/* RBAC hard gate — the Vault subtree does not exist for Tier 2. */}
+2040:           {view === 'vault' && isExec && (
+2041:             <ExecutiveVault
+2042:               dk={dk} t={t}
+2043:               vaultState={{ payouts, setPayouts, compliance, setCompliance, crm, setCrm, execTasks, setExecTasks }}
+2044:               user={user}
+2045:             />
+2046:           )}
+2047:         </div>
+2048:       </main>
+2049: 
+2050:       {isDraftingTask && (
+2051:         <NewTaskModal 
+2052:           dk={dk} t={t} user={user} isExecBoard={false} 
+2053:           onClose={() => setIsDraftingTask(false)}
+2054:           onCreate={(draft) => {
+2055:             const newTask = { 
+2056:               ...draft, 
+2057:               department: user.tier === TIER.EXECUTIVE ? (draft.department || 'executive') : user.department 
+2058:             };
+2059:             const maxId = Math.max(...tasks.map(t => parseInt(t.id.split('-')[1]) || 0), 0);
+2060:             setTasks([...tasks, { id: `DP-${String(maxId + 1).padStart(3, '0')}`, ...newTask }]);
+2061:             setIsDraftingTask(false);
+2062:           }}
+2063:         />
+2064:       )}
+2065: 
+2066:       {drawerTask && (
+2067:         <TaskDrawer isExecBoard={false} dk={dk} t={t} task={tasks.find(t => t.id === openTaskId)}
+2068:           onClose={() => setOpenTaskId(null)}
+2069:           onPatch={(updates) => setTasks(tasks.map(t => t.id === openTaskId ? {...t, ...updates} : t))}
+2070:           onDelete={() => {
+2071:             setTasks(tasks.filter(t => t.id !== openTaskId));
+2072:             setOpenTaskId(null);
+2073:           }}
+2074:           user={user}
+2075:         />
+2076:       )}
+2077: 
+2078:       {isSettingsOpen && (
+2079:         <SettingsModal user={user} dk={dk} tasks={tasks} onClose={() => setIsSettingsOpen(false)} />
+2080:       )}
+2081: 
+2082:       <button 
+2083:         onClick={() => setIsCommsOpen(!isCommsOpen)}
+2084:         className="fixed bottom-8 right-8 z-[90] w-14 h-14 bg-black dark:bg-white rounded-full flex items-center justify-center shadow-2xl hover:scale-105 transition-transform border border-zinc-800 dark:border-zinc-200"
+2085:       >
+2086:         <img 
+2087:           src="/icons/message-icon.png" 
+2088:           alt="Messages" 
+2089:           className="w-7 h-7 object-contain transition-transform dark:invert-0 invert" 
+2090:         />
+2091:         {totalUnread > 0 && (
+2092:           <span className="absolute -top-1 -right-1 bg-blue-600 text-white text-[10px] font-bold w-5 h-5 flex items-center justify-center rounded-full border-2 border-zinc-950">
+2093:             {totalUnread}
+2094:           </span>
+2095:         )}
+2096:       </button>
+2097: 
+2098:       {isCommsOpen && (
+2099:         <div className="fixed inset-y-0 right-0 w-80 bg-white/70 dark:bg-zinc-950/70 backdrop-blur-2xl border-l border-zinc-200/50 dark:border-white/10 z-[100] flex flex-col shadow-2xl transition-transform duration-500 ease-out translate-x-0">
+2100:           <div className="p-6 pb-4 flex justify-between items-center">
+2101:             <h2 className="text-sm font-bold tracking-wide text-black dark:text-white">
+2102:               {isComposing ? 'New Message' : activeThreadId ? activeUserChats.find(c => c.userId === activeThreadId)?.name.split(' — ')[0] : 'Messages'}
+2103:             </h2>
+2104:             <div className="flex gap-4">
+2105:               {!activeThreadId && !isComposing && (
+2106:                 <button onClick={() => setIsComposing(true)} className="text-xs text-zinc-400 hover:text-black dark:hover:text-white transition-colors font-bold">+ NEW</button>
+2107:               )}
+2108:               {(activeThreadId || isComposing) && (
+2109:                 <button onClick={() => { setActiveThreadId(null); setIsComposing(false); }} className="text-xs text-zinc-400 hover:text-black dark:hover:text-white transition-colors">BACK</button>
+2110:               )}
+2111:               <button onClick={() => { setIsCommsOpen(false); setIsComposing(false); }} className="text-xs text-zinc-400 hover:text-black dark:hover:text-white transition-colors">CLOSE</button>
+2112:             </div>
+2113:           </div>
+2114: 
+2115:           <div className="flex-1 overflow-y-auto p-4 flex flex-col gap-2">
+2116:             {isComposing ? (
+2117:               Object.values(USERS).filter((member: any) => member.id !== user?.id).map((member: any) => (
+2118:                 <div 
+2119:                   key={member.id} 
+2120:                   onClick={() => {
+2121:                     const existingThread = activeUserChats.find(t => t.userId === member.id);
+2122:                     if (!existingThread) {
+2123:                       const newThread = { userId: member.id, name: member.name, unread: 0, messages: [] };
+2124:                       setGlobalChats(prev => ({
+2125:                         ...prev,
+2126:                         [user.id]: [newThread, ...(prev[user.id] || [])]
+2127:                       }));
+2128:                     }
+2129:                     setActiveThreadId(member.id);
+2130:                     setIsComposing(false);
+2131:                   }}
+2132:                   className="p-4 mx-2 rounded-2xl cursor-pointer hover:bg-black/5 dark:hover:bg-white/5 transition-all duration-300 flex items-center gap-3 group"
+2133:                 >
+2134:                   <div className="w-10 h-10 rounded-full bg-gradient-to-br from-zinc-200 to-zinc-300 dark:from-zinc-800 dark:to-zinc-900 flex items-center justify-center text-xs font-bold shadow-inner">
+2135:                     {member.name.substring(0,2).toUpperCase()}
+2136:                   </div>
+2137:                   <span className="text-sm font-medium text-black dark:text-white">{member.name.split(' — ')[0]}</span>
+2138:                 </div>
+2139:               ))
+2140:             ) : !activeThreadId ? (
+2141:               activeUserChats.map(chat => (
+2142:                 <div 
+2143:                   key={chat.userId} 
+2144:                   onClick={() => {
+2145:                     setActiveThreadId(chat.userId);
+2146:                     setGlobalChats(prev => {
+2147:                       const next = { ...prev };
+2148:                       if (next[user.id]) {
+2149:                         next[user.id] = next[user.id].map(t => t.userId === chat.userId ? { ...t, unread: 0 } : t);
+2150:                       }
+2151:                       return next;
+2152:                     });
+2153:                   }}
+2154:                   className="p-4 mx-2 rounded-2xl cursor-pointer hover:bg-black/5 dark:hover:bg-white/5 transition-all duration-300 flex justify-between items-center group"
+2155:                 >
+2156:                   <div className="flex items-center gap-3">
+2157:                     <div className="w-10 h-10 rounded-full bg-gradient-to-br from-zinc-200 to-zinc-300 dark:from-zinc-800 dark:to-zinc-900 flex items-center justify-center text-xs font-bold shadow-inner">
+2158:                       {chat.name.substring(0,2).toUpperCase()}
+2159:                     </div>
+2160:                     <span className="text-sm font-medium text-black dark:text-white">{chat.name.split(' — ')[0]}</span>
+2161:                   </div>
+2162:                   {chat.unread > 0 && <span className="w-2.5 h-2.5 bg-blue-500 rounded-full shadow-[0_0_8px_rgba(59,130,246,0.8)] flex-shrink-0"></span>}
+2163:                 </div>
+2164:               ))
+2165:             ) : (
+2166:               activeUserChats.find(c => c.userId === activeThreadId)?.messages.map(msg => (
+2167:                 <div key={msg.id} className={`flex flex-col ${msg.senderId === 'me' ? 'items-end' : 'items-start'} mb-4 px-4`}>
+2168:                   <div className={`p-3 px-4 max-w-[85%] text-sm shadow-sm ${
+2169:                     msg.senderId === 'me' 
+2170:                       ? 'bg-gradient-to-br from-blue-500 to-blue-600 text-white rounded-2xl rounded-tr-sm' 
+2171:                       : 'bg-white/60 dark:bg-zinc-800/60 backdrop-blur-md text-black dark:text-white rounded-2xl rounded-tl-sm border border-zinc-200/50 dark:border-white/5'
+2172:                   }`}>
+2173:                     {msg.text}
+2174:                   </div>
+2175:                   <span className="text-[10px] text-zinc-400 mt-1.5 px-1">{msg.timestamp}</span>
+2176:                 </div>
+2177:               ))
+2178:             )}
+2179:           </div>
+2180: 
+2181:           {activeThreadId && (
+2182:             <div className="p-4 bg-transparent mb-2">
+2183:               <form onSubmit={(e) => {
+2184:                 e.preventDefault();
+2185:                 if (!newMessageText.trim() || !user || !activeThreadId) return;
+2186: 
+2187:                 const timestamp = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+2188: 
+2189:                 setGlobalChats(prev => {
+2190:                   const next = { ...prev };
+2191: 
+2192:                   if (!next[user.id]) next[user.id] = [];
+2193:                   if (!next[activeThreadId]) next[activeThreadId] = [];
+2194: 
+2195:                   const msgForMe = { id: Date.now().toString(), senderId: 'me', text: newMessageText, timestamp };
+2196:                   const msgForThem = { id: Date.now().toString(), senderId: user.id, text: newMessageText, timestamp };
+2197: 
+2198:                   const myThreadIndex = next[user.id].findIndex(t => t.userId === activeThreadId);
+2199:                   if (myThreadIndex >= 0) {
+2200:                     next[user.id][myThreadIndex] = { ...next[user.id][myThreadIndex], messages: [...next[user.id][myThreadIndex].messages, msgForMe] };
+2201:                   } else {
+2202:                     const recipientName = Object.values(USERS).find((m: any) => m.id === activeThreadId)?.name || activeThreadId;
+2203:                     next[user.id] = [{ userId: activeThreadId, name: recipientName, unread: 0, messages: [msgForMe] }, ...next[user.id]];
+2204:                   }
+2205: 
+2206:                   const theirThreadIndex = next[activeThreadId].findIndex(t => t.userId === user.id);
+2207:                   if (theirThreadIndex >= 0) {
+2208:                     next[activeThreadId][theirThreadIndex] = { 
+2209:                       ...next[activeThreadId][theirThreadIndex], 
+2210:                       unread: next[activeThreadId][theirThreadIndex].unread + 1, 
+2211:                       messages: [...next[activeThreadId][theirThreadIndex].messages, msgForThem] 
+2212:                     };
+2213:                   } else {
+2214:                     const senderName = Object.values(USERS).find((m: any) => m.id === user.id)?.name || user.id;
+2215:                     next[activeThreadId] = [{ userId: user.id, name: senderName, unread: 1, messages: [msgForThem] }, ...next[activeThreadId]];
+2216:                   }
+2217: 
+2218:                   return next;
+2219:                 });
+2220: 
+2221:                 setNewMessageText('');
+2222:               }} className="relative flex items-center">
+2223:                 <input 
+2224:                   type="text" 
+2225:                   placeholder="iMessage..." 
+2226:                   value={newMessageText}
+2227:                   onChange={(e) => setNewMessageText(e.target.value)}
+2228:                   className="w-full bg-black/5 dark:bg-white/10 backdrop-blur-md border border-transparent focus:border-zinc-300 dark:focus:border-zinc-700 text-black dark:text-white rounded-full py-3 pl-4 pr-12 text-sm outline-none transition-all"
+2229:                 />
+2230:                 <button 
+2231:                   type="submit" 
+2232:                   disabled={!newMessageText.trim()}
+2233:                   className="absolute right-1.5 w-8 h-8 flex items-center justify-center bg-blue-500 hover:bg-blue-600 disabled:opacity-50 disabled:bg-zinc-400 rounded-full transition-colors"
+2234:                 >
+2235:                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
+2236:                     <path d="M12 19V5M5 12l7-7 7 7"/>
+2237:                   </svg>
+2238:                 </button>
+2239:               </form>
+2240:             </div>
+2241:           )}
+2242:         </div>
+2243:       )}
+2244:     </div>
+2245:   );
+2246: }
+2247: 
+2248: 
+The above content does NOT show the entire file contents. If you need to view any lines of the file which were not shown to complete your task, call this tool again to view those lines.

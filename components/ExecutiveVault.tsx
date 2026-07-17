@@ -1,0 +1,636 @@
+'use client';
+
+import { useState, useMemo } from 'react';
+import type { Task, TaskStatus } from '../lib/types';
+import { PROJECTS, REVENUE_SHARES, GLOBAL_WAR_CHEST, CLIENT_DEALS, USERS, INITIAL_TASKS, fmtDate } from '../lib/data';
+import TaskPanel from './TaskPanel';
+import {
+  Lock, Landmark, Scale, Users, KeyRound, Briefcase, X, Plus, CircleDashed, Timer, Eye, CheckCircle2, Search, ChevronDown
+} from 'lucide-react';
+
+type VaultTab = 'treasury' | 'compliance' | 'clients' | 'access' | 'ops';
+
+const TABS: { id: VaultTab; label: string; icon: React.ElementType }[] = [
+  { id: 'treasury', label: 'Treasury & Ledger', icon: Landmark },
+  { id: 'compliance', label: 'Statutory Compliance', icon: Scale },
+  { id: 'clients', label: 'Client Intelligence', icon: Users },
+  { id: 'access', label: 'Access Control', icon: KeyRound },
+  { id: 'ops', label: 'Executive Ops', icon: Briefcase },
+];
+
+function StatusBadge({ status, dark }: { status: TaskStatus; dark: boolean }) {
+  const map: Record<TaskStatus, string> = {
+    backlog: dark ? 'text-zinc-400 bg-zinc-800/50' : 'text-zinc-600 bg-zinc-100',
+    in_progress: dark ? 'text-blue-400 bg-blue-500/10' : 'text-blue-600 bg-blue-100',
+    review: dark ? 'text-amber-400 bg-amber-500/20' : 'text-amber-600 bg-amber-100',
+    deployed: dark ? 'text-emerald-400 bg-emerald-500/10' : 'text-emerald-600 bg-emerald-100',
+  };
+  const labels: Record<TaskStatus, string> = {
+    backlog: 'Backlog', in_progress: 'In Progress', review: 'Review', deployed: 'Deployed',
+  };
+  return (
+    <span className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wide ${map[status]}`}>
+      {labels[status]}
+    </span>
+  );
+}
+
+function Avatar({ user }: { user?: { initials: string; name: string } }) {
+  if (!user) return <div className="h-6 w-6 rounded-full bg-zinc-800 shrink-0" />;
+  return (
+    <div className="h-6 w-6 text-[10px] shrink-0 rounded-full bg-zinc-800 grid place-items-center font-semibold text-zinc-200" title={user.name}>
+      {user.initials}
+    </div>
+  );
+}
+
+const STATUSES: { key: TaskStatus; label: string; icon: React.ElementType }[] = [
+  { key: 'backlog', label: 'Backlog', icon: CircleDashed },
+  { key: 'in_progress', label: 'In Progress', icon: Timer },
+  { key: 'review', label: 'Review', icon: Eye },
+  { key: 'deployed', label: 'Deployed', icon: CheckCircle2 },
+];
+
+interface ExecutiveVaultProps {
+  dark: boolean;
+}
+
+export default function ExecutiveVault({ dark }: ExecutiveVaultProps) {
+  const [tab, setTab] = useState<VaultTab>('treasury');
+  const [project, setProject] = useState(PROJECTS[1].id);
+  const [revenue, setRevenue] = useState(100000);
+
+  type ComplianceStatus = 'UPCOMING' | 'DUE SOON' | 'COMPLIANT' | 'OVERDUE';
+  type ClientStage = 'NEGOTIATION' | 'PENDING' | 'CLOSED';
+  type VaultAccessStatus = 'GRANTED' | 'DENIED';
+
+  interface ComplianceRecord {
+    id: string;
+    obligation: string;
+    authority: string;
+    due: string;
+    amount: string;
+    status: ComplianceStatus;
+  }
+
+  interface ClientDealRecord {
+    id: string;
+    client: string;
+    deal: string;
+    lastContacted: string;
+    nextAction: string;
+    stage: ClientStage;
+  }
+
+  interface AccessRecord {
+    id: string;
+    member: string;
+    role: string;
+    initials: string;
+    clearance: string;
+    vaultAccess: VaultAccessStatus;
+  }
+
+  const STATUS_OPTIONS: ComplianceStatus[] = ['UPCOMING', 'DUE SOON', 'COMPLIANT', 'OVERDUE'];
+  const STAGE_OPTIONS: ClientStage[] = ['NEGOTIATION', 'PENDING', 'CLOSED'];
+  const CLEARANCE_OPTIONS = ['Tier 1 — Executive', 'Tier 2 — Software', 'Tier 2 — Design', 'Tier 2 — Data', 'Tier 2 — Comms & PR'];
+  const VAULT_ACCESS_OPTIONS: VaultAccessStatus[] = ['GRANTED', 'DENIED'];
+
+  const initialComplianceRecords: ComplianceRecord[] = [
+    { id: 'c-1', obligation: 'Corporate Income Tax (Q3)', authority: 'GRA', due: 'Sep 30, 2026', amount: '₵6,120', status: 'UPCOMING' },
+    { id: 'c-2', obligation: 'SSNIT Contributions — July', authority: 'SSNIT', due: 'Aug 14, 2026', amount: '₵2,340', status: 'UPCOMING' },
+    { id: 'c-3', obligation: 'Annual Returns Filing', authority: 'Registrar General', due: 'Filed', amount: '₵450', status: 'COMPLIANT' },
+    { id: 'c-4', obligation: 'VAT Return — June', authority: 'GRA', due: 'Jul 28, 2026', amount: '₵3,810', status: 'DUE SOON' },
+  ];
+
+  const initialClientDeals: ClientDealRecord[] = CLIENT_DEALS.map(deal => ({
+    id: deal.id,
+    client: deal.client,
+    deal: deal.deal,
+    lastContacted: deal.lastContacted,
+    nextAction: deal.nextAction,
+    stage: deal.stage as ClientStage,
+  }));
+
+  const initialAccessRecords: AccessRecord[] = USERS.map(user => ({
+    id: user.id,
+    member: user.name,
+    role: user.role,
+    initials: user.initials,
+    clearance: user.tier,
+    vaultAccess: user.tier.includes('Tier 1') ? 'GRANTED' : 'DENIED',
+  }));
+
+  const [complianceRecords, setComplianceRecords] = useState<ComplianceRecord[]>(initialComplianceRecords);
+  const [clientDeals, setClientDeals] = useState<ClientDealRecord[]>(initialClientDeals);
+  const [accessRecords, setAccessRecords] = useState<AccessRecord[]>(initialAccessRecords);
+
+  // Executive Ops state
+  const executiveUsers = ['u-dylan', 'u-duke'];
+  const initialExecTasks: Task[] = INITIAL_TASKS.filter(t => t.department === 'Executive Ops');
+  const [execTasks, setExecTasks] = useState<Task[]>(initialExecTasks);
+  const [execProject, setExecProject] = useState(PROJECTS[0].id);
+  const [execSearch, setExecSearch] = useState('');
+  const [selectedExecTask, setSelectedExecTask] = useState<Task | null>(null);
+  const [showNewExecTask, setShowNewExecTask] = useState(false);
+  const [draftExecTitle, setDraftExecTitle] = useState('');
+  const [draftExecDueDate, setDraftExecDueDate] = useState('');
+  const [draftExecAssignee, setDraftExecAssignee] = useState('u-dylan');
+
+  const handleNewExecTask = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!draftExecTitle.trim() || !draftExecDueDate.trim()) return;
+    const newTask: Task = {
+      id: `EX-${Math.floor(100 + Math.random() * 900)}`,
+      title: draftExecTitle,
+      status: 'backlog',
+      department: 'Executive Ops',
+      assigneeId: draftExecAssignee,
+      parentTaskId: null,
+      dueDate: draftExecDueDate,
+      projectId: PROJECTS[1].id,
+    };
+    setExecTasks(prev => [...prev, newTask]);
+    setDraftExecTitle('');
+    setDraftExecDueDate('');
+    setDraftExecAssignee('u-dylan');
+    setShowNewExecTask(false);
+  };
+
+  const handleUpdateExecTask = (updated: Task) => {
+    setExecTasks(prev => prev.map(t => t.id === updated.id ? updated : t));
+    setSelectedExecTask(updated);
+  };
+
+  const handleDeleteExecTask = (id: string) => {
+    setExecTasks(prev => prev.filter(t => t.id !== id));
+    setSelectedExecTask(null);
+  };
+
+  const filteredExecTasks = useMemo(() => {
+    let list = execTasks.filter(t => t.projectId === execProject && executiveUsers.includes(t.assigneeId));
+    if (execSearch.trim()) {
+      const q = execSearch.toLowerCase();
+      list = list.filter(tk => tk.title.toLowerCase().includes(q) || tk.id.toLowerCase().includes(q));
+    }
+    return list;
+  }, [execTasks, execProject, execSearch]);
+
+  const reviewExecCount = useMemo(() => filteredExecTasks.filter(tk => tk.status === 'review').length, [filteredExecTasks]);
+
+
+  const addComplianceRecord = () => {
+    setComplianceRecords(prev => [
+      ...prev,
+      { id: `c-${Date.now()}`, obligation: '', authority: '', due: '', amount: '', status: 'UPCOMING' },
+    ]);
+  };
+
+  const updateComplianceRecord = (id: string, field: keyof ComplianceRecord, value: string) => {
+    setComplianceRecords(prev => prev.map(record => record.id === id ? { ...record, [field]: value } : record));
+  };
+
+  const removeComplianceRecord = (id: string) => {
+    setComplianceRecords(prev => prev.filter(record => record.id !== id));
+  };
+
+  const addClientDeal = () => {
+    setClientDeals(prev => [
+      ...prev,
+      { id: `d-${Date.now()}`, client: '', deal: '', lastContacted: '', nextAction: '', stage: 'NEGOTIATION' },
+    ]);
+  };
+
+  const updateClientDeal = (id: string, field: keyof ClientDealRecord, value: string) => {
+    setClientDeals(prev => prev.map(record => record.id === id ? { ...record, [field]: value } : record));
+  };
+
+  const removeClientDeal = (id: string) => {
+    setClientDeals(prev => prev.filter(record => record.id !== id));
+  };
+
+  const updateAccessRecord = (id: string, field: keyof AccessRecord, value: string) => {
+    setAccessRecords(prev => prev.map(record => record.id === id ? { ...record, [field]: value } : record));
+  };
+
+  const t = {
+    bg: dark ? 'bg-[#0a0a0a] text-zinc-300' : 'bg-zinc-50 text-zinc-600',
+    card: dark ? 'bg-[#121212] border-zinc-800' : 'bg-white border-zinc-200',
+    text: dark ? 'text-white' : 'text-zinc-900',
+    sub: dark ? 'text-zinc-500' : 'text-zinc-400',
+    input: dark ? 'bg-[#1a1a1a] border-zinc-800 text-white' : 'bg-zinc-50 border-zinc-200 text-zinc-900',
+    row: dark ? 'border-zinc-800' : 'border-zinc-200',
+    tab: dark ? 'text-zinc-500 hover:text-zinc-300' : 'text-zinc-400 hover:text-zinc-700',
+    tabActive: dark ? 'text-white border-white' : 'text-zinc-900 border-zinc-900',
+    badge: dark ? 'border-zinc-700 text-zinc-500' : 'border-zinc-300 text-zinc-500',
+    badgeActive: dark ? 'bg-white text-black' : 'bg-zinc-900 text-white',
+  };
+
+  const formatCedi = (n: number) => `₵${n.toLocaleString()}`;
+
+  return (
+    <div className={`flex-1 overflow-y-auto p-8 ${t.bg}`}>
+      <div className="flex items-center gap-3 mb-2">
+        <div className={`p-2 rounded-lg border ${t.card}`}>
+          <Lock size={18} />
+        </div>
+        <div>
+          <h1 className={`text-2xl font-bold ${t.text}`}>Executive Vault</h1>
+          <p className={`text-xs ${t.sub}`}>Tier 1 clearance. This subtree is never mounted for lower tiers.</p>
+        </div>
+      </div>
+
+      <div className={`flex gap-1 border-b mb-8 mt-6 overflow-x-auto ${t.row}`}>
+        {TABS.map(tabItem => (
+          <button
+            key={tabItem.id}
+            onClick={() => setTab(tabItem.id)}
+            className={`flex items-center gap-2 px-4 py-3 text-xs font-medium whitespace-nowrap border-b-2 transition-colors -mb-px ${
+              tab === tabItem.id ? t.tabActive : `${t.tab} border-transparent`
+            }`}
+          >
+            <tabItem.icon size={14} />
+            {tabItem.label}
+          </button>
+        ))}
+      </div>
+
+      {tab === 'treasury' && (
+        <div className="space-y-8">
+          <div>
+            <p className={`text-[10px] font-bold tracking-widest uppercase mb-2 ${t.sub}`}>Global War Chest (All-Time)</p>
+            <p className={`text-5xl font-mono font-bold tracking-tighter ${t.text}`}>{formatCedi(GLOBAL_WAR_CHEST)}</p>
+          </div>
+
+          <div className={`rounded-xl border p-6 grid grid-cols-1 md:grid-cols-2 gap-6 ${t.card}`}>
+            <div>
+              <label className={`block text-xs font-medium mb-1.5 ${t.sub}`}>Select Active Project</label>
+              <select
+                value={project}
+                onChange={e => setProject(e.target.value)}
+                className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none cursor-pointer ${t.input}`}
+              >
+                {PROJECTS.map(p => <option key={p.id} value={p.id}>{p.label}</option>)}
+              </select>
+            </div>
+            <div>
+              <label className={`block text-xs font-medium mb-1.5 ${t.sub}`}>Project Revenue (GH₵)</label>
+              <input
+                type="number"
+                value={revenue}
+                onChange={e => setRevenue(Number(e.target.value) || 0)}
+                className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none ${t.input}`}
+              />
+            </div>
+          </div>
+
+          <div className={`rounded-xl border overflow-hidden ${t.card}`}>
+            <div className={`grid grid-cols-4 gap-4 px-6 py-3 text-[10px] font-bold tracking-widest uppercase ${t.sub} border-b ${t.row}`}>
+              <span>Role</span><span>Share</span><span>Amount</span><span>Status</span>
+            </div>
+            {REVENUE_SHARES.map((row, i) => (
+              <div key={i} className={`grid grid-cols-4 gap-4 px-6 py-4 items-center border-b last:border-0 ${t.row}`}>
+                <span className={`text-sm font-semibold ${t.text}`}>{row.role}</span>
+                <span className={`text-sm ${t.sub}`}>{row.share}%</span>
+                <span className={`text-sm font-mono ${t.text}`}>{formatCedi(Math.round(revenue * row.share / 100))}</span>
+                <span className={`inline-flex w-fit px-3 py-1 rounded border text-[10px] font-bold tracking-wider ${t.badge}`}>LOCKED</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {tab === 'clients' && (
+        <div className={`rounded-xl border overflow-hidden ${t.card}`}>
+          <div className={`grid grid-cols-[1.3fr_1fr_1fr_1fr_1fr] gap-4 px-6 py-3 text-[10px] font-bold tracking-widest uppercase ${t.sub} border-b ${t.row}`}>
+            <span>Client</span><span>Deal</span><span>Last Contacted</span><span>Next Action</span><span>Stage</span>
+          </div>
+          {clientDeals.map(record => (
+            <div key={record.id} className={`grid grid-cols-[1.3fr_1fr_1fr_1fr_1fr] gap-4 px-6 py-4 items-center border-b last:border-0 ${t.row}`}> 
+              <input
+                value={record.client}
+                onChange={e => updateClientDeal(record.id, 'client', e.target.value)}
+                className={`w-full rounded-xl border px-3.5 py-2 text-sm outline-none ${t.input}`}
+                placeholder="Client"
+              />
+              <input
+                value={record.deal}
+                onChange={e => updateClientDeal(record.id, 'deal', e.target.value)}
+                className={`w-full rounded-xl border px-3.5 py-2 text-sm outline-none ${t.input}`}
+                placeholder="Deal"
+              />
+              <input
+                value={record.lastContacted}
+                onChange={e => updateClientDeal(record.id, 'lastContacted', e.target.value)}
+                className={`w-full rounded-xl border px-3.5 py-2 text-sm outline-none ${t.input}`}
+                placeholder="Last contacted"
+              />
+              <input
+                value={record.nextAction}
+                onChange={e => updateClientDeal(record.id, 'nextAction', e.target.value)}
+                className={`w-full rounded-xl border px-3.5 py-2 text-sm outline-none ${t.input}`}
+                placeholder="Next action"
+              />
+              <div className="flex items-center gap-2">
+                <select
+                  value={record.stage}
+                  onChange={e => updateClientDeal(record.id, 'stage', e.target.value)}
+                  className={`w-full rounded-xl border px-3.5 py-2 text-sm outline-none ${t.input}`}
+                >
+                  {STAGE_OPTIONS.map(option => (
+                    <option key={option} value={option}>{option}</option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={() => removeClientDeal(record.id)}
+                  className={`text-zinc-400 hover:text-red-400 transition-colors`}
+                >
+                  <X size={18} />
+                </button>
+              </div>
+            </div>
+          ))}
+          <div className="px-6 py-4">
+            <button
+              type="button"
+              onClick={addClientDeal}
+              className={`flex items-center gap-2 text-sm font-medium ${t.sub} hover:text-white transition-colors`}
+            >
+              <Plus size={14} /> Add deal
+            </button>
+          </div>
+        </div>
+      )}
+
+      {tab === 'compliance' && (
+        <div className={`rounded-xl border overflow-hidden ${t.card}`}>
+          <div className={`grid grid-cols-[2fr_1fr_1fr_1fr_1fr] gap-4 px-6 py-3 text-[10px] font-bold tracking-widest uppercase ${t.sub} border-b ${t.row}`}>
+            <span>Obligation</span>
+            <span>Authority</span>
+            <span>Due</span>
+            <span>Amount</span>
+            <span>Status</span>
+          </div>
+          {complianceRecords.map(record => (
+            <div key={record.id} className={`grid grid-cols-[2fr_1fr_1fr_1fr_1fr] gap-4 px-6 py-4 items-center border-b last:border-0 ${t.row}`}>
+              <input
+                value={record.obligation}
+                onChange={e => updateComplianceRecord(record.id, 'obligation', e.target.value)}
+                className={`w-full rounded-xl border px-3.5 py-2 text-sm outline-none ${t.input}`}
+                placeholder="Obligation name"
+              />
+              <input
+                value={record.authority}
+                onChange={e => updateComplianceRecord(record.id, 'authority', e.target.value)}
+                className={`w-full rounded-xl border px-3.5 py-2 text-sm outline-none ${t.input}`}
+                placeholder="Authority"
+              />
+              <input
+                value={record.due}
+                onChange={e => updateComplianceRecord(record.id, 'due', e.target.value)}
+                className={`w-full rounded-xl border px-3.5 py-2 text-sm outline-none ${t.input}`}
+                placeholder="Due date"
+              />
+              <input
+                value={record.amount}
+                onChange={e => updateComplianceRecord(record.id, 'amount', e.target.value)}
+                className={`w-full rounded-xl border px-3.5 py-2 text-sm outline-none ${t.input}`}
+                placeholder="Amount"
+              />
+              <div className="flex items-center gap-2">
+                <select
+                  value={record.status}
+                  onChange={e => updateComplianceRecord(record.id, 'status', e.target.value)}
+                  className={`w-full rounded-xl border px-3.5 py-2 text-sm outline-none ${t.input}`}
+                >
+                  {STATUS_OPTIONS.map(option => (
+                    <option key={option} value={option}>{option}</option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={() => removeComplianceRecord(record.id)}
+                  className={`text-zinc-400 hover:text-red-400 transition-colors`}
+                >
+                  <X size={18} />
+                </button>
+              </div>
+            </div>
+          ))}
+          <div className="px-6 py-4">
+            <button
+              type="button"
+              onClick={addComplianceRecord}
+              className={`flex items-center gap-2 text-sm font-medium ${t.sub} hover:text-white transition-colors`}
+            >
+              <Plus size={14} /> Add obligation
+            </button>
+          </div>
+        </div>
+      )}
+
+      {tab === 'access' && (
+        <div className={`rounded-xl border overflow-hidden ${t.card}`}>
+          <div className={`grid grid-cols-[1fr_1fr_1.5fr_1fr] gap-4 px-6 py-3 text-[10px] font-bold tracking-widest uppercase ${t.sub} border-b ${t.row}`}>
+            <span>Member</span><span>Role</span><span>Clearance</span><span>Vault Access</span>
+          </div>
+          {accessRecords.map(record => {
+            const user = USERS.find(u => u.id === record.id);
+            const userColor = user?.color || 'bg-zinc-500';
+            return (
+            <div key={record.id} className={`grid grid-cols-[1fr_1fr_1.5fr_1fr] gap-4 px-6 py-4 items-center border-b last:border-0 ${t.row}`}>
+              <div className="flex items-center gap-3">
+                <div className={`w-8 h-8 rounded-full ${userColor} flex items-center justify-center font-bold text-white text-xs`}>
+                  {record.initials}
+                </div>
+                <span className={`text-sm font-semibold ${t.text}`}>{record.member}</span>
+              </div>
+              <span className={`text-sm ${t.sub}`}>{record.role}</span>
+              <select
+                value={record.clearance}
+                onChange={e => updateAccessRecord(record.id, 'clearance', e.target.value)}
+                className={`w-full rounded-xl border px-3.5 py-2 text-sm outline-none ${t.input}`}
+              >
+                {CLEARANCE_OPTIONS.map(option => (
+                  <option key={option} value={option}>{option}</option>
+                ))}
+              </select>
+              <select
+                value={record.vaultAccess}
+                onChange={e => updateAccessRecord(record.id, 'vaultAccess', e.target.value)}
+                className={`w-full rounded-xl border px-3.5 py-2 text-sm font-bold outline-none ${t.input}`}
+              >
+                {VAULT_ACCESS_OPTIONS.map(option => (
+                  <option key={option} value={option}>{option}</option>
+                ))}
+              </select>
+            </div>
+            );
+          })}
+        </div>
+      )}
+
+      {tab === 'ops' && (
+        <div className={`flex-1 overflow-auto flex flex-col p-0 -mx-8 -my-8 px-8 py-8 ${t.bg}`}>
+          {/* Header */}
+          <div className="flex items-center justify-between mb-6 gap-4">
+            <div className="relative">
+              <select
+                value={execProject}
+                onChange={e => setExecProject(e.target.value)}
+                className={`appearance-none rounded-full border pl-4 pr-10 py-2 text-sm font-medium outline-none cursor-pointer ${t.input}`}
+              >
+                {PROJECTS.map(p => (
+                  <option key={p.id} value={p.id}>{p.tag} {p.label}</option>
+                ))}
+              </select>
+              <ChevronDown size={14} className={`absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none ${t.sub}`} />
+            </div>
+            <div className="relative flex-1 max-w-xs">
+              <Search size={16} className={`absolute left-3 top-1/2 -translate-y-1/2 ${t.sub}`} />
+              <input
+                value={execSearch}
+                onChange={e => setExecSearch(e.target.value)}
+                placeholder="Search tasks or IDs..."
+                className={`w-full rounded-full border pl-9 pr-4 py-1.5 text-sm outline-none ${t.input}`}
+              />
+            </div>
+          </div>
+
+          {/* Review Bottleneck */}
+          <div className={`flex items-center justify-between rounded-xl border p-5 mb-6 ${t.banner}`}>
+            <div>
+              <p className={`text-[10px] font-bold tracking-widest uppercase mb-1 ${t.sub}`}>Review Bottleneck</p>
+              <p className={`text-2xl font-bold ${t.text}`}>{reviewExecCount} Tasks Pending</p>
+            </div>
+          </div>
+
+          {/* Kanban */}
+          <div className="flex gap-4 flex-1 overflow-x-auto pb-4">
+            {STATUSES.map(col => {
+              const columnTasks = filteredExecTasks.filter(tk => tk.status === col.key);
+              return (
+                <section key={col.key} className="flex-1 min-w-[220px] flex flex-col">
+                  <header className="flex items-center justify-between mb-3 px-1">
+                    <div className="flex items-center gap-2">
+                      <col.icon size={14} className={t.sub} />
+                      <h3 className={`text-sm font-semibold ${dark ? 'text-zinc-300' : 'text-zinc-700'}`}>{col.label}</h3>
+                      <span className={`font-mono text-[11px] ${t.sub}`}>{columnTasks.length}</span>
+                    </div>
+                    {col.key === 'backlog' && (
+                      <button
+                        onClick={() => setShowNewExecTask(true)}
+                        className={`text-xs font-medium ${t.sub} hover:text-white transition-colors`}
+                      >
+                        + New Task
+                      </button>
+                    )}
+                  </header>
+                  <div className="grid gap-2">
+                    {columnTasks.map(task => {
+                      const assignee = USERS.find(u => u.id === task.assigneeId);
+                      return (
+                        <button
+                          key={task.id}
+                          onClick={() => setSelectedExecTask(task)}
+                          className={`w-full text-left rounded-xl border p-3 shadow-sm transition-all hover:shadow-md cursor-pointer hover:border-zinc-600 ${t.card}`}
+                        >
+                          <div className="flex items-center justify-between mb-2">
+                            <span className={`font-mono text-[11px] ${t.sub}`}>{task.id}</span>
+                            <Avatar user={assignee} />
+                          </div>
+                          <p className={`text-[13px] font-medium leading-snug mb-2 ${t.text}`}>{task.title}</p>
+                          <div className="flex items-center justify-between">
+                            <StatusBadge status={task.status} dark={dark} />
+                            {task.dueDate && <span className={`text-[11px] font-medium ${t.sub}`}>{fmtDate(task.dueDate)}</span>}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
+              );
+            })}
+          </div>
+
+          {selectedExecTask && (
+            <TaskPanel
+              task={selectedExecTask}
+              dark={dark}
+              showDelete={true}
+              onClose={() => setSelectedExecTask(null)}
+              onUpdate={handleUpdateExecTask}
+              onDelete={handleDeleteExecTask}
+            />
+          )}
+        </div>
+      )}
+
+      {/* Executive Ops New Task Modal */}
+      {showNewExecTask && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className={`w-full max-w-md rounded-2xl border p-6 ${dark ? 'bg-[#121212] border-zinc-800' : 'bg-white border-zinc-200'}`}>
+            <div className="mb-5">
+              <h2 className={`text-xl font-bold ${t.text}`}>New Executive Task</h2>
+              <p className={`text-xs ${t.sub}`}>Duke and Dylan only</p>
+            </div>
+            <form onSubmit={handleNewExecTask} className="space-y-4">
+              <div>
+                <label className={`block text-xs font-bold mb-2 ${t.sub}`}>Task Title</label>
+                <input
+                  autoFocus
+                  value={draftExecTitle}
+                  onChange={e => setDraftExecTitle(e.target.value)}
+                  placeholder="What needs to be done?"
+                  className={`w-full rounded-2xl border px-4 py-3 text-sm outline-none ${t.input}`}
+                />
+              </div>
+              <div>
+                <label className={`block text-xs font-bold mb-2 ${t.sub}`}>Due Date <span className="text-[10px] font-medium text-zinc-500">(Required)</span></label>
+                <input
+                  type="date"
+                  value={draftExecDueDate}
+                  onChange={e => setDraftExecDueDate(e.target.value)}
+                  className={`w-full rounded-2xl border px-4 py-3 text-sm outline-none ${t.input}`}
+                />
+              </div>
+              <div>
+                <label className={`block text-xs font-bold mb-2 ${t.sub}`}>Assign To</label>
+                <select
+                  value={draftExecAssignee}
+                  onChange={e => setDraftExecAssignee(e.target.value)}
+                  className={`w-full rounded-2xl border px-4 py-3 text-sm outline-none ${t.input}`}
+                >
+                  {USERS.filter(u => executiveUsers.includes(u.id)).map(u => (
+                    <option key={u.id} value={u.id}>{u.name} — {u.role}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="flex items-center justify-between gap-3 pt-4">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowNewExecTask(false);
+                    setDraftExecTitle('');
+                    setDraftExecDueDate('');
+                    setDraftExecAssignee('u-dylan');
+                  }}
+                  className={`rounded-2xl border px-5 py-3 text-sm transition-colors ${dark ? 'border-zinc-600 text-zinc-300 hover:bg-zinc-800/80' : 'border-zinc-300 text-zinc-700 hover:bg-zinc-100'}`}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className={`rounded-2xl px-5 py-3 text-sm font-semibold transition-colors ${dark ? 'bg-zinc-900 text-white hover:bg-zinc-800' : 'bg-zinc-100 text-black hover:bg-zinc-200'}`}
+                >
+                  Create Task
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

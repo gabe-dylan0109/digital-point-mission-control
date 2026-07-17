@@ -1,0 +1,235 @@
+import type { User, Task, Project, ArmoryAsset, ClientDeal, Department } from './types';
+
+/**
+ * Closed department taxonomy (Sprint 1). Maps the canonical Department
+ * slugs to their legacy Title-Case display labels used throughout the
+ * current UI/seed data. This is the single source of truth for the
+ * exhaustive union — do not invent departments beyond this set.
+ */
+export const DEPARTMENT_LABELS: Record<Department, string> = {
+  software: 'Software',
+  design: 'Design',
+  data: 'Data',
+  comms: 'Comms & PR',
+  'executive-ops': 'Executive Ops',
+  unassigned: 'Unassigned',
+};
+
+
+export const USERS: User[] = [
+  { id: 'u-dylan', name: 'Dylan', role: 'Executive Director', initials: 'DY', department: 'Executive Ops', tier: 'Tier 1 — Executive', color: 'bg-indigo-500', email: 'dylan@digitalpoint.com', emergencyContact: '+233 20 000 0001' },
+  { id: 'u-duke', name: 'Duke', role: 'Executive Director', initials: 'DK', department: 'Executive Ops', tier: 'Tier 1 — Executive', color: 'bg-blue-500', email: 'duke@digitalpoint.com', emergencyContact: '+233 20 000 0002' },
+  { id: 'u-rodney', name: 'Rodney', role: 'Lead Software Engineer', initials: 'RD', department: 'Software', tier: 'Tier 2 — Software', color: 'bg-cyan-400', email: 'rodney@digitalpoint.com', isDeptHead: true, emergencyContact: '+233 20 000 0003' },
+  { id: 'u-nadia', name: 'Nadia', role: 'PR Lead', initials: 'NA', department: 'Comms & PR', tier: 'Tier 2 — Comms', color: 'bg-rose-400', email: 'nadia@digitalpoint.com', isDeptHead: true, emergencyContact: '+233 20 000 0006' },
+  { id: 'u-kenneth', name: 'Kenneth', role: 'Lead UI/UX Architect', initials: 'KN', department: 'Design', tier: 'Tier 3 — Staff', color: 'bg-purple-400', email: 'kenneth@digitalpoint.com', emergencyContact: '+233 20 000 0004' },
+  { id: 'u-kelvin', name: 'Kelvin', role: 'Data Analytics', initials: 'KV', department: 'Data', tier: 'Tier 3 — Staff', color: 'bg-emerald-400', email: 'kelvin@digitalpoint.com', emergencyContact: '+233 20 000 0005' },
+];
+
+export const AUTH_MAP: Record<string, string> = {
+  'dylan@digitalpoint.com': 'u-dylan',
+  'rodney@digitalpoint.com': 'u-rodney',
+  'nadia@digitalpoint.com': 'u-nadia',
+  'duke@digitalpoint.com': 'u-duke',
+};
+
+export const PROJECTS: Project[] = [
+  { id: 'web-redesign', label: 'Corporate Website Redesign', tag: 'WEB' },
+  { id: 'gov-ai', label: 'Gov AI Tender', tag: 'GOV' },
+];
+
+export const INITIAL_TASKS: Task[] = [
+  { id: 'DP-001', title: 'Low-fidelity wireframes — marketing site', status: 'deployed', department: 'Design', assigneeId: 'u-kenneth', parentTaskId: null, dueDate: '2026-07-15', projectId: 'web-redesign' },
+  { id: 'DP-002', title: 'High-fidelity Figma prototype', status: 'review', department: 'Design', assigneeId: 'u-kenneth', parentTaskId: null, dueDate: '2026-07-12', projectId: 'web-redesign' },
+  { id: 'DP-003', title: 'Next.js 14 App Router scaffold', status: 'review', department: 'Software', assigneeId: 'u-rodney', parentTaskId: null, dueDate: '2026-07-05', projectId: 'web-redesign' },
+  { id: 'DP-004', title: 'Supabase Auth + RLS integration', status: 'backlog', department: 'Software', assigneeId: 'u-rodney', parentTaskId: null, dueDate: '2026-07-29', projectId: 'web-redesign' },
+  { id: 'DP-005', title: 'Analytics & event tracking plan', status: 'in_progress', department: 'Data', assigneeId: 'u-kelvin', parentTaskId: null, dueDate: '2026-07-22', projectId: 'web-redesign' },
+  { id: 'DP-006', title: 'Executive review & launch sign-off', status: 'backlog', department: 'Executive Ops', assigneeId: 'u-dylan', parentTaskId: null, dueDate: '2026-07-25', projectId: 'web-redesign' },
+  { id: 'DP-007', title: 'Stakeholder comms — launch brief', status: 'in_progress', department: 'Executive Ops', assigneeId: 'u-duke', parentTaskId: null, dueDate: '2026-07-18', projectId: 'web-redesign' },
+  { id: 'DP-008', title: 'Launch comms — press kit & social', status: 'in_progress', department: 'Comms & PR', assigneeId: 'u-nadia', parentTaskId: null, dueDate: '2026-07-10', projectId: 'web-redesign' },
+  { id: 'DP-009', title: 'Discovery workshop — ordering flows', status: 'in_progress', department: 'Design', assigneeId: 'u-kenneth', parentTaskId: null, dueDate: '2026-07-08', projectId: 'web-redesign' },
+  { id: 'DP-010', title: 'Tender technical response — architecture annex', status: 'backlog', department: 'Software', assigneeId: 'u-rodney', parentTaskId: null, dueDate: '2026-07-28', projectId: 'gov-ai' },
+  { id: 'EX-001', title: 'File Q3 Corporate Taxes', status: 'backlog', department: 'Executive Ops', assigneeId: 'u-dylan', parentTaskId: null, dueDate: '2026-07-30', projectId: 'gov-ai' },
+  { id: 'EX-002', title: 'Board resolution — tender submission', status: 'in_progress', department: 'Executive Ops', assigneeId: 'u-duke', parentTaskId: null, dueDate: '2026-07-20', projectId: 'gov-ai' },
+];
+
+export const ARMORY_ASSETS: ArmoryAsset[] = [
+  { id: 'a1', title: 'Figma Component Library', subtitle: 'DP-DS v2.4 • 214 components', icon: 'pin', pinned: true },
+  { id: 'a2', title: 'Brand Guidelines', subtitle: 'Monochrome mandate • PDF 8.2 MB', icon: 'external', url: 'https://drive.digitalpoint.co/brand-guidelines.pdf' },
+  { id: 'a3', title: 'API Environment Variables', subtitle: 'Staging + Production • Vault-sealed', icon: 'key' },
+  { id: 'a4', title: 'Supabase Schema Reference', subtitle: 'ERD + RLS policy map', icon: 'database' },
+];
+
+export const CLIENT_DEALS: ClientDeal[] = [
+  { id: 'c1', client: "Laryea's Dairy", deal: 'Yogurt App — Phase 2', lastContacted: 'Jul 08, 2026', nextAction: 'Send revised SOW by Jul', stage: 'NEGOTIATION' },
+  { id: 'c2', client: 'KPMG Advisory', deal: 'Fintech Dashboard Audit', lastContacted: 'Jul 03, 2026', nextAction: 'Follow-up call — partner', stage: 'PENDING' },
+  { id: 'c3', client: 'Ministry of Communicat...', deal: 'Gov AI Tender', lastContacted: 'Jun 26, 2026', nextAction: 'Await evaluation commit', stage: 'PENDING' },
+];
+
+export const REVENUE_SHARES = [
+  { role: 'Corporate War Chest', share: 20 },
+  { role: 'Dylan — Executive Director', share: 20, userId: 'u-dylan' },
+  { role: 'Duke — Executive Director', share: 20, userId: 'u-duke' },
+  { role: 'Rodney — Lead Software Engineer', share: 10, userId: 'u-rodney' },
+  { role: 'Kenneth — Lead UI/UX Architect', share: 10, userId: 'u-kenneth' },
+  { role: 'Kelvin — Data Analytics', share: 10, userId: 'u-kelvin' },
+];
+
+export const GLOBAL_WAR_CHEST = 142500;
+
+export const DEPARTMENTS = ['Software', 'Design', 'Data', 'Comms & PR', 'Executive Ops', 'COMPANY-WIDE'];
+
+export function getUserById(id: string): User | undefined {
+  return USERS.find(u => u.id === id);
+}
+
+export function isExecutive(user: User): boolean {
+  return user.tier.includes('Tier 1');
+}
+
+export function fmtDate(d: string): string {
+  return new Date(d).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+}
+
+/**
+ * The set of legacy/display department labels currently recognized as
+ * valid, mapped against the closed Department taxonomy. Any value not
+ * found here (or missing entirely) is considered "unknown" and will be
+ * coerced to 'unassigned' by normalizeTask().
+ */
+const KNOWN_DEPARTMENT_LABELS = new Set(Object.values(DEPARTMENT_LABELS));
+
+/**
+ * normalizeTask() — migration utility for legacy tasks.
+ *
+ * Any task with a missing, empty, or unrecognized `department` value is
+ * coerced to the safe fallback `'unassigned'` (i.e. DEPARTMENT_LABELS.unassigned
+ * = 'Unassigned') and flagged with `unmapped: true` so the UI can render a
+ * visible amber "UNMAPPED" chip. This guarantees the app never crashes when
+ * a task lacks a valid department.
+ */
+export function normalizeTask(task: Task): Task {
+  const dept = task.department;
+  const isKnown = typeof dept === 'string' && dept.length > 0 && KNOWN_DEPARTMENT_LABELS.has(dept);
+
+  if (isKnown) {
+    return { ...task, unmapped: false };
+  }
+
+  return {
+    ...task,
+    department: DEPARTMENT_LABELS.unassigned,
+    unmapped: true,
+  };
+}
+
+/**
+ * Reverse lookup: Title-Case display label (lowercased) -> canonical
+ * Department slug. Built once from DEPARTMENT_LABELS so both the seed
+ * data's legacy Title-Case strings ('Software', 'Executive Ops', ...)
+ * and any future slug-based values normalize to the same comparable key.
+ */
+const LABEL_TO_SLUG: Record<string, Department> = Object.entries(DEPARTMENT_LABELS).reduce(
+  (acc, [slug, label]) => {
+    acc[label.toLowerCase()] = slug as Department;
+    return acc;
+  },
+  {} as Record<string, Department>
+);
+
+/**
+ * toDepartmentSlug() — standardizes any legacy Title-Case string or slug
+ * into a canonical Department slug. Missing/unrecognized values coerce to
+ * 'unassigned' — this guarantees selectVisibleTasks() never throws on
+ * malformed seed data.
+ */
+function toDepartmentSlug(value: string | undefined | null): Department {
+  if (!value) return 'unassigned';
+  const lower = value.toLowerCase();
+
+  // Case 1: value is already a canonical slug (e.g. 'software').
+  if (lower in DEPARTMENT_LABELS) return lower as Department;
+
+  // Case 2: value is a legacy Title-Case display label (e.g. 'Software').
+  if (LABEL_TO_SLUG[lower]) return LABEL_TO_SLUG[lower];
+
+  // Case 3: unrecognized — crash-proof fallback.
+  return 'unassigned';
+}
+
+/* RLS: USING (department = auth.jwt()->>'department' OR is_tier1(auth.uid())) */
+export function selectVisibleTasks(currentUser: User, tasks: Task[]): Task[] {
+  // Tier 1 Rule: Executives see everything, including unassigned tasks.
+  if (isExecutive(currentUser)) return tasks;
+
+  // Tier 2 Rule: department-scoped visibility only. Unassigned/unmatched
+  // tasks are never shown to Tier 2 — they remain Tier 1 exclusive.
+  const userDeptSlug = toDepartmentSlug(currentUser.department);
+  return tasks.filter(task => {
+    const taskDeptSlug = toDepartmentSlug(task.department);
+    if (taskDeptSlug === 'unassigned') return false;
+    return taskDeptSlug === userDeptSlug;
+  });
+}
+
+/* RLS: WITH CHECK (is_tier1(auth.uid()) OR new.department = actor_department()) */
+export function selectAssignableUsers(currentUser: User, taskDepartment: string): User[] {
+  // Tier 1 Rule: executives may reassign a task to any member of the roster.
+  if (isExecutive(currentUser)) return USERS;
+
+  // Tier 2 Rule: department-scoped roster only. Members outside the task's
+  // department are completely absent from the returned array — this is a
+  // hard exclusion, not a UI-level disabled state.
+  const taskDeptSlug = toDepartmentSlug(taskDepartment);
+  return USERS.filter(u => toDepartmentSlug(u.department) === taskDeptSlug);
+}
+
+export interface ExecutiveMetrics {
+
+  totalActive: number;
+  totalCompleted: number;
+  overdueCount: number;
+  perDepartment: Record<string, number>;
+}
+
+/**
+ * deriveExecutiveMetrics() — Sprint 3, Tier 1 exclusive.
+ *
+ * Pure derivation: computes every metric fresh from the supplied
+ * `visibleTasks` array at render time. No stored/cached counters are
+ * ever persisted — callers must re-invoke this on every render with the
+ * current task snapshot (e.g. via useMemo keyed on the task array).
+ *
+ * Expects `visibleTasks` to already be the output of selectVisibleTasks()
+ * (optionally further scoped by project) — this function performs no
+ * tier-based filtering of its own.
+ */
+export function deriveExecutiveMetrics(visibleTasks: Task[]): ExecutiveMetrics {
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+
+  let totalActive = 0;
+  let totalCompleted = 0;
+  let overdueCount = 0;
+  const perDepartment: Record<string, number> = {};
+
+  visibleTasks.forEach(task => {
+    const isCompleted = task.status === 'deployed';
+    if (isCompleted) {
+      totalCompleted += 1;
+    } else {
+      totalActive += 1;
+      if (task.dueDate) {
+        const due = new Date(task.dueDate);
+        if (due < today) overdueCount += 1;
+      }
+    }
+
+    const label = DEPARTMENT_LABELS[toDepartmentSlug(task.department)];
+    perDepartment[label] = (perDepartment[label] || 0) + 1;
+  });
+
+  return { totalActive, totalCompleted, overdueCount, perDepartment };
+}
+
+
+
