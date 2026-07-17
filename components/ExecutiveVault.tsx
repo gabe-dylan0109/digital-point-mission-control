@@ -4,6 +4,7 @@ import { useState, useMemo } from 'react';
 import type { Task, TaskStatus } from '../lib/types';
 import { PROJECTS, REVENUE_SHARES, GLOBAL_WAR_CHEST, CLIENT_DEALS, USERS, INITIAL_TASKS, fmtDate } from '../lib/data';
 import TaskPanel from './TaskPanel';
+import type { User } from '../lib/types';
 import {
   Lock, Landmark, Scale, Users, KeyRound, Briefcase, X, Plus, CircleDashed, Timer, Eye, CheckCircle2, Search, ChevronDown
 } from 'lucide-react';
@@ -52,10 +53,11 @@ const STATUSES: { key: TaskStatus; label: string; icon: React.ElementType }[] = 
 ];
 
 interface ExecutiveVaultProps {
+  currentUser: User;
   dark: boolean;
 }
 
-export default function ExecutiveVault({ dark }: ExecutiveVaultProps) {
+export default function ExecutiveVault({ currentUser, dark }: ExecutiveVaultProps) {
   const [tab, setTab] = useState<VaultTab>('treasury');
   const [project, setProject] = useState(PROJECTS[1].id);
   const [revenue, setRevenue] = useState(100000);
@@ -224,6 +226,7 @@ export default function ExecutiveVault({ dark }: ExecutiveVaultProps) {
     tabActive: dark ? 'text-white border-white' : 'text-zinc-900 border-zinc-900',
     badge: dark ? 'border-zinc-700 text-zinc-500' : 'border-zinc-300 text-zinc-500',
     badgeActive: dark ? 'bg-white text-black' : 'bg-zinc-900 text-white',
+    banner: dark ? 'bg-[#121212] border-zinc-800' : 'bg-white border-zinc-200',
   };
 
   const formatCedi = (n: number) => `₵${n.toLocaleString()}`;
@@ -557,6 +560,7 @@ export default function ExecutiveVault({ dark }: ExecutiveVaultProps) {
           {selectedExecTask && (
             <TaskPanel
               task={selectedExecTask}
+              currentUser={currentUser}
               dark={dark}
               showDelete={true}
               onClose={() => setSelectedExecTask(null)}

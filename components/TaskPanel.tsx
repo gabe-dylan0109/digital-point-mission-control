@@ -2,8 +2,8 @@
 
 import { useState } from 'react';
 import type { Task, TaskStatus, User } from '../lib/types';
-import { USERS, DEPARTMENT_LABELS, normalizeTask } from '../lib/data';
-import { CircleDashed, Timer, Eye, CheckCircle2, X, AlertTriangle } from 'lucide-react';
+import { USERS, DEPARTMENT_LABELS, normalizeTask, selectAssignableUsers, isExecutive } from '../lib/data';
+import { CircleDashed, Timer, Eye, CheckCircle2, X, AlertTriangle, Lock } from 'lucide-react';
 
 const STATUSES: { key: TaskStatus; label: string; icon: React.ElementType }[] = [
   { key: 'backlog', label: 'Backlog', icon: CircleDashed },
@@ -19,6 +19,7 @@ const DEPARTMENTS = Object.values(DEPARTMENT_LABELS).filter(label => label !== D
 
 interface TaskPanelProps {
   task: Task;
+  currentUser: User;
   dark: boolean;
   showDelete?: boolean;
   onClose: () => void;
@@ -26,7 +27,7 @@ interface TaskPanelProps {
   onDelete?: (id: string) => void;
 }
 
-export default function TaskPanel({ task, dark, showDelete, onClose, onUpdate, onDelete }: TaskPanelProps) {
+export default function TaskPanel({ task, currentUser, dark, showDelete, onClose, onUpdate, onDelete }: TaskPanelProps) {
   const panel = dark ? 'bg-[#121212] border-zinc-800' : 'bg-white border-zinc-200';
   const input = dark ? 'bg-[#1a1a1a] border-zinc-800 text-white' : 'bg-zinc-50 border-zinc-200 text-zinc-900';
   const label = dark ? 'text-zinc-400' : 'text-zinc-500';
@@ -44,6 +45,14 @@ export default function TaskPanel({ task, dark, showDelete, onClose, onUpdate, o
   };
 
   const handleSave = () => {
+    // Defense: Guard clause against unauthorized mutation
+    if (!isExecutive(currentUser)) {
+      const allowed = selectAssignableUsers(currentUser, draftTask.department);
+      if (draftTask.assigneeId !== task.assigneeId && !allowed.find(u => u.id === draftTask.assigneeId)) {
+        console.error('ACCESS_DENIED: Unauthorized reassignment attempt');
+        return;
+      }
+    }
     onUpdate(draftTask);
     onClose();
   };
@@ -106,15 +115,27 @@ export default function TaskPanel({ task, dark, showDelete, onClose, onUpdate, o
 
             <div>
               <label className={`block text-xs font-medium mb-1.5 ${label}`}>Assignee</label>
-              <select
-                value={draftTask.assigneeId}
-                onChange={e => updateDraft({ assigneeId: e.target.value })}
-                className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none cursor-pointer ${input}`}
-              >
-                {USERS.map((u: User) => (
-                  <option key={u.id} value={u.id}>{u.name} — {u.role}</option>
-                ))}
-              </select>
+              {isExecutive(currentUser) ? (
+                <select
+                  value={draftTask.assigneeId}
+                  onChange={e => updateDraft({ assigneeId: e.target.value })}
+                  className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none cursor-pointer ${input}`}
+                >
+                  {selectAssignableUsers(currentUser, draftTask.department).map((u: User) => (
+                    <option key={u.id} value={u.id}>{u.name} — {u.role}</option>
+                  ))}
+                </select>
+              ) : (
+                <div className={`w-full rounded-xl border px-3.5 py-2.5 text-sm ${input} flex items-center justify-between`}>
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono">{assignee ? assignee.name : 'Unassigned'}</span>
+                  </div>
+                  <div className="flex items-center gap-1.5 text-xs text-zinc-500">
+                    <Lock size={12} />
+                    <span className="uppercase tracking-wider">CLEARANCE: TIER 1 REQUIRED</span>
+                  </div>
+                </div>
+              )}
             </div>
 
             <div>

@@ -1,11 +1,12 @@
 'use client';
 
 import { useState, useMemo } from 'react';
-import type { Task } from '../lib/types';
+import type { Task, User } from '../lib/types';
 import { USERS, getUserById } from '../lib/data';
 import TaskPanel from './TaskPanel';
 
 interface TimelineCalendarProps {
+  currentUser: User;
   tasks: Task[];
   setTasks: (fn: (prev: Task[]) => Task[]) => void;
   dark: boolean;
@@ -18,7 +19,7 @@ const STATUS_DOT: Record<string, string> = {
   deployed: 'bg-emerald-500',
 };
 
-export default function TimelineCalendar({ tasks, setTasks, dark }: TimelineCalendarProps) {
+export default function TimelineCalendar({ currentUser, tasks, setTasks, dark }: TimelineCalendarProps) {
   const [month, setMonth] = useState(new Date(2026, 6, 1)); // July 2026
   const [selectedTask, setSelectedTask] = useState<Task | null>(null);
 
@@ -124,6 +125,7 @@ export default function TimelineCalendar({ tasks, setTasks, dark }: TimelineCale
       {selectedTask && (
         <TaskPanel
           task={selectedTask}
+          currentUser={currentUser}
           dark={dark}
           onClose={() => setSelectedTask(null)}
           onUpdate={(updated) => {

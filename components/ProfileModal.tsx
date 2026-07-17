@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import type { User } from '../lib/types';
-import { USERS, DEPARTMENTS } from '../lib/data';
+import { USERS, DEPARTMENTS, selectDirectory, AVATAR_MAP } from '../lib/data';
 import { X } from 'lucide-react';
 
 interface ProfileModalProps {
@@ -20,7 +20,8 @@ export default function ProfileModal({ user, activeTasks, deployedTasks, dark, o
   const [activeTab, setActiveTab] = useState<'profile' | 'directory'>('profile');
   const [passwordFields, setPasswordFields] = useState({ current: '', next: '' });
   const [directoryUsers, setDirectoryUsers] = useState(USERS);
-  const canViewDirectory = user.tier.includes('Tier 1');
+  const directory = selectDirectory(user);
+  const canViewDirectory = directory !== null;
   const modal = dark ? 'bg-[#121212] border-zinc-700' : 'bg-white border-zinc-200';
   const input = dark ? 'bg-[#1a1a1a] border-zinc-800 text-white' : 'bg-zinc-50 border-zinc-200 text-zinc-900';
   const label = dark ? 'text-zinc-500' : 'text-zinc-400';
@@ -54,14 +55,15 @@ export default function ProfileModal({ user, activeTasks, deployedTasks, dark, o
               >
                 My Profile
               </button>
-              <button
-                type="button"
-                onClick={() => setActiveTab('directory')}
-                className={`text-sm font-semibold uppercase tracking-[0.2em] py-2 border-b-2 transition-colors ${activeTab === 'directory' ? 'border-white text-white' : 'border-transparent text-zinc-500 hover:text-white'}`}
-                disabled={!canViewDirectory}
-              >
-                Company Directory
-              </button>
+              {canViewDirectory && (
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('directory')}
+                  className={`text-sm font-semibold uppercase tracking-[0.2em] py-2 border-b-2 transition-colors ${activeTab === 'directory' ? 'border-white text-white' : 'border-transparent text-zinc-500 hover:text-white'}`}
+                >
+                  Company Directory
+                </button>
+              )}
             </div>
             <div className={`text-xs uppercase tracking-[0.2em] ${label}`}>{user.tier}</div>
           </div>
@@ -172,21 +174,13 @@ export default function ProfileModal({ user, activeTasks, deployedTasks, dark, o
             </>
           )}
 
-          {activeTab === 'directory' && canViewDirectory && (
+          {activeTab === 'directory' && directory && (
             <div className="space-y-4">
-              {directoryUsers.map(directoryUser => (
+              {directory.map(directoryUser => (
                 <div key={directoryUser.id} className={`rounded-2xl border p-4 ${dark ? 'border-zinc-800' : 'border-zinc-200'}`}>
                   <div className="flex items-center gap-4 mb-3">
-                    <div className="h-12 w-12 rounded-full overflow-hidden bg-zinc-900">
-                      <img
-                        src={`/headshots/${directoryUser.name}.png`}
-                        alt={directoryUser.name}
-                        className="h-full w-full object-cover"
-                        onError={(e) => {
-                          const target = e.currentTarget as HTMLImageElement;
-                          target.src = `/headshots/${directoryUser.name}.jpeg`;
-                        }}
-                      />
+                    <div className={`h-12 w-12 rounded-full flex items-center justify-center font-bold text-white text-lg ${directoryUser.color || 'bg-zinc-800'}`}>
+                      {AVATAR_MAP[directoryUser.id] || directoryUser.initials}
                     </div>
                     <div>
                       <div className={`text-sm font-semibold ${dark ? 'text-white' : 'text-zinc-900'}`}>{directoryUser.name}</div>

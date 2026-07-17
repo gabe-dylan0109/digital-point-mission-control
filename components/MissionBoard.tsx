@@ -274,6 +274,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark }: Mis
       {selectedTask && (
         <TaskPanel
           task={selectedTask}
+          currentUser={currentUser}
           dark={dark}
           showDelete={exec}
           onClose={() => setSelectedTask(null)}

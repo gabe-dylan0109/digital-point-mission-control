@@ -16,6 +16,15 @@ export const DEPARTMENT_LABELS: Record<Department, string> = {
 };
 
 
+export const AVATAR_MAP: Record<string, string> = {
+  'u-dylan': 'DY',
+  'u-duke': 'DK',
+  'u-rodney': 'RD',
+  'u-nadia': 'NA',
+  'u-kenneth': 'KN',
+  'u-kelvin': 'KV',
+};
+
 export const USERS: User[] = [
   { id: 'u-dylan', name: 'Dylan', role: 'Executive Director', initials: 'DY', department: 'Executive Ops', tier: 'Tier 1 — Executive', color: 'bg-indigo-500', email: 'dylan@digitalpoint.com', emergencyContact: '+233 20 000 0001' },
   { id: 'u-duke', name: 'Duke', role: 'Executive Director', initials: 'DK', department: 'Executive Ops', tier: 'Tier 1 — Executive', color: 'bg-blue-500', email: 'duke@digitalpoint.com', emergencyContact: '+233 20 000 0002' },
@@ -172,7 +181,10 @@ export function selectVisibleTasks(currentUser: User, tasks: Task[]): Task[] {
 }
 
 /* RLS: WITH CHECK (is_tier1(auth.uid()) OR new.department = actor_department()) */
-export function selectAssignableUsers(currentUser: User, taskDepartment: string): User[] {
+export function selectAssignableUsers(currentUser: User | undefined, taskDepartment: string): User[] {
+  // Guard against guest access
+  if (!currentUser) return [];
+
   // Tier 1 Rule: executives may reassign a task to any member of the roster.
   if (isExecutive(currentUser)) return USERS;
 
@@ -181,6 +193,12 @@ export function selectAssignableUsers(currentUser: User, taskDepartment: string)
   // hard exclusion, not a UI-level disabled state.
   const taskDeptSlug = toDepartmentSlug(taskDepartment);
   return USERS.filter(u => toDepartmentSlug(u.department) === taskDeptSlug);
+}
+
+/* RLS: directory SELECT restricted to is_tier1(auth.uid()) */
+export function selectDirectory(currentUser: User): User[] | null {
+  if (isExecutive(currentUser)) return USERS;
+  return null;
 }
 
 export interface ExecutiveMetrics {
