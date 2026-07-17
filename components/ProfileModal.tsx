@@ -27,7 +27,7 @@ export default function ProfileModal({ user, activeTasks, deployedTasks, dark, o
   const label = dark ? 'text-zinc-500' : 'text-zinc-400';
   const stat = dark ? 'bg-[#1a1a1a] border-zinc-800' : 'bg-zinc-50 border-zinc-200';
 
-  const updateDirectoryUser = (id: string, field: 'department' | 'tier', value: string) => {
+  const updateDirectoryUser = (id: string, field: 'department', value: string) => {
     setDirectoryUsers(prev => prev.map(item => item.id === id ? { ...item, [field]: value } : item));
   };
 
@@ -187,36 +187,28 @@ export default function ProfileModal({ user, activeTasks, deployedTasks, dark, o
                       <div className={`text-xs uppercase tracking-[0.2em] ${dark ? 'text-zinc-500' : 'text-zinc-500'}`}>{directoryUser.role}</div>
                     </div>
                   </div>
-                  <div className="grid grid-cols-[1.2fr_1fr] gap-4">
-                    <div>
-                      <label className={`block text-[10px] font-bold tracking-wider uppercase mb-1.5 ${label}`}>Department</label>
-                      <select
-                        value={directoryUser.department}
-                        onChange={e => updateDirectoryUser(directoryUser.id, 'department', e.target.value)}
-                        className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none ${input}`}
-                      >
-                        {DEPARTMENTS.map(dept => (
-                          <option key={dept} value={dept}>{dept}</option>
-                        ))}
-                      </select>
+                      <div className="grid grid-cols-[1.2fr_1fr] gap-4">
+                        <div>
+                          <label className={`block text-[10px] font-bold tracking-wider uppercase mb-1.5 ${label}`}>Department</label>
+                          <select
+                            value={directoryUser.department}
+                            onChange={e => updateDirectoryUser(directoryUser.id, 'department', e.target.value)}
+                            className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none ${input}`}
+                          >
+                            {DEPARTMENTS.map(dept => (
+                              <option key={dept} value={dept}>{dept}</option>
+                            ))}
+                          </select>
+                        </div>
+                        <div>
+                          <label className={`block text-[10px] font-bold tracking-wider uppercase mb-1.5 ${label}`}>System Email</label>
+                          <div className={`text-sm border-b pb-2 ${dark ? 'text-white border-zinc-700' : 'text-zinc-900 border-zinc-200'}`}>{directoryUser.email}</div>
+                        </div>
+                      </div>
                     </div>
-                    <div>
-                      <label className={`block text-[10px] font-bold tracking-wider uppercase mb-1.5 ${label}`}>Tier Level</label>
-                      <select
-                        value={directoryUser.tier}
-                        onChange={e => updateDirectoryUser(directoryUser.id, 'tier', e.target.value)}
-                        className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none ${input}`}
-                      >
-                        {TIER_OPTIONS.map(tier => (
-                          <option key={tier} value={tier}>{tier}</option>
-                        ))}
-                      </select>
-                    </div>
-                  </div>
+                  ))}
                 </div>
-              ))}
-            </div>
-          )}
+              )}
 
           {activeTab === 'directory' && !canViewDirectory && (
             <div className="rounded-2xl border p-6 text-center text-sm ${dark ? 'border-zinc-800 text-zinc-400' : 'border-zinc-200 text-zinc-500'}">

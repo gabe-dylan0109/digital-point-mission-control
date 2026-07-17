@@ -30,8 +30,8 @@ export const USERS: User[] = [
   { id: 'u-duke', name: 'Duke', role: 'Executive Director', initials: 'DK', department: 'Executive Ops', tier: 'Tier 1 — Executive', color: 'bg-blue-500', email: 'duke@digitalpoint.com', emergencyContact: '+233 20 000 0002' },
   { id: 'u-rodney', name: 'Rodney', role: 'Lead Software Engineer', initials: 'RD', department: 'Software', tier: 'Tier 2 — Software', color: 'bg-cyan-400', email: 'rodney@digitalpoint.com', isDeptHead: true, emergencyContact: '+233 20 000 0003' },
   { id: 'u-nadia', name: 'Nadia', role: 'PR Lead', initials: 'NA', department: 'Comms & PR', tier: 'Tier 2 — Comms', color: 'bg-rose-400', email: 'nadia@digitalpoint.com', isDeptHead: true, emergencyContact: '+233 20 000 0006' },
-  { id: 'u-kenneth', name: 'Kenneth', role: 'Lead UI/UX Architect', initials: 'KN', department: 'Design', tier: 'Tier 3 — Staff', color: 'bg-purple-400', email: 'kenneth@digitalpoint.com', emergencyContact: '+233 20 000 0004' },
-  { id: 'u-kelvin', name: 'Kelvin', role: 'Data Analytics', initials: 'KV', department: 'Data', tier: 'Tier 3 — Staff', color: 'bg-emerald-400', email: 'kelvin@digitalpoint.com', emergencyContact: '+233 20 000 0005' },
+  { id: 'u-kenneth', name: 'Kenneth', role: 'Lead UI/UX Architect', initials: 'KN', department: 'Design', tier: 'Tier 2 — Design', color: 'bg-purple-400', email: 'kenneth@digitalpoint.com', emergencyContact: '+233 20 000 0004' },
+  { id: 'u-kelvin', name: 'Kelvin', role: 'Data Analytics', initials: 'KV', department: 'Data', tier: 'Tier 2 — Data', color: 'bg-emerald-400', email: 'kelvin@digitalpoint.com', emergencyContact: '+233 20 000 0005' },
 ];
 
 export const AUTH_MAP: Record<string, string> = {
@@ -39,6 +39,8 @@ export const AUTH_MAP: Record<string, string> = {
   'rodney@digitalpoint.com': 'u-rodney',
   'nadia@digitalpoint.com': 'u-nadia',
   'duke@digitalpoint.com': 'u-duke',
+  'kenneth@digitalpoint.com': 'u-kenneth',
+  'kelvin@digitalpoint.com': 'u-kelvin',
 };
 
 export const PROJECTS: Project[] = [
@@ -248,6 +250,3 @@ export function deriveExecutiveMetrics(visibleTasks: Task[]): ExecutiveMetrics {
 
   return { totalActive, totalCompleted, overdueCount, perDepartment };
 }
-
-
-
