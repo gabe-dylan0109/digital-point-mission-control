@@ -2,7 +2,7 @@
 
 import { useState, useMemo } from 'react';
 import type { Task, TaskStatus } from '../lib/types';
-import { PROJECTS, REVENUE_SHARES, GLOBAL_WAR_CHEST, CLIENT_DEALS, USERS, INITIAL_TASKS, fmtDate } from '../lib/data';
+import { PROJECTS, REVENUE_SHARES, GLOBAL_WAR_CHEST, CLIENT_DEALS, USERS, INITIAL_TASKS, fmtDate, ghs } from '../lib/data';
 import TaskPanel from './TaskPanel';
 import type { User } from '../lib/types';
 import {
@@ -229,8 +229,6 @@ export default function ExecutiveVault({ currentUser, dark }: ExecutiveVaultProp
     banner: dark ? 'bg-[#121212] border-zinc-800' : 'bg-white border-zinc-200',
   };
 
-  const formatCedi = (n: number) => `₵${n.toLocaleString()}`;
-
   return (
     <div className={`flex-1 overflow-y-auto p-8 ${t.bg}`}>
       <div className="flex items-center gap-3 mb-2">
@@ -262,7 +260,7 @@ export default function ExecutiveVault({ currentUser, dark }: ExecutiveVaultProp
         <div className="space-y-8">
           <div>
             <p className={`text-[10px] font-bold tracking-widest uppercase mb-2 ${t.sub}`}>Global War Chest (All-Time)</p>
-            <p className={`text-5xl font-mono font-bold tracking-tighter ${t.text}`}>{formatCedi(GLOBAL_WAR_CHEST)}</p>
+            <p className={`text-5xl font-mono font-bold tracking-tighter ${t.text}`}>{ghs(GLOBAL_WAR_CHEST)}</p>
           </div>
 
           <div className={`rounded-xl border p-6 grid grid-cols-1 md:grid-cols-2 gap-6 ${t.card}`}>
@@ -291,11 +289,19 @@ export default function ExecutiveVault({ currentUser, dark }: ExecutiveVaultProp
             <div className={`grid grid-cols-4 gap-4 px-6 py-3 text-[10px] font-bold tracking-widest uppercase ${t.sub} border-b ${t.row}`}>
               <span>Role</span><span>Share</span><span>Amount</span><span>Status</span>
             </div>
-            {REVENUE_SHARES.map((row, i) => (
-              <div key={i} className={`grid grid-cols-4 gap-4 px-6 py-4 items-center border-b last:border-0 ${t.row}`}>
-                <span className={`text-sm font-semibold ${t.text}`}>{row.role}</span>
-                <span className={`text-sm ${t.sub}`}>{row.share}%</span>
-                <span className={`text-sm font-mono ${t.text}`}>{formatCedi(Math.round(revenue * row.share / 100))}</span>
+            {/* Corporate War Chest Constant */}
+            <div className={`grid grid-cols-4 gap-4 px-6 py-4 items-center border-b ${t.row}`}>
+              <span className={`text-sm font-semibold ${t.text}`}>Corporate War Chest</span>
+              <span className={`text-sm font-mono ${t.sub}`}>20%</span>
+              <span className={`text-sm font-mono ${t.text}`}>{ghs(Math.round(revenue * 0.20))}</span>
+              <span className={`inline-flex w-fit px-3 py-1 rounded border text-[10px] font-bold tracking-wider ${t.badge}`}>LOCKED</span>
+            </div>
+            {/* Roster Users (Mapped Profit Shares) */}
+            {USERS.map((u) => (
+              <div key={u.id} className={`grid grid-cols-4 gap-4 px-6 py-4 items-center border-b last:border-0 ${t.row}`}>
+                <span className={`text-sm font-semibold ${t.text}`}>{u.name} — {u.role}</span>
+                <span className={`text-sm font-mono ${t.sub}`}>{u.profitShare || 0}%</span>
+                <span className={`text-sm font-mono ${t.text}`}>{ghs(Math.round(revenue * (u.profitShare || 0) / 100))}</span>
                 <span className={`inline-flex w-fit px-3 py-1 rounded border text-[10px] font-bold tracking-wider ${t.badge}`}>LOCKED</span>
               </div>
             ))}

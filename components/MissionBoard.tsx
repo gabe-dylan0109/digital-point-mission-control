@@ -126,6 +126,20 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark }: Mis
 
   const reviewCount = useMemo(() => filtered.filter(tk => tk.status === 'review').length, [filtered]);
 
+  // Velocity Counters derived purely from selectVisibleTasks output
+  const velocityCounters = useMemo(() => {
+    let active = 0;
+    let completed = 0;
+    visibleTasks.forEach(t => {
+      if (t.status === 'deployed') {
+        completed += 1;
+      } else {
+        active += 1;
+      }
+    });
+    return { active, completed };
+  }, [visibleTasks]);
+
   // Executive Metric Bar — Tier 1 exclusive (Sprint 3). Derived fresh from
   // the current project's visible tasks on every render; no stored counters.
   const executiveMetrics = useMemo(() => {
@@ -192,6 +206,17 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark }: Mis
             placeholder="Search tasks or IDs..."
             className={`w-full rounded-full border pl-9 pr-4 py-1.5 text-sm outline-none ${t.input}`}
           />
+        </div>
+        {/* Velocity Counters */}
+        <div className="flex items-center gap-4 text-xs font-semibold">
+          <div className="flex items-center gap-1.5">
+            <span className={t.sub}>ACTIVE:</span>
+            <span className={`font-mono ${t.text}`}>{velocityCounters.active}</span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <span className={t.sub}>COMPLETED:</span>
+            <span className={`font-mono ${t.text}`}>{velocityCounters.completed}</span>
+          </div>
         </div>
         {/* L1 RBAC Exclusion: DepartmentSwitcher is structurally absent
             from the render tree for Tier 2 — not merely hidden via CSS. */}

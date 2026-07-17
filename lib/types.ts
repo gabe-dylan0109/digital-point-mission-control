@@ -42,6 +42,7 @@ export interface User {
   email: string;
   isDeptHead?: boolean;
   emergencyContact?: string;
+  profitShare?: number;
 }
 
 /**
