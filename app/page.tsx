@@ -12,6 +12,7 @@ import TimelineCalendar from '../components/TimelineCalendar';
 import MessagesView from '../components/MessagesView';
 import ExecutiveVault from '../components/ExecutiveVault';
 import ProfileModal from '../components/ProfileModal';
+import DepartmentOps from '../components/DepartmentOps';
 
 export default function App() {
   const [loggedIn, setLoggedIn] = useState(false);
@@ -73,9 +74,17 @@ export default function App() {
         {currentView === 'board' && (
           <MissionBoard currentUser={currentUser} tasks={tasks} setTasks={fn => setTasks(fn)} dark={dark} />
         )}
+        {currentView === 'ops' && (
+          <DepartmentOps
+            currentUser={currentUser}
+            tasks={tasks}
+            dark={dark}
+            onAddTask={newTask => setTasks(prev => [...prev, newTask])}
+          />
+        )}
         {currentView === 'armory' && <Armory dark={dark} />}
         {currentView === 'timeline' && (
-          <TimelineCalendar tasks={tasks} setTasks={fn => setTasks(fn)} dark={dark} />
+          <TimelineCalendar currentUser={currentUser} tasks={tasks} setTasks={fn => setTasks(fn)} dark={dark} />
         )}
         {currentView === 'messages' && (
           <MessagesView
@@ -85,7 +94,7 @@ export default function App() {
             dark={dark}
           />
         )}
-        {currentView === 'vault' && <ExecutiveVault dark={dark} />}
+        {currentView === 'vault' && <ExecutiveVault currentUser={currentUser} dark={dark} />}
       </main>
 
       {showProfile && (

@@ -126,4 +126,4 @@ export interface ClientDeal {
   stage: 'NEGOTIATION' | 'PENDING' | 'CLOSED';
 }
 
-export type ViewId = 'board' | 'armory' | 'timeline' | 'messages' | 'vault';
+export type ViewId = 'board' | 'armory' | 'timeline' | 'messages' | 'vault' | 'ops';

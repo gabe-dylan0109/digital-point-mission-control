@@ -3,7 +3,7 @@
 import type { User, ViewId } from '../lib/types';
 import { isExecutive } from '../lib/data';
 import {
-  LayoutGrid, Package, Calendar, MessageSquare, Lock, Sun, LogOut
+  LayoutGrid, Package, Calendar, MessageSquare, Lock, Sun, LogOut, Layers
 } from 'lucide-react';
 import Logo from './Logo';
 
@@ -19,6 +19,7 @@ interface SidebarProps {
 
 const NAV_ITEMS: { id: ViewId; label: string; icon: React.ElementType; execOnly?: boolean }[] = [
   { id: 'board', label: 'Mission Board', icon: LayoutGrid },
+  { id: 'ops', label: 'Department Ops', icon: Layers },
   { id: 'armory', label: 'The Armory', icon: Package },
   { id: 'timeline', label: 'Timeline / Calendar', icon: Calendar },
   { id: 'messages', label: 'Messages', icon: MessageSquare },

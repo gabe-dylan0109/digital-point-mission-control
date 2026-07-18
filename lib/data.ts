@@ -393,3 +393,64 @@ export function selectMessageableUsers(currentUser: User): User[] {
     return u.department === currentUser.department;  // same dept only
   });
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Sprint 9 — Department Ops Metrics Layer
+// ─────────────────────────────────────────────────────────────────────────────
+
+export interface DepartmentMetrics {
+  active: number;       // in_progress
+  backlog: number;      // backlog
+  review: number;       // review
+  deployed: number;     // deployed
+  /** Tasks not yet deployed with a due date within the next 7 calendar days. */
+  upcomingDeadlines: Task[];
+  overdueCount: number; // past due date and not deployed
+}
+
+/**
+ * deriveDepartmentMetrics() — Sprint 9, department command center.
+ *
+ * Pure derivation from the supplied `visibleTasks` array (must be the
+ * output of selectVisibleTasks() — this function performs NO tier-based
+ * filtering of its own). All counters are computed fresh on every call;
+ * no stored counters are used.
+ */
+export function deriveDepartmentMetrics(visibleTasks: Task[]): DepartmentMetrics {
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const sevenDaysOut = new Date(today);
+  sevenDaysOut.setDate(today.getDate() + 7);
+
+  let active = 0;
+  let backlog = 0;
+  let review = 0;
+  let deployed = 0;
+  let overdueCount = 0;
+  const upcomingDeadlines: Task[] = [];
+
+  for (const task of visibleTasks) {
+    switch (task.status) {
+      case 'in_progress': active++;   break;
+      case 'backlog':     backlog++;  break;
+      case 'review':      review++;   break;
+      case 'deployed':    deployed++; break;
+    }
+
+    if (task.status !== 'deployed' && task.dueDate) {
+      const due = new Date(task.dueDate);
+      if (due < today) {
+        overdueCount++;
+      } else if (due <= sevenDaysOut) {
+        upcomingDeadlines.push(task);
+      }
+    }
+  }
+
+  // Sort upcoming deadlines soonest-first
+  upcomingDeadlines.sort((a, b) =>
+    new Date(a.dueDate!).getTime() - new Date(b.dueDate!).getTime()
+  );
+
+  return { active, backlog, review, deployed, upcomingDeadlines, overdueCount };
+}
