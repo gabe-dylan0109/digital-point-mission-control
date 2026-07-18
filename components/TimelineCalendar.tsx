@@ -2,7 +2,7 @@
 
 import { useState, useMemo } from 'react';
 import type { Task, User } from '../lib/types';
-import { USERS, getUserById } from '../lib/data';
+import { USERS, getUserById, selectVisibleTasks } from '../lib/data';
 import TaskPanel from './TaskPanel';
 
 interface TimelineCalendarProps {
@@ -60,13 +60,16 @@ export default function TimelineCalendar({ currentUser, tasks, setTasks, dark }:
 
   const tasksByDate = useMemo(() => {
     const map: Record<string, Task[]> = {};
-    tasks.forEach(tk => {
+    // L3 silo: Tier 2 users only see their department's tasks.
+    // Tier 1 Executives see everything. selectVisibleTasks() is the
+    // single enforcing selector — we never map over the raw prop directly.
+    selectVisibleTasks(currentUser, tasks).forEach(tk => {
       if (!tk.dueDate) return;
       if (!map[tk.dueDate]) map[tk.dueDate] = [];
       map[tk.dueDate].push(tk);
     });
     return map;
-  }, [tasks]);
+  }, [tasks, currentUser]);
 
   const monthLabel = month.toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
 

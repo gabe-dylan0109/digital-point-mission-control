@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import type { Task, TaskStatus, User } from '../lib/types';
 import { USERS, DEPARTMENT_LABELS, normalizeTask, selectAssignableUsers, isExecutive } from '../lib/data';
-import { CircleDashed, Timer, Eye, CheckCircle2, X, AlertTriangle, Lock } from 'lucide-react';
+import { CircleDashed, Timer, Eye, CheckCircle2, X, AlertTriangle } from 'lucide-react';
 
 const STATUSES: { key: TaskStatus; label: string; icon: React.ElementType }[] = [
   { key: 'backlog', label: 'Backlog', icon: CircleDashed },
@@ -126,14 +126,11 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
                   ))}
                 </select>
               ) : (
-                <div className={`w-full rounded-xl border px-3.5 py-2.5 text-sm ${input} flex items-center justify-between`}>
-                  <div className="flex items-center gap-2">
-                    <span className="font-mono">{assignee ? assignee.name : 'Unassigned'}</span>
-                  </div>
-                  <div className="flex items-center gap-1.5 text-xs text-zinc-500">
-                    <Lock size={12} />
-                    <span className="uppercase tracking-wider">CLEARANCE: TIER 1 REQUIRED</span>
-                  </div>
+                <div className={`w-full rounded-xl border px-3.5 py-2.5 text-sm ${input} flex items-center gap-3`}>
+                  <span className="font-semibold">{assignee ? assignee.name : 'Unassigned'}</span>
+                  {assignee && (
+                    <span className="text-xs text-zinc-500">{assignee.role}</span>
+                  )}
                 </div>
               )}
             </div>
@@ -151,7 +148,8 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
               <select
                 value={draftTask.department}
                 onChange={e => updateDraft({ department: e.target.value, unmapped: false })}
-                className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none cursor-pointer ${input}`}
+                disabled={!isExecutive(currentUser)}
+                className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none ${isExecutive(currentUser) ? 'cursor-pointer' : 'cursor-not-allowed opacity-60'} ${input}`}
               >
                 {draftTask.unmapped && (
                   <option value={DEPARTMENT_LABELS.unassigned}>{DEPARTMENT_LABELS.unassigned}</option>
@@ -169,7 +167,8 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
                 type="date"
                 value={draftTask.dueDate || ''}
                 onChange={e => updateDraft({ dueDate: e.target.value })}
-                className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none cursor-pointer ${input}`}
+                disabled={!isExecutive(currentUser)}
+                className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none ${isExecutive(currentUser) ? 'cursor-pointer' : 'cursor-not-allowed opacity-60'} ${input}`}
               />
             </div>
 
