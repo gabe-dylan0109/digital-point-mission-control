@@ -86,21 +86,26 @@ export interface Project {
   tag: string;
 }
 
-export interface ChatMessage {
+/** Sprint 8 — DM canonical schema.
+ * @property threadId  Sorted participant pair key: "u-alice__u-bob" (alphabetical).
+ * @property authorId  The user who sent this message.
+ * @property body      Message content (replaces legacy `text`).
+ * @property createdAt ISO-8601 timestamp string.
+ */
+export interface DMMessage {
   id: string;
-  senderId: string;
-  text: string;
-  timestamp: string;
-  read?: boolean;
+  threadId: string;
+  authorId: string;
+  body: string;
+  createdAt: string;
 }
 
-export interface ChatThread {
-  userId: string;
-  name: string;
-  initials?: string;
-  department?: string;
-  unread: number;
-  messages: ChatMessage[];
+/** A bilateral DM thread between exactly two participants. */
+export interface DMThread {
+  threadId: string;                  // deterministic sorted-pair key
+  participantIds: [string, string];  // [smaller-id, larger-id]
+  messages: DMMessage[];
+  unread: number;                    // unread count from the current viewer's perspective
 }
 
 export interface ArmoryAsset {

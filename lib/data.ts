@@ -1,4 +1,4 @@
-import type { User, Task, Project, ArmoryAsset, ClientDeal, Department } from './types';
+import type { User, Task, Project, ArmoryAsset, ClientDeal, Department, DMMessage, DMThread } from './types';
 
 /**
  * Closed department taxonomy (Sprint 1). Maps the canonical Department
@@ -261,4 +261,135 @@ export function deriveExecutiveMetrics(visibleTasks: Task[]): ExecutiveMetrics {
   });
 
   return { totalActive, totalCompleted, overdueCount, perDepartment };
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Sprint 8 — DM Messaging Layer
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * makeThreadId() — deterministic thread key for a bilateral DM.
+ * Always sorts the two user IDs alphabetically so the same key is
+ * produced regardless of call order: makeThreadId('u-z', 'u-a') ===
+ * makeThreadId('u-a', 'u-z').
+ */
+export function makeThreadId(a: string, b: string): string {
+  return [a, b].sort().join('__');
+}
+
+/**
+ * INITIAL_DM_THREADS — append-only seed data for local state stub.
+ * Migrated from the inline INITIAL_GLOBAL_CHATS block in app/page.tsx.
+ * Historical cross-department threads (e.g. Rodney ↔ Nadia) are
+ * preserved here; the picker gate only blocks new initiations.
+ */
+export const INITIAL_DM_THREADS: DMThread[] = [
+  // Rodney ↔ Duke
+  {
+    threadId: makeThreadId('u-rodney', 'u-duke'),
+    participantIds: ['u-duke', 'u-rodney'],
+    unread: 0,
+    messages: [
+      { id: 'rd-dk-1', threadId: makeThreadId('u-rodney', 'u-duke'), authorId: 'u-duke', body: 'Auth silos are locked.', createdAt: '2026-07-18T10:00:00Z' },
+      { id: 'rd-dk-2', threadId: makeThreadId('u-rodney', 'u-duke'), authorId: 'u-rodney', body: 'good', createdAt: '2026-07-18T10:05:00Z' },
+      { id: 'rd-dk-3', threadId: makeThreadId('u-rodney', 'u-duke'), authorId: 'u-rodney', body: 'boss', createdAt: '2026-07-18T10:07:00Z' },
+    ],
+  },
+  // Rodney ↔ Nadia (historical cross-dept thread — preserved, picker gate blocks new)
+  {
+    threadId: makeThreadId('u-rodney', 'u-nadia'),
+    participantIds: ['u-nadia', 'u-rodney'],
+    unread: 1,
+    messages: [
+      { id: 'rd-na-1', threadId: makeThreadId('u-rodney', 'u-nadia'), authorId: 'u-nadia', body: 'hello', createdAt: '2026-07-18T10:10:00Z' },
+      { id: 'rd-na-2', threadId: makeThreadId('u-rodney', 'u-nadia'), authorId: 'u-rodney', body: 'boss', createdAt: '2026-07-18T10:12:00Z' },
+      { id: 'rd-na-3', threadId: makeThreadId('u-rodney', 'u-nadia'), authorId: 'u-nadia', body: 'good news on the campaign.', createdAt: '2026-07-18T10:13:00Z' },
+    ],
+  },
+  // Dylan ↔ Duke
+  {
+    threadId: makeThreadId('u-dylan', 'u-duke'),
+    participantIds: ['u-duke', 'u-dylan'],
+    unread: 0,
+    messages: [
+      { id: 'dy-dk-1', threadId: makeThreadId('u-dylan', 'u-duke'), authorId: 'u-duke', body: 'Can you finalize the launch brief by 4pm?', createdAt: '2026-07-18T09:18:00Z' },
+      { id: 'dy-dk-2', threadId: makeThreadId('u-dylan', 'u-duke'), authorId: 'u-dylan', body: "I'll review it after the board sync.", createdAt: '2026-07-18T09:21:00Z' },
+    ],
+  },
+  // Dylan ↔ Rodney
+  {
+    threadId: makeThreadId('u-dylan', 'u-rodney'),
+    participantIds: ['u-dylan', 'u-rodney'],
+    unread: 0,
+    messages: [
+      { id: 'dy-rd-1', threadId: makeThreadId('u-dylan', 'u-rodney'), authorId: 'u-rodney', body: 'The auth flow is ready for testing.', createdAt: '2026-07-18T08:12:00Z' },
+      { id: 'dy-rd-2', threadId: makeThreadId('u-dylan', 'u-rodney'), authorId: 'u-dylan', body: 'Great, send the link.', createdAt: '2026-07-18T08:15:00Z' },
+    ],
+  },
+  // Kenneth ↔ Kelvin
+  {
+    threadId: makeThreadId('u-kenneth', 'u-kelvin'),
+    participantIds: ['u-kelvin', 'u-kenneth'],
+    unread: 0,
+    messages: [
+      { id: 'kn-kv-1', threadId: makeThreadId('u-kenneth', 'u-kelvin'), authorId: 'u-kelvin', body: 'Analytics dashboard is live.', createdAt: '2026-07-18T14:07:00Z' },
+      { id: 'kn-kv-2', threadId: makeThreadId('u-kenneth', 'u-kelvin'), authorId: 'u-kenneth', body: "Excellent, I'll review the metrics.", createdAt: '2026-07-18T14:09:00Z' },
+      { id: 'kn-kv-3', threadId: makeThreadId('u-kenneth', 'u-kelvin'), authorId: 'u-kenneth', body: 'Need the data schema diagrams.', createdAt: '2026-07-18T15:30:00Z' },
+      { id: 'kn-kv-4', threadId: makeThreadId('u-kenneth', 'u-kelvin'), authorId: 'u-kelvin', body: "I'll export them now.", createdAt: '2026-07-18T15:32:00Z' },
+    ],
+  },
+];
+
+/**
+ * sendMessage() — append-only local stub. Returns a new DMThread[]
+ * with the message appended (immutable). Transport is local state only;
+ * no network call is made (Sprint 8 scope).
+ */
+export function sendMessage(
+  threads: DMThread[],
+  currentUserId: string,
+  threadId: string,
+  body: string
+): DMThread[] {
+  const newMsg: DMMessage = {
+    id: `${threadId}-${Date.now()}`,
+    threadId,
+    authorId: currentUserId,
+    body,
+    createdAt: new Date().toISOString(),
+  };
+
+  const idx = threads.findIndex(t => t.threadId === threadId);
+  if (idx === -1) return threads; // guard: thread must already exist
+
+  const updated = [...threads];
+  updated[idx] = {
+    ...updated[idx],
+    messages: [...updated[idx].messages, newMsg],
+  };
+  return updated;
+}
+
+/* RLS: USING (is_member(auth.uid(), thread_id)) */
+/**
+ * selectMessageableUsers() — tier-gate selector for the "New Chat" picker.
+ *
+ * Tier 1 (Executive): may initiate a DM with any member of the roster.
+ * Tier 2 (Dept Lead):  may ONLY see/message their own department members
+ *                      AND Tier 1 Executives. Parallel Tier 2 leads in
+ *                      other departments are completely absent from the
+ *                      returned array — hard exclusion, not a disabled state.
+ */
+export function selectMessageableUsers(currentUser: User): User[] {
+  if (isExecutive(currentUser)) {
+    // Tier 1 — full roster minus self
+    return USERS.filter(u => u.id !== currentUser.id);
+  }
+
+  // Tier 2 — Tier 1 executives + own department only
+  return USERS.filter(u => {
+    if (u.id === currentUser.id) return false;       // exclude self
+    if (isExecutive(u)) return true;                 // always include Tier 1
+    return u.department === currentUser.department;  // same dept only
+  });
 }
