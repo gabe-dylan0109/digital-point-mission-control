@@ -160,6 +160,10 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark }: Mis
 
   const handleNewTask = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!exec) {
+      console.error('ACCESS_DENIED: Task creation requires Tier 1 clearance.');
+      return;
+    }
     if (!draftTitle.trim()) return;
     if (!draftDueDate.trim()) return;
     const prefixes: Record<string, string> = { Software: 'DP', Design: 'DP', Data: 'DP', 'Comms & PR': 'DP', 'Executive Ops': 'EX' };
@@ -260,7 +264,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark }: Mis
                   <h3 className={`text-sm font-semibold ${dark ? 'text-zinc-300' : 'text-zinc-700'}`}>{col.label}</h3>
                   <span className={`font-mono text-[11px] ${t.sub}`}>{columnTasks.length}</span>
                 </div>
-                {col.key === 'backlog' && (
+                {col.key === 'backlog' && exec && (
                   <button
                     onClick={() => setShowNewTask(true)}
                     className={`text-xs font-medium ${t.sub} hover:text-white transition-colors`}
