@@ -105,8 +105,15 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark }: Mis
 
   // Single chokepoint: all tier-based visibility is resolved exclusively by
   // selectVisibleTasks(). This is the Sprint 2 silo — it is never bypassed.
+  // Tier 3: Further filter to only show tasks where assigneeId === currentUser.id.
   const visibleTasks = useMemo(
-    () => selectVisibleTasks(currentUser, tasks),
+    () => {
+      const base = selectVisibleTasks(currentUser, tasks);
+      if (currentUser.tier.includes('Tier 3')) {
+        return base.filter(t => t.assigneeId === currentUser.id);
+      }
+      return base;
+    },
     [currentUser, tasks]
   );
 
@@ -190,6 +197,11 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark }: Mis
     <div className={`flex-1 overflow-auto flex flex-col p-4 ${t.bg}`}>
       {/* Header */}
       <div className="flex items-center justify-between mb-6 gap-4">
+        <div>
+          <h1 className={`text-base font-bold ${t.text} tracking-tight`}>
+            {currentUser.tier.includes('Tier 3') ? 'My Desk | PERSONAL WORKSPACE' : 'Mission Board | GLOBAL OPERATIONS'}
+          </h1>
+        </div>
         <div className="relative">
           <select
             value={activeProject.id}
@@ -275,12 +287,21 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark }: Mis
               </header>
               <div className="grid gap-2">
                 {columnTasks.map(task => {
-                  const assignee = USERS.find(u => u.id === task.assigneeId);
+                  const assignee   = USERS.find(u => u.id === task.assigneeId);
+                  const subTasks   = tasks.filter(t => t.parentTaskId === task.id);
+                  const subTotal   = subTasks.length;
+                  const subDone    = subTasks.filter(t => t.status === 'deployed').length;
+                  const subPct     = subTotal > 0 ? Math.round((subDone / subTotal) * 100) : 0;
+                  const subAllDone = subTotal > 0 && subDone === subTotal;
                   return (
                     <button
                       key={task.id}
                       onClick={() => setSelectedTask(task)}
-                      className={`w-full text-left rounded-xl border p-3 shadow-sm transition-all hover:shadow-md cursor-pointer hover:border-zinc-600 ${t.card}`}
+                      className={`w-full text-left rounded-xl border p-3 shadow-sm transition-all hover:shadow-md cursor-pointer hover:border-zinc-600 ${t.card} ${
+                        subAllDone
+                          ? dark ? 'border-emerald-800/60' : 'border-emerald-300/70'
+                          : ''
+                      }`}
                     >
                       <div className="flex items-center justify-between mb-2">
                         <span className={`font-mono text-[11px] ${t.sub}`}>{task.id}</span>
@@ -291,6 +312,29 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark }: Mis
                         <StatusBadge status={task.status} dark={dark} />
                         {task.dueDate && <span className={`text-[11px] font-medium ${t.sub}`}>{fmtDate(task.dueDate)}</span>}
                       </div>
+
+                      {/* ── Sub-task Roll-Up Indicator ──────────────────── */}
+                      {subTotal > 0 && (
+                        <div className={`mt-2.5 pt-2 border-t ${dark ? 'border-zinc-800/60' : 'border-zinc-100'}`}>
+                          {/* Progress bar track */}
+                          <div className={`w-full h-[3px] rounded-full mb-1.5 ${dark ? 'bg-zinc-800' : 'bg-zinc-100'}`}>
+                            <div
+                              className={`h-full rounded-full transition-all duration-500 ${subAllDone ? 'bg-emerald-500' : 'bg-indigo-500/70'}`}
+                              style={{ width: `${subPct}%` }}
+                            />
+                          </div>
+                          {/* Fraction / ready label */}
+                          {subAllDone ? (
+                            <span className="text-[10px] font-semibold text-emerald-500/80 tracking-wide">
+                              ✓ Ready to Review
+                            </span>
+                          ) : (
+                            <span className={`text-[10px] font-medium ${t.sub}`}>
+                              {subDone}/{subTotal} Sub-tasks
+                            </span>
+                          )}
+                        </div>
+                      )}
                     </button>
                   );
                 })}

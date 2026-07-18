@@ -47,18 +47,28 @@ export default function Sidebar({
       <p className={`text-[9px] tracking-[0.2em] uppercase mb-4 px-6 ${t.sub}`}>Mission Control</p>
 
       <div className="space-y-0.5 flex-1 -mt-2">
-        {NAV_ITEMS.filter(item => !item.execOnly || exec).map(item => (
-          <button
-            key={item.id}
-            onClick={() => setCurrentView(item.id)}
-            className={`flex items-center gap-3 w-full px-3 py-2 rounded-lg text-sm transition-colors ${
-              currentView === item.id ? t.active : `${t.text} ${t.hover}`
-            }`}
-          >
-            <item.icon size={16} />
-            {item.label}
-          </button>
-        ))}
+        {NAV_ITEMS.filter(item => {
+          const isTier3 = currentUser.tier.includes('Tier 3');
+          if (isTier3 && (item.id === 'ops' || item.id === 'vault')) {
+            return false;
+          }
+          return !item.execOnly || exec;
+        }).map(item => {
+          const isTier3 = currentUser.tier.includes('Tier 3');
+          const label = (item.id === 'board' && isTier3) ? 'My Desk' : item.label;
+          return (
+            <button
+              key={item.id}
+              onClick={() => setCurrentView(item.id)}
+              className={`flex items-center gap-3 w-full px-3 py-2 rounded-lg text-sm transition-colors ${
+                currentView === item.id ? t.active : `${t.text} ${t.hover}`
+              }`}
+            >
+              <item.icon size={16} />
+              {label}
+            </button>
+          );
+        })}
       </div>
 
       <div className={`mt-auto pt-3 border-t space-y-2 ${t.profile}`}>

@@ -63,7 +63,11 @@ export default function TimelineCalendar({ currentUser, tasks, setTasks, dark }:
     // L3 silo: Tier 2 users only see their department's tasks.
     // Tier 1 Executives see everything. selectVisibleTasks() is the
     // single enforcing selector — we never map over the raw prop directly.
-    selectVisibleTasks(currentUser, tasks).forEach(tk => {
+    let list = selectVisibleTasks(currentUser, tasks);
+    if (currentUser.tier.includes('Tier 3')) {
+      list = list.filter(tk => tk.assigneeId === currentUser.id);
+    }
+    list.forEach(tk => {
       if (!tk.dueDate) return;
       if (!map[tk.dueDate]) map[tk.dueDate] = [];
       map[tk.dueDate].push(tk);

@@ -53,6 +53,43 @@ function StatusBadge({ status }: { status: string }) {
   );
 }
 
+function InteractiveStatusSelect({
+  status,
+  onChange,
+  dark,
+}: {
+  status: string;
+  onChange: (newStatus: string) => void;
+  dark: boolean;
+}) {
+  const map: Record<string, { label: string; color: string }> = {
+    backlog:     { label: 'BACKLOG',     color: 'text-zinc-400 bg-zinc-800/50' },
+    in_progress: { label: 'IN PROGRESS', color: 'text-amber-500 bg-amber-500/10' },
+    review:      { label: 'REVIEW',      color: 'text-indigo-400 bg-indigo-500/10' },
+    deployed:    { label: 'COMPLETED',    color: 'text-emerald-500 bg-emerald-500/10' },
+  };
+  const m = map[status] ?? map.backlog;
+  return (
+    <select
+      value={status}
+      onChange={e => onChange(e.target.value)}
+      className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wide border border-transparent outline-none cursor-pointer focus:ring-0 select-none ${m.color} ${dark ? 'bg-zinc-900/60' : 'bg-zinc-100/60'}`}
+      style={{
+        appearance: 'none',
+        WebkitAppearance: 'none',
+        textAlignLast: 'center',
+        paddingRight: '6px',
+        paddingLeft: '6px',
+      }}
+    >
+      <option value="backlog" className={dark ? 'bg-zinc-950 text-zinc-400 font-semibold' : 'bg-white text-zinc-600 font-semibold'}>BACKLOG</option>
+      <option value="in_progress" className={dark ? 'bg-zinc-950 text-amber-500 font-semibold' : 'bg-white text-amber-600 font-semibold'}>IN PROGRESS</option>
+      <option value="review" className={dark ? 'bg-zinc-950 text-indigo-400 font-semibold' : 'bg-white text-indigo-600 font-semibold'}>REVIEW</option>
+      <option value="deployed" className={dark ? 'bg-zinc-950 text-emerald-500 font-semibold' : 'bg-white text-emerald-600 font-semibold'}>COMPLETED</option>
+    </select>
+  );
+}
+
 const fmtDate = (d: string) =>
   new Date(d).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
 
@@ -63,6 +100,7 @@ interface DepartmentOpsProps {
   tasks: Task[];
   dark: boolean;
   onAddTask: (t: Task) => void;
+  onUpdateTask?: (t: Task) => void;
 }
 
 // ─── Component ────────────────────────────────────────────────────────────────
@@ -72,14 +110,11 @@ export default function DepartmentOps({ currentUser, tasks, dark, onAddTask }: D
 
   // For Tier 1 executives: allow switching the viewed department
   const [activeDepartment, setActiveDepartment] = useState(currentUser.department);
-  const [activeTab, setActiveTab]               = useState<'board' | 'metrics'>('board');
-  const [activeParentContext, setActiveParentContext] = useState<string>('independent');
+  const [selectedTaskId, setSelectedTaskId]     = useState<string | null>(null);
 
-  // Draft modal state
-  const [isDraftingTask, setIsDraftingTask]   = useState(false);
-  const [draftTitle, setDraftTitle]           = useState('');
-  const [draftAssigneeId, setDraftAssigneeId] = useState('');
-  const [draftDueDate, setDraftDueDate]       = useState('');
+  // Sub-task inline draft
+  const [subTaskTitle, setSubTaskTitle]           = useState('');
+  const [subTaskAssigneeId, setSubTaskAssigneeId] = useState('');
 
   // ── L3 Silo — MUST go through selectVisibleTasks ──────────────────────────
   // selectVisibleTasks enforces Tier 2 users to only see their own dept tasks.
@@ -112,59 +147,45 @@ export default function DepartmentOps({ currentUser, tasks, dark, onAddTask }: D
     [deptTasks]
   );
 
-  // Kanban board tasks scoped to the active parent context
-  const boardTasks = useMemo(
-    () => deptTasks.filter(t =>
-      activeParentContext === 'independent' ? !t.parentTaskId : t.parentTaskId === activeParentContext
-    ),
-    [deptTasks, activeParentContext]
-  );
 
   // ── Derived metrics (Sprint 9 pure function) ──────────────────────────────
   const metrics = useMemo(() => deriveDepartmentMetrics(deptTasks), [deptTasks]);
 
-  // ── Capacity helper (sub-tasks only, scoped to deptTasks) ─────────────────
-  const calculateUserCapacity = (userId: string) => {
-    const activeSubTasks = deptTasks.filter(
-      t => t.assigneeId === userId && t.parentTaskId && t.status !== 'deployed'
-    ).length;
-    const maxCapacity = 8;
-    const percentage  = Math.min((activeSubTasks / maxCapacity) * 100, 100);
-    let colorClass = 'bg-cyan-500';
-    if (activeSubTasks >= 4 && activeSubTasks <= 6) colorClass = 'bg-amber-500';
-    if (activeSubTasks >= 7) colorClass = 'bg-red-500';
-    return { activeTasks: activeSubTasks, percentage, colorClass, maxCapacity };
-  };
+  // ── Selected parent task ──────────────────────────────────────────────────
+  const selectedTask = useMemo(
+    () => parentMissions.find(t => t.id === selectedTaskId) ?? null,
+    [parentMissions, selectedTaskId]
+  );
 
-  // ── Draft task submit ─────────────────────────────────────────────────────
-  const handleCreateTask = (e: React.FormEvent) => {
+  // Sub-tasks of the selected parent
+  const subTasks = useMemo(
+    () => selectedTask ? deptTasks.filter(t => t.parentTaskId === selectedTask.id) : [],
+    [deptTasks, selectedTask]
+  );
+
+  // ── Sub-task inline submit ────────────────────────────────────────────────
+  const handleAddSubTask = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!draftTitle.trim() || !draftAssigneeId) return;
+    if (!subTaskTitle.trim() || !subTaskAssigneeId || !selectedTask) return;
 
     const prefixes: Record<string, string> = {
-      'Software':     'SW',
-      'Design':       'DS',
-      'Data':         'DT',
-      'Comms & PR':   'PR',
-      'Executive Ops':'EX',
+      'Software': 'SW', 'Design': 'DS', 'Data': 'DT',
+      'Comms & PR': 'PR', 'Executive Ops': 'EX',
     };
     const prefix = prefixes[activeDepartment] ?? 'DP';
 
     const newTask: Task = {
       id: `${prefix}-${Math.floor(100 + Math.random() * 900)}`,
-      parentTaskId: activeParentContext === 'independent' ? null : activeParentContext,
+      parentTaskId: selectedTask.id,
       department: activeDepartment,
-      title: draftTitle,
-      assigneeId: draftAssigneeId,
-      dueDate: draftDueDate || undefined,
+      title: subTaskTitle,
+      assigneeId: subTaskAssigneeId,
       status: 'backlog',
     };
 
     onAddTask(newTask);
-    setIsDraftingTask(false);
-    setDraftTitle('');
-    setDraftAssigneeId('');
-    setDraftDueDate('');
+    setSubTaskTitle('');
+    setSubTaskAssigneeId('');
   };
 
   // ── Theme tokens ──────────────────────────────────────────────────────────
@@ -185,6 +206,16 @@ export default function DepartmentOps({ currentUser, tasks, dark, onAddTask }: D
   };
 
   // ─────────────────────────────────────────────────────────────────────────
+
+  // Keep track of which parent tasks are expanded
+  const [expandedParentIds, setExpandedParentIds] = useState<Record<string, boolean>>({});
+
+  const toggleParentExpand = (parentId: string) => {
+    setExpandedParentIds(prev => ({
+      ...prev,
+      [parentId]: !prev[parentId],
+    }));
+  };
 
   return (
     <div className={`flex-1 h-screen ${t.page} overflow-y-auto p-8 font-sans`}>
@@ -207,7 +238,7 @@ export default function DepartmentOps({ currentUser, tasks, dark, onAddTask }: D
             value={activeDepartment}
             onChange={e => {
               setActiveDepartment(e.target.value);
-              setActiveParentContext('independent');
+              setSelectedTaskId(null);
             }}
             className={`${t.select} border text-sm rounded-lg px-4 py-2 outline-none transition-colors cursor-pointer`}
           >
@@ -258,271 +289,183 @@ export default function DepartmentOps({ currentUser, tasks, dark, onAddTask }: D
         </div>
       )}
 
-      {/* ── View Toggle ────────────────────────────────────────────────────── */}
-      <div className="flex justify-between items-center mb-6">
-        <div className={`flex gap-1.5 ${dark ? 'bg-[#121212]' : 'bg-zinc-100'} w-fit p-1 rounded-lg border ${dark ? 'border-zinc-800' : 'border-zinc-200'}`}>
-          {(['board', 'metrics'] as const).map(tab => (
-            <button
-              key={tab}
-              onClick={() => setActiveTab(tab)}
-              className={`px-4 py-1.5 text-xs font-bold rounded-md transition-all ${
-                activeTab === tab ? t.tabActive : t.tabInactive
-              }`}
-            >
-              {tab === 'board' ? 'Task Board' : 'Capacity Metrics'}
-            </button>
-          ))}
+      {/* ── Expandable Task Tree (Hierarchical Data Grid) ──────────────────── */}
+      <div className={`border rounded-xl overflow-hidden flex flex-col ${
+        dark ? 'bg-zinc-900/50 border-zinc-800' : 'bg-zinc-50 border-zinc-200'
+      }`}>
+        <div className={`px-6 py-4 border-b flex items-center justify-between shrink-0 ${
+          dark ? 'border-zinc-800' : 'border-zinc-200'
+        }`}>
+          <span className={`text-[10px] font-bold uppercase tracking-widest ${t.textSub}`}>
+            Hierarchical Task Grid
+          </span>
+          <span className={`font-mono text-[10px] ${t.textSub}`}>{parentMissions.length} Objectives</span>
         </div>
 
-        {activeTab === 'board' && (
-          <button
-            onClick={() => setIsDraftingTask(true)}
-            className={`text-sm font-medium transition-colors flex items-center gap-1.5 ${t.textSub} hover:${t.textH}`}
-          >
-            + New Task
-          </button>
-        )}
-      </div>
-
-      {/* ── KANBAN BOARD ───────────────────────────────────────────────────── */}
-      {activeTab === 'board' && (
-        <div className="flex gap-5 items-start h-[calc(100vh-420px)] pb-4">
-
-          {/* Operations Context panel */}
-          <div className={`w-[280px] flex-shrink-0 ${t.panel} border rounded-xl p-4 h-full overflow-y-auto`}>
-            <h2 className={`text-[10px] font-bold uppercase tracking-widest mb-3 ${t.textSub} flex items-center gap-2`}>
-              <div className="w-2 h-2 rounded-full bg-indigo-500" />
-              Operations Context
-            </h2>
-            <div className="space-y-2.5">
-              <div
-                onClick={() => setActiveParentContext('independent')}
-                className={`border rounded-lg p-3 cursor-pointer transition-colors hover:border-zinc-500 ${
-                  activeParentContext === 'independent' ? t.cardActive : t.card
-                }`}
-              >
-                <div className={`text-sm font-semibold ${t.textH} mb-0.5 leading-snug`}>Independent Operations</div>
-                <div className={`text-xs ${t.textSub}`}>Isolated department tasks</div>
-              </div>
-
-              {parentMissions.map((epic: Task) => (
-                <div
-                  key={epic.id}
-                  onClick={() => setActiveParentContext(epic.id)}
-                  className={`border rounded-lg p-3 cursor-pointer transition-colors hover:border-zinc-500 ${
-                    activeParentContext === epic.id ? t.cardActive : t.card
-                  }`}
-                >
-                  <div className={`text-[10px] font-bold font-mono ${t.textSub} mb-0.5`}>{epic.id}</div>
-                  <div className={`text-sm font-semibold ${t.textH} leading-snug`}>{epic.title}</div>
-                </div>
-              ))}
+        <div className="divide-y divide-zinc-800/50 overflow-y-auto" style={{ maxHeight: 'calc(100vh - 360px)' }}>
+          {parentMissions.length === 0 ? (
+            <div className={`text-xs text-center py-10 ${t.textSub}`}>
+              No parent objectives defined for this department.
             </div>
-          </div>
+          ) : (
+            parentMissions.map(parent => {
+              const isExpanded = !!expandedParentIds[parent.id];
+              const children = deptTasks.filter(t => t.parentTaskId === parent.id);
+              const statusDotMap: Record<string, string> = {
+                backlog: 'bg-zinc-500', in_progress: 'bg-amber-400',
+                review: 'bg-indigo-400', deployed: 'bg-emerald-500',
+              };
 
-          {/* Kanban columns */}
-          <div className="flex-1 flex gap-4 h-full overflow-x-auto">
-            {STATUSES.map(col => {
-              const columnTasks = boardTasks.filter(t => t.status === col.key);
               return (
-                <section key={col.key} className="flex-1 min-w-[240px] flex flex-col">
-                  <header className="flex items-center gap-2 mb-3 px-1">
-                    <col.icon size={14} className={t.textSub} />
-                    <h3 className={`text-sm font-semibold ${t.colHeader}`}>{col.label}</h3>
-                    <span className={`font-mono text-[11px] ${t.textSub}`}>{columnTasks.length}</span>
-                  </header>
-
-                  <div className="grid gap-2.5 overflow-y-auto pb-4">
-                    {columnTasks.map((task: Task) => {
-                      const assignee = USERS.find(u => u.id === task.assigneeId);
-                      return (
-                        <div
-                          key={task.id}
-                          className={`rounded-xl border p-3.5 shadow-sm transition-all hover:shadow-md ${t.taskCard} cursor-default`}
-                        >
-                          <div className="flex items-center justify-between mb-2">
-                            <span className={`font-mono text-[10px] ${t.textSub}`}>{task.id}</span>
-                            <Avatar user={assignee} />
-                          </div>
-                          <p className={`text-sm font-medium leading-snug mb-2.5 ${t.textH}`}>{task.title}</p>
-                          <div className="flex items-center justify-between">
-                            <StatusBadge status={task.status} />
-                            {task.dueDate && (
-                              <span className={`font-mono text-[10px] ${t.textSub}`}>{fmtDate(task.dueDate)}</span>
-                            )}
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </section>
-              );
-            })}
-          </div>
-        </div>
-      )}
-
-      {/* ── CAPACITY METRICS ───────────────────────────────────────────────── */}
-      {activeTab === 'metrics' && (
-        <>
-          {/* Velocity hero */}
-          <div className="mb-8">
-            <h2 className={`text-[10px] font-bold uppercase tracking-widest mb-3 ${t.textSub}`}>
-              Sprint Velocity
-            </h2>
-            <div className={`${t.panel} border rounded-xl p-7 flex items-center gap-7`}>
-              <div className={`font-mono text-6xl font-bold ${t.textH} tracking-tighter`}>
-                {String(metrics.deployed).padStart(2, '0')}
-              </div>
-              <div>
-                <div className={`text-lg font-bold ${t.textH}`}>Tasks Deployed</div>
-                <div className={`text-sm ${t.textSub} mt-0.5`}>
-                  Total operational output based on visible task scope.
-                </div>
-                {metrics.overdueCount > 0 && (
-                  <div className="flex items-center gap-1.5 mt-2 text-red-400 text-xs font-semibold">
-                    <AlertTriangle size={12} />
-                    {metrics.overdueCount} overdue — attention required
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>
-
-          {/* Team capacity cards */}
-          <div>
-            <h2 className={`text-[10px] font-bold uppercase tracking-widest mb-3 ${t.textSub}`}>
-              Team Capacity Load
-            </h2>
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-              {deptUsers.map((member: User) => {
-                const capacity = calculateUserCapacity(member.id);
-                return (
+                <div key={parent.id} className="flex flex-col">
+                  {/* Parent Row */}
                   <div
-                    key={member.id}
-                    className={`${t.panel} border rounded-xl p-6 ${t.panelHover} transition-colors`}
+                    onClick={() => toggleParentExpand(parent.id)}
+                    className={`flex items-center justify-between px-6 py-4 cursor-pointer transition-colors ${
+                      dark ? 'hover:bg-zinc-900/50' : 'hover:bg-zinc-100'
+                    }`}
                   >
-                    <div className="flex items-center gap-4 mb-5">
-                      <div className={`w-11 h-11 rounded-full ${member.color ?? 'bg-zinc-700'} flex items-center justify-center text-white font-bold text-sm shadow-inner`}>
-                        {member.initials}
-                      </div>
-                      <div>
-                        <h3 className={`font-bold text-sm ${t.textH}`}>{member.name}</h3>
-                        <p className={`text-[10px] uppercase tracking-wide ${t.textSub}`}>{member.role}</p>
-                      </div>
+                    <div className="flex items-center gap-3 min-w-0 flex-1">
+                      <span className={`text-zinc-500 transition-transform ${isExpanded ? 'rotate-90' : ''}`}>
+                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+                          <path d="M9 18l6-6-6-6"/>
+                        </svg>
+                      </span>
+                      <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${statusDotMap[parent.status] ?? 'bg-zinc-500'}`} />
+                      <span className={`font-mono text-xs ${t.textSub} shrink-0`}>{parent.id}</span>
+                      <span className={`text-sm font-semibold leading-snug truncate ${t.textH}`}>{parent.title}</span>
                     </div>
 
-                    <div className="space-y-2">
-                      <div className="flex justify-between text-xs font-bold">
-                        <span className={t.textSub}>ACTIVE TASKS</span>
-                        <span className={`font-mono ${t.textH}`}>
-                          {capacity.activeTasks} / {capacity.maxCapacity}
-                        </span>
-                      </div>
-                      <div className={`w-full h-2 ${dark ? 'bg-zinc-900' : 'bg-zinc-200'} rounded-full overflow-hidden`}>
-                        <div
-                          className={`h-full rounded-full transition-all duration-700 ease-out ${capacity.colorClass}`}
-                          style={{ width: `${capacity.percentage}%` }}
-                        />
-                      </div>
-                      <div className="flex justify-between text-[10px]">
-                        <span className={`${t.textSub}`}>
-                          {capacity.percentage >= 87.5 ? '🔴 At capacity' : capacity.percentage >= 50 ? '🟡 Moderate' : '🟢 Available'}
-                        </span>
-                        <span className={`font-mono ${t.textSub}`}>{Math.round(capacity.percentage)}%</span>
-                      </div>
+                    <div className="flex items-center gap-4 shrink-0">
+                      {parent.dueDate && (
+                        <span className={`font-mono text-[10px] ${t.textSub}`}>{fmtDate(parent.dueDate)}</span>
+                      )}
+                      <StatusBadge status={parent.status} />
                     </div>
                   </div>
-                );
-              })}
-            </div>
-          </div>
-        </>
-      )}
 
-      {/* ── Draft Task Modal ────────────────────────────────────────────────── */}
-      {isDraftingTask && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className={`w-full max-w-md p-6 rounded-2xl shadow-2xl border ${dark ? 'bg-[#121212] border-zinc-800' : 'bg-white border-zinc-200'}`}>
-            <div className="flex justify-between items-center mb-5">
-              <h2 className={`text-base font-bold ${t.textH}`}>Draft New Task</h2>
-              <button
-                onClick={() => setIsDraftingTask(false)}
-                className={`${t.textSub} hover:${t.textH} transition-colors`}
-              >
-                <X size={16} />
-              </button>
-            </div>
+                  {/* Accordion Child Section */}
+                  {isExpanded && (
+                    <div className={`pl-12 pr-6 pb-4 border-l-2 ml-8 mb-2 flex flex-col gap-2 ${
+                      dark ? 'border-zinc-800/80 bg-zinc-900/10' : 'border-zinc-200 bg-zinc-50/30'
+                    }`}>
+                      {children.length === 0 ? (
+                        <div className={`text-[11px] py-2 ${t.textSub}`}>No delegated sub-tasks yet.</div>
+                      ) : (
+                        <div className="divide-y divide-zinc-800/30">
+                          {children.map(child => {
+                            const assignee = USERS.find(u => u.id === child.assigneeId);
+                            return (
+                              <div key={child.id} className="flex items-center justify-between py-2 text-xs">
+                                <div className="flex items-center gap-2 min-w-0 flex-1 pr-4">
+                                  <span className={`font-mono text-[10px] ${t.textSub}`}>{child.id}</span>
+                                  <span className={`font-medium ${t.textH} truncate`}>{child.title}</span>
+                                </div>
+                                <div className="flex items-center gap-4 shrink-0">
+                                  <div className="flex items-center gap-2">
+                                    <Avatar user={assignee} />
+                                    <span className={`${t.textSub} text-[11px]`}>{assignee?.name ?? '—'}</span>
+                                  </div>
+                                  {exec
+                                    ? <StatusBadge status={child.status} />
+                                    : <InteractiveStatusSelect
+                                        status={child.status}
+                                        dark={dark}
+                                        onChange={newStatus => {
+                                          onUpdateTask?.({ ...child, status: newStatus as any });
+                                        }}
+                                      />
+                                  }
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
 
-            <form onSubmit={handleCreateTask} className="grid gap-4">
-              {activeParentContext !== 'independent' && (
-                <div>
-                  <label className={`block text-xs font-medium mb-1.5 ${t.textSub}`}>Parent Mission</label>
-                  <input
-                    disabled
-                    value={parentMissions.find(m => m.id === activeParentContext)?.title ?? activeParentContext}
-                    className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none ${t.input} cursor-not-allowed opacity-60`}
-                  />
+                      {/* Inline Sub-Task Creation form — Tier 2 Dept Leads only */}
+                      {!exec && (
+                        <form
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            if (!subTaskTitle.trim() || !subTaskAssigneeId) return;
+
+                            const prefixes: Record<string, string> = {
+                              'Software': 'SW', 'Design': 'DS', 'Data': 'DT',
+                              'Comms & PR': 'PR', 'Executive Ops': 'EX',
+                            };
+                            const prefix = prefixes[activeDepartment] ?? 'DP';
+
+                            const newTask: Task = {
+                              id: `${prefix}-${Math.floor(100 + Math.random() * 900)}`,
+                              parentTaskId: parent.id,
+                              department: activeDepartment,
+                              title: subTaskTitle,
+                              assigneeId: subTaskAssigneeId,
+                              status: 'backlog',
+                            };
+
+                            onAddTask(newTask);
+                            setSubTaskTitle('');
+                            setSubTaskAssigneeId('');
+                          }}
+                          className={`flex items-center gap-2 p-2 rounded-xl border mt-2 ${
+                            dark ? 'bg-[#121212] border-zinc-800' : 'bg-white border-zinc-200'
+                          }`}
+                        >
+                          <input
+                            value={selectedTaskId === parent.id ? subTaskTitle : ''}
+                            onChange={e => {
+                              setSelectedTaskId(parent.id);
+                              setSubTaskTitle(e.target.value);
+                            }}
+                            placeholder="Add delegated sub-task…"
+                            className={`flex-1 text-[11px] bg-transparent outline-none placeholder:text-zinc-600 ${
+                              dark ? 'text-white' : 'text-zinc-900'
+                            }`}
+                          />
+                          <select
+                            value={selectedTaskId === parent.id ? subTaskAssigneeId : ''}
+                            onChange={e => {
+                              setSelectedTaskId(parent.id);
+                              setSubTaskAssigneeId(e.target.value);
+                            }}
+                            className={`text-[10px] rounded-lg border px-2 py-1 outline-none cursor-pointer shrink-0 ${
+                              dark
+                                ? 'bg-zinc-900 border-zinc-700 text-zinc-300 focus:border-zinc-500'
+                                : 'bg-zinc-50 border-zinc-200 text-zinc-700 focus:border-zinc-400'
+                            }`}
+                          >
+                            <option value="" disabled>Select Tier 3 Assignee…</option>
+                            {USERS.filter(u =>
+                              u.department === activeDepartment &&
+                              u.tier.includes('Tier 3') &&
+                              u.id !== currentUser.id
+                            ).map(u => (
+                              <option key={u.id} value={u.id}>
+                                {u.name} ({u.role})
+                              </option>
+                            ))}
+                          </select>
+                          <button
+                            type="submit"
+                            disabled={selectedTaskId !== parent.id || !subTaskTitle.trim() || !subTaskAssigneeId}
+                            className="text-[10px] font-bold px-3 py-1 rounded-lg bg-indigo-600 text-white hover:bg-indigo-500 transition-colors disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
+                          >
+                            Add
+                          </button>
+                        </form>
+                      )}
+
+                    </div>
+                  )}
+
                 </div>
-              )}
-
-              <div>
-                <label className={`block text-xs font-medium mb-1.5 ${t.textSub}`}>Task Title</label>
-                <input
-                  autoFocus
-                  value={draftTitle}
-                  onChange={e => setDraftTitle(e.target.value)}
-                  className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none transition-colors ${t.input}`}
-                  placeholder="What needs to be done?"
-                />
-              </div>
-
-              <div>
-                <label className={`block text-xs font-medium mb-1.5 ${t.textSub}`}>
-                  Assignee ({activeDepartment})
-                </label>
-                <select
-                  value={draftAssigneeId}
-                  onChange={e => setDraftAssigneeId(e.target.value)}
-                  className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none transition-colors ${t.input}`}
-                >
-                  <option value="" disabled>Select an assignee</option>
-                  {deptUsers.map(u => (
-                    <option key={u.id} value={u.id}>{u.name} — {u.role}</option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className={`block text-xs font-medium mb-1.5 ${t.textSub}`}>Due Date</label>
-                <input
-                  type="date"
-                  value={draftDueDate}
-                  onChange={e => setDraftDueDate(e.target.value)}
-                  className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none transition-colors cursor-pointer ${t.input}`}
-                />
-              </div>
-
-              <div className="flex gap-3 mt-2">
-                <button
-                  type="button"
-                  onClick={() => setIsDraftingTask(false)}
-                  className={`flex-1 rounded-xl px-4 py-2.5 text-sm font-semibold transition-colors ${dark ? 'bg-zinc-800 text-white hover:bg-zinc-700' : 'bg-zinc-100 text-zinc-700 hover:bg-zinc-200'}`}
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={!draftTitle.trim() || !draftAssigneeId}
-                  className="flex-1 rounded-xl px-4 py-2.5 text-sm font-semibold transition-colors bg-indigo-600 text-white hover:bg-indigo-500 disabled:opacity-40 disabled:cursor-not-allowed"
-                >
-                  Add Task
-                </button>
-              </div>
-            </form>
-          </div>
+              );
+            })
+          )}
         </div>
-      )}
+      </div>
     </div>
   );
 }
