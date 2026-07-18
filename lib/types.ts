@@ -43,6 +43,7 @@ export interface User {
   isDeptHead?: boolean;
   emergencyContact?: string;
   profitShare?: number;
+  avatarUrl?: string;
 }
 
 /**

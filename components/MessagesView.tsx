@@ -1,9 +1,9 @@
 'use client';
 
 import { useState, useEffect, useRef } from 'react';
-import type { User, DMThread, DMMessage } from '../lib/types';
-import { USERS, makeThreadId, sendMessage, selectMessageableUsers } from '../lib/data';
-import { Search, Filter, Info, Plus, Smile, ArrowUp, MessageSquarePlus } from 'lucide-react';
+import type { User, DMThread, DMMessage, Task } from '../lib/types';
+import { USERS, makeThreadId, sendMessage, selectMessageableUsers, isExecutive, selectVisibleTasks } from '../lib/data';
+import { Search, Filter, Info, Plus, Smile, ArrowUp, MessageSquarePlus, X } from 'lucide-react';
 
 // ─── Display helpers ──────────────────────────────────────────────────────────
 
@@ -39,6 +39,37 @@ function fmtTime(iso: string): string {
   }
 }
 
+/** Renders a photo avatar when avatarUrl is present; falls back to dept-colour initials. */
+function AvatarOrImg({
+  user,
+  size = 'md',
+  dark,
+}: {
+  user: User;
+  size?: 'sm' | 'md' | 'lg';
+  dark: boolean;
+}) {
+  const dim = size === 'sm' ? 'w-10 h-10 text-sm' : size === 'lg' ? 'w-12 h-12 text-base' : 'w-11 h-11 text-sm';
+  if (user.avatarUrl) {
+    return (
+      <img
+        src={user.avatarUrl}
+        alt={user.name}
+        className={`${dim} rounded-full object-cover`}
+      />
+    );
+  }
+  return (
+    <div
+      className={`${dim} rounded-full ${
+        DEPT_COLORS[user.department] ?? 'bg-zinc-600'
+      } flex items-center justify-center font-semibold text-white`}
+    >
+      {user.initials}
+    </div>
+  );
+}
+
 // ─── Component ────────────────────────────────────────────────────────────────
 
 interface MessagesViewProps {
@@ -46,9 +77,10 @@ interface MessagesViewProps {
   dmThreads: DMThread[];
   setDmThreads: React.Dispatch<React.SetStateAction<DMThread[]>>;
   dark: boolean;
+  tasks: Task[];
 }
 
-export default function MessagesView({ user, dmThreads, setDmThreads, dark }: MessagesViewProps) {
+export default function MessagesView({ user, dmThreads, setDmThreads, dark, tasks }: MessagesViewProps) {
   // Derive the threads this user participates in, sorted by most-recent message.
   const myThreads = dmThreads
     .filter(t => t.participantIds.includes(user.id))
@@ -58,12 +90,26 @@ export default function MessagesView({ user, dmThreads, setDmThreads, dark }: Me
       return bLast.localeCompare(aLast);
     });
 
-  const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
-  const [inputText, setInputText]           = useState('');
-  const [filter, setFilter]                 = useState<'All' | 'Unread' | 'Mentions'>('All');
-  const [isComposing, setIsComposing]       = useState(false);
-  const [searchQuery, setSearchQuery]       = useState('');
+  const [activeThreadId, setActiveThreadId]   = useState<string | null>(null);
+  const [inputText, setInputText]             = useState('');
+  const [filter, setFilter]                   = useState<'All' | 'Unread' | 'Mentions'>('All');
+  const [isComposing, setIsComposing]         = useState(false);
+  const [searchQuery, setSearchQuery]         = useState('');
   const bottomRef = useRef<HTMLDivElement>(null);
+
+  // Sprint 10 state
+  const [showIdentityPopover, setShowIdentityPopover] = useState(false);
+  const [showThreadDrawer, setShowThreadDrawer]       = useState(false);
+  const [isMuted, setIsMuted]                         = useState(false);
+  const [showEmojiPicker, setShowEmojiPicker]         = useState(false);
+  const [showAttachMenu, setShowAttachMenu]           = useState(false);
+
+  // Close floating popovers on thread switch
+  useEffect(() => {
+    setShowIdentityPopover(false);
+    setShowEmojiPicker(false);
+    setShowAttachMenu(false);
+  }, [activeThreadId]);
 
   // Auto-select first thread on mount / after compose closes
   useEffect(() => {
@@ -200,9 +246,7 @@ export default function MessagesView({ user, dmThreads, setDmThreads, dark }: Me
                 className={`flex items-center gap-4 px-5 py-3.5 cursor-pointer border-b ${t.borderL} ${t.bgHover} transition-colors`}
               >
                 <div className="relative shrink-0">
-                  <div className={`w-10 h-10 rounded-full ${DEPT_COLORS[member.department] ?? 'bg-zinc-600'} flex items-center justify-center text-white font-bold text-sm`}>
-                    {member.initials}
-                  </div>
+                  <AvatarOrImg user={member} size="sm" dark={dark} />
                   <div className={`absolute bottom-0 right-0 w-3 h-3 rounded-full border-2 ${dark ? 'border-[#121212]' : 'border-[#fcfcfc]'} ${STATUS_DOT[PRESENCE[member.id] ?? 'offline']}`} />
                 </div>
                 <div>
@@ -301,9 +345,7 @@ export default function MessagesView({ user, dmThreads, setDmThreads, dark }: Me
                     >
                       {/* Avatar + presence dot */}
                       <div className="relative shrink-0 mt-0.5">
-                        <div className={`w-11 h-11 rounded-full ${DEPT_COLORS[partner.department] ?? 'bg-zinc-600'} flex items-center justify-center font-semibold text-white text-sm`}>
-                          {partner.initials}
-                        </div>
+                        <AvatarOrImg user={partner} size="md" dark={dark} />
                         <div className={`absolute bottom-0 right-0 w-3.5 h-3.5 rounded-full border-2 ${dark ? 'border-[#121212]' : 'border-[#fcfcfc]'} ${STATUS_DOT[presence]}`} />
                       </div>
 
@@ -337,102 +379,313 @@ export default function MessagesView({ user, dmThreads, setDmThreads, dark }: Me
 
       {/* ── Active Thread Area ─────────────────────────────────────────────── */}
       {activeThread && otherUser ? (
-        <div className={`flex-1 flex flex-col ${dark ? 'bg-[#0f0f11]' : 'bg-white'}`}>
+        <div className="flex-1 flex overflow-hidden relative">
+          
+          {/* Main chat column */}
+          <div className={`flex-1 flex flex-col ${dark ? 'bg-[#0f0f11]' : 'bg-white'} overflow-hidden relative`}>
 
-          {/* Thread header */}
-          <div className={`h-[76px] px-6 border-b flex items-center justify-between shrink-0 ${t.threadHeader}`}>
-            <div className="flex items-center gap-4">
+            {/* Thread header */}
+            <div className={`h-[76px] px-6 border-b flex items-center justify-between shrink-0 ${t.threadHeader}`}>
+              {/* Profile Click Wrapper */}
               <div className="relative">
-                <div className={`w-10 h-10 rounded-full ${DEPT_COLORS[otherUser.department] ?? 'bg-zinc-600'} flex items-center justify-center font-semibold text-white`}>
-                  {otherUser.initials}
-                </div>
-                <div className={`absolute bottom-0 right-0 w-3 h-3 rounded-full border-2 ${dark ? 'border-[#0f0f11]' : 'border-white'} ${STATUS_DOT[PRESENCE[otherUser.id] ?? 'offline']}`} />
-              </div>
-              <div>
-                <p className={`font-semibold ${t.textH}`}>{otherUser.name}</p>
-                <p className="text-xs text-zinc-500">{otherUser.role} · {otherUser.department}</p>
-              </div>
-            </div>
-            <button className={`p-2 text-zinc-400 ${t.hoverTextH} transition-colors`} aria-label="Thread info">
-              <Info size={20} />
-            </button>
-          </div>
+                <button
+                  onClick={() => setShowIdentityPopover(p => !p)}
+                  className="flex items-center gap-4 text-left hover:opacity-80 focus:outline-none transition-opacity"
+                  aria-label="Toggle user card"
+                >
+                  <div className="relative shrink-0">
+                    <AvatarOrImg user={otherUser} size="sm" dark={dark} />
+                    <div className={`absolute bottom-0 right-0 w-3 h-3 rounded-full border-2 ${dark ? 'border-[#0f0f11]' : 'border-white'} ${STATUS_DOT[PRESENCE[otherUser.id] ?? 'offline']}`} />
+                  </div>
+                  <div>
+                    <p className={`font-semibold ${t.textH}`}>{otherUser.name}</p>
+                    <p className="text-xs text-zinc-500">{otherUser.role} · {otherUser.department}</p>
+                  </div>
+                </button>
 
-          {/* Message bubbles */}
-          <div className="flex-1 overflow-y-auto p-6 flex flex-col gap-5">
-            <div className="flex justify-center mb-2">
-              <span className="text-[11px] font-mono text-zinc-500 bg-zinc-900/30 px-3 py-1 rounded-full">Today</span>
-            </div>
-
-            {activeThread.messages.length === 0 && (
-              <div className="flex-1 flex items-center justify-center text-zinc-500 text-sm">
-                No messages yet. Say hello! 👋
-              </div>
-            )}
-
-            {activeThread.messages.map((msg, i) => {
-              const isMe       = msg.authorId === user.id;
-              const showLabel  = !isMe && (i === 0 || activeThread.messages[i - 1].authorId !== msg.authorId);
-              return (
-                <div key={msg.id} className={`flex flex-col ${isMe ? 'items-end' : 'items-start'}`}>
-                  {showLabel && (
-                    <span className="text-xs text-zinc-500 mb-1.5 ml-1">{otherUser.name}</span>
-                  )}
-                  <div className={`relative max-w-[70%] sm:max-w-[60%] px-4 py-3 rounded-2xl text-[14px] leading-relaxed flex flex-col ${
-                    isMe
-                      ? 'bg-blue-600 text-white rounded-tr-sm shadow-md shadow-blue-900/20'
-                      : `${t.bubbleThem} rounded-tl-sm`
+                {/* Identity Popover — Premium Minimalist Design */}
+                {showIdentityPopover && (
+                  <div className={`absolute top-12 left-0 z-30 w-80 rounded-2xl border p-5 shadow-2xl ${
+                    dark ? 'bg-zinc-950 border-zinc-800 text-zinc-300' : 'bg-white border-zinc-200 text-zinc-700'
                   }`}>
-                    <span className="whitespace-pre-wrap mb-1">{msg.body}</span>
-                    <div className={`flex items-center gap-1.5 self-end font-mono text-[10px] ${isMe ? 'text-blue-200' : 'text-zinc-500'}`}>
-                      {fmtTime(msg.createdAt)}
+                    <div className="flex flex-col gap-1 min-w-0">
+                      <div className={`text-lg font-bold leading-tight ${t.textH}`}>
+                        {otherUser.name}
+                      </div>
+                      <div className="text-xs text-zinc-500 font-medium">
+                        {otherUser.role}
+                      </div>
+                      
+                      {/* Sleek, solid 6px circular dot indicator; strictly no background pills */}
+                      <div className="mt-2.5 flex items-center gap-2 text-xs font-semibold text-zinc-400">
+                        <span className="w-1.5 h-1.5 rounded-full bg-indigo-500 shrink-0" />
+                        <span>{otherUser.department} Department</span>
+                      </div>
+
+                      <hr className={`my-3.5 ${dark ? 'border-zinc-800/80' : 'border-zinc-200'}`} />
+
+                      <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-500">System Email</div>
+                      <div className={`text-xs ${t.textH} truncate mt-1`}>{otherUser.email}</div>
                     </div>
                   </div>
+                )}
+              </div>
+
+              {/* Info Icon toggles Thread Drawer */}
+              <button
+                onClick={() => setShowThreadDrawer(p => !p)}
+                className={`p-2 text-zinc-400 hover:text-white transition-colors ${showThreadDrawer ? 'text-white bg-zinc-800/50 rounded-lg' : ''}`}
+                aria-label="Thread info"
+              >
+                <Info size={20} />
+              </button>
+            </div>
+
+            {/* Message bubbles */}
+            <div className="flex-1 overflow-y-auto p-6 flex flex-col gap-5">
+              <div className="flex justify-center mb-2">
+                <span className="text-[11px] font-mono text-zinc-500 bg-zinc-900/30 px-3 py-1 rounded-full">Today</span>
+              </div>
+
+              {activeThread.messages.length === 0 && (
+                <div className="flex-1 flex items-center justify-center text-zinc-500 text-sm">
+                  No messages yet. Say hello! 👋
                 </div>
-              );
-            })}
-            <div ref={bottomRef} />
+              )}
+
+              {activeThread.messages.map((msg, i) => {
+                const isMe       = msg.authorId === user.id;
+                const showLabel  = !isMe && (i === 0 || activeThread.messages[i - 1].authorId !== msg.authorId);
+                return (
+                  <div key={msg.id} className={`flex flex-col ${isMe ? 'items-end' : 'items-start'}`}>
+                    {showLabel && (
+                      <span className="text-xs text-zinc-500 mb-1.5 ml-1">{otherUser.name}</span>
+                    )}
+                    <div className={`relative max-w-[70%] sm:max-w-[60%] px-4 py-3 rounded-2xl text-[14px] leading-relaxed flex flex-col ${
+                      isMe
+                        ? 'bg-blue-600 text-white rounded-tr-sm shadow-md shadow-blue-900/20'
+                        : `${t.bubbleThem} rounded-tl-sm`
+                    }`}>
+                      <span className="whitespace-pre-wrap mb-1">{msg.body}</span>
+                      <div className={`flex items-center gap-1.5 self-end font-mono text-[10px] ${isMe ? 'text-blue-200' : 'text-zinc-500'}`}>
+                        {fmtTime(msg.createdAt)}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+              <div ref={bottomRef} />
+            </div>
+
+            {/* Send form */}
+            <div className={`p-5 pt-2 ${dark ? 'bg-[#0f0f11]' : 'bg-white'} relative`}>
+              {/* Emoji Picker Popover Stub */}
+              {showEmojiPicker && (
+                <div className="absolute bottom-20 right-6 z-30 w-72 p-4 rounded-2xl border shadow-2xl bg-zinc-950 border-zinc-800 text-zinc-300 animate-in fade-in slide-in-from-bottom-2 duration-150">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-500 mb-2.5">
+                    Emoji Picker
+                  </div>
+                  <div className="grid grid-cols-6 gap-2 text-center text-lg">
+                    {['😀', '😃', '😄', '😁', '😆', '😅', '😂', '🤣', '😊', '😇', '🙂', '🙃', '😉', '😌', '😍', '🥰', '😘', '😗'].map(emoji => (
+                      <button
+                        key={emoji}
+                        type="button"
+                        onClick={() => {
+                          setInputText(prev => prev + emoji);
+                          setShowEmojiPicker(false);
+                        }}
+                        className="hover:scale-125 transition-transform duration-100 p-1"
+                      >
+                        {emoji}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <form
+                id="message-send-form"
+                onSubmit={handleSend}
+                className={`flex items-center gap-3 ${t.threadInput} rounded-full p-2 pl-4 border transition-colors shadow-sm`}
+              >
+                {/* Attachment Menu Popover */}
+                <div className="relative">
+                  <button
+                    type="button"
+                    id="attach-menu-btn"
+                    onClick={() => {
+                      setShowAttachMenu(p => !p);
+                      setShowEmojiPicker(false);
+                    }}
+                    className={`p-1.5 text-zinc-400 hover:text-white transition-colors ${
+                      showAttachMenu
+                        ? (dark ? 'bg-zinc-700/70 text-white border-zinc-600' : 'bg-zinc-200 text-zinc-900 border-zinc-300')
+                        : (dark ? 'bg-zinc-800/50 hover:bg-zinc-700/50 border-zinc-700/50' : 'bg-zinc-100 hover:bg-zinc-200 border-zinc-200')
+                    } rounded-full border`}
+                    aria-label="Attach file or media"
+                    aria-expanded={showAttachMenu}
+                  >
+                    <Plus size={16} className={`transition-transform duration-150 ${showAttachMenu ? 'rotate-45' : ''}`} />
+                  </button>
+
+                  {showAttachMenu && (
+                    <div
+                      className="absolute bottom-10 left-0 z-30 w-48 rounded-2xl border shadow-2xl bg-zinc-950 border-zinc-800 text-zinc-300 overflow-hidden animate-in fade-in slide-in-from-bottom-2 duration-150"
+                    >
+                      <div className="px-4 pt-3.5 pb-1.5 text-[10px] font-bold uppercase tracking-wider text-zinc-500">
+                        Attach
+                      </div>
+                      {[
+                        { id: 'attach-upload-file', icon: '📎', label: 'Upload File', sub: 'Any format · 25 MB max' },
+                        { id: 'attach-share-media', icon: '🖼️', label: 'Share Media', sub: 'Photo or video' },
+                      ].map(item => (
+                        <button
+                          key={item.id}
+                          id={item.id}
+                          type="button"
+                          onClick={() => setShowAttachMenu(false)}
+                          className="w-full flex items-center gap-3 px-4 py-3 hover:bg-zinc-900/80 transition-colors text-left last:mb-1"
+                        >
+                          <span className="text-base leading-none">{item.icon}</span>
+                          <div>
+                            <div className="text-xs font-semibold text-zinc-200">{item.label}</div>
+                            <div className="text-[10px] text-zinc-500 mt-0.5">{item.sub}</div>
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+                <input
+                  id="message-input"
+                  value={inputText}
+                  onChange={e => setInputText(e.target.value)}
+                  className={`flex-1 bg-transparent px-2 py-2 text-sm ${t.textH} outline-none placeholder:text-zinc-500`}
+                  placeholder={`Message ${otherUser.name}…`}
+                />
+                <div className="flex items-center gap-2 pr-1">
+                  <button
+                    type="button"
+                    onClick={() => setShowEmojiPicker(p => !p)}
+                    className="p-2 text-zinc-500 hover:text-zinc-400 transition-colors"
+                    aria-label="Emoji"
+                  >
+                    <Smile size={20} />
+                  </button>
+                  <button
+                    id="message-send-btn"
+                    type="submit"
+                    disabled={!inputText.trim()}
+                    className="w-10 h-10 rounded-full bg-blue-600 flex items-center justify-center text-white hover:bg-blue-500 disabled:opacity-40 transition-colors shadow-md shadow-blue-900/30"
+                    aria-label="Send message"
+                  >
+                    <ArrowUp size={18} strokeWidth={2.5} />
+                  </button>
+                </div>
+              </form>
+            </div>
           </div>
 
-          {/* Send form */}
-          <div className={`p-5 pt-2 ${dark ? 'bg-[#0f0f11]' : 'bg-white'}`}>
-            <form
-              id="message-send-form"
-              onSubmit={handleSend}
-              className={`flex items-center gap-3 ${t.threadInput} rounded-full p-2 pl-4 border transition-colors shadow-sm`}
-            >
-              <button
-                type="button"
-                className={`p-1.5 text-zinc-400 ${t.hoverTextH} transition-colors ${
-                  dark ? 'bg-zinc-800/50 hover:bg-zinc-700/50 border-zinc-700/50' : 'bg-zinc-100 hover:bg-zinc-200 border-zinc-200'
-                } rounded-full border`}
-                aria-label="Attach"
-              >
-                <Plus size={16} />
-              </button>
-              <input
-                id="message-input"
-                value={inputText}
-                onChange={e => setInputText(e.target.value)}
-                className={`flex-1 bg-transparent px-2 py-2 text-sm ${t.textH} outline-none placeholder:text-zinc-500`}
-                placeholder={`Message ${otherUser.name}…`}
-              />
-              <div className="flex items-center gap-2 pr-1">
-                <button type="button" className="p-2 text-zinc-500 hover:text-zinc-400 transition-colors" aria-label="Emoji">
-                  <Smile size={20} />
-                </button>
+          {/* ── Thread Drawer Panel ─────────────────────────────────────────── */}
+          {showThreadDrawer && (
+            <div className={`w-80 border-l ${
+              dark ? 'bg-zinc-950 border-zinc-800' : 'bg-zinc-50 border-zinc-200'
+            } h-full flex flex-col shrink-0 overflow-y-auto animate-in slide-in-from-right duration-200`}>
+              
+              {/* Drawer Header */}
+              <div className={`p-5 border-b ${dark ? 'border-zinc-800' : 'border-zinc-200'} flex items-center justify-between`}>
+                <h3 className={`text-sm font-bold tracking-wider uppercase ${t.textH}`}>Thread Details</h3>
                 <button
-                  id="message-send-btn"
-                  type="submit"
-                  disabled={!inputText.trim()}
-                  className="w-10 h-10 rounded-full bg-blue-600 flex items-center justify-center text-white hover:bg-blue-500 disabled:opacity-40 transition-colors shadow-md shadow-blue-900/30"
-                  aria-label="Send message"
+                  onClick={() => setShowThreadDrawer(false)}
+                  className="text-zinc-500 hover:text-white p-1"
+                  aria-label="Close details"
                 >
-                  <ArrowUp size={18} strokeWidth={2.5} />
+                  <X size={16} />
                 </button>
               </div>
-            </form>
-          </div>
+
+              {/* Drawer Body */}
+              <div className="p-5 space-y-6">
+
+                {/* Notifications Panel */}
+                <div className="space-y-3">
+                  <h4 className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest">Preferences</h4>
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-medium">Mute Notifications</span>
+                    <button
+                      type="button"
+                      onClick={() => setIsMuted(m => !m)}
+                      className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out outline-none ${
+                        isMuted ? 'bg-indigo-600' : 'bg-zinc-700'
+                      }`}
+                    >
+                      <span className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${
+                        isMuted ? 'translate-x-4' : 'translate-x-0'
+                      }`} />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Operational Context: Active Tasks (Strict L3 RBAC Silo Guard) */}
+                {(isExecutive(user) || user.department === otherUser.department) && (() => {
+                  // Filter out deployed tasks for the partner
+                  const visibleDeptTasks = selectVisibleTasks(user, tasks);
+                  const activePartnerTasks = visibleDeptTasks.filter(
+                    tk => tk.assigneeId === otherUser.id && tk.status !== 'deployed'
+                  );
+                  
+                  return (
+                    <div className="space-y-3">
+                      <h4 className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest">Active Operations</h4>
+                      <div className={`p-4 rounded-xl border ${dark ? 'bg-[#121212] border-zinc-800' : 'bg-white border-zinc-200'}`}>
+                        <div className="flex items-baseline gap-2">
+                          <span className={`text-2xl font-mono font-bold ${t.textH}`}>
+                            {String(activePartnerTasks.length).padStart(2, '0')}
+                          </span>
+                          <span className="text-xs text-zinc-500 font-semibold">Active tasks assigned</span>
+                        </div>
+                        {activePartnerTasks.length > 0 && (
+                          <div className="mt-3.5 space-y-2">
+                            {activePartnerTasks.slice(0, 3).map(tk => (
+                              <div key={tk.id} className="text-xs flex items-center justify-between gap-2 border-b border-zinc-800/40 pb-1.5 last:border-0 last:pb-0">
+                                <span className={`font-mono text-[10px] text-zinc-500 shrink-0`}>{tk.id}</span>
+                                <span className="truncate flex-1">{tk.title}</span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })()}
+
+                {/* Shared Assets UI Stub */}
+                <div className="space-y-3">
+                  <h4 className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest">Shared Assets</h4>
+                  <div className="grid grid-cols-2 gap-2.5">
+                    {[
+                      { name: 'architecture.pdf', size: '2.4 MB' },
+                      { name: 'schema_v2.json', size: '142 KB' },
+                      { name: 'figma_mockup_link', size: 'External' },
+                      { name: 'prod_logs.txt', size: '89 KB' },
+                    ].map(asset => (
+                      <div
+                        key={asset.name}
+                        className={`p-3 rounded-xl border flex flex-col justify-between h-20 ${
+                          dark ? 'bg-[#121212] border-zinc-800 hover:border-zinc-700' : 'bg-white border-zinc-200 hover:border-zinc-300'
+                        } cursor-pointer transition-colors`}
+                      >
+                        <span className="text-xs font-semibold truncate leading-snug">{asset.name}</span>
+                        <span className="text-[9px] font-mono text-zinc-500 uppercase tracking-wide">{asset.size}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+              </div>
+            </div>
+          )}
+
         </div>
 
       ) : (

@@ -26,12 +26,12 @@ export const AVATAR_MAP: Record<string, string> = {
 };
 
 export const USERS: User[] = [
-  { id: 'u-dylan', name: 'Dylan', role: 'Executive Director', initials: 'DY', department: 'Executive Ops', tier: 'Tier 1 — Executive', color: 'bg-indigo-500', email: 'dylan@digitalpoint.com', emergencyContact: '+233 20 000 0001', profitShare: 20 },
-  { id: 'u-duke', name: 'Duke', role: 'Executive Director', initials: 'DK', department: 'Executive Ops', tier: 'Tier 1 — Executive', color: 'bg-blue-500', email: 'duke@digitalpoint.com', emergencyContact: '+233 20 000 0002', profitShare: 20 },
-  { id: 'u-rodney', name: 'Rodney', role: 'Lead Software Engineer', initials: 'RD', department: 'Software', tier: 'Tier 2 — Software', color: 'bg-cyan-400', email: 'rodney@digitalpoint.com', isDeptHead: true, emergencyContact: '+233 20 000 0003', profitShare: 10 },
-  { id: 'u-nadia', name: 'Nadia', role: 'PR Lead', initials: 'NA', department: 'Comms & PR', tier: 'Tier 2 — Comms', color: 'bg-rose-400', email: 'nadia@digitalpoint.com', isDeptHead: true, emergencyContact: '+233 20 000 0006', profitShare: 10 },
-  { id: 'u-kenneth', name: 'Kenneth', role: 'Lead UI/UX Architect', initials: 'KN', department: 'Design', tier: 'Tier 2 — Design', color: 'bg-purple-400', email: 'kenneth@digitalpoint.com', emergencyContact: '+233 20 000 0004', profitShare: 10 },
-  { id: 'u-kelvin', name: 'Kelvin', role: 'Data Analytics', initials: 'KV', department: 'Data', tier: 'Tier 2 — Data', color: 'bg-emerald-400', email: 'kelvin@digitalpoint.com', emergencyContact: '+233 20 000 0005', profitShare: 10 },
+  { id: 'u-dylan',   name: 'Dylan',   role: 'Executive Director',       initials: 'DY', department: 'Executive Ops', tier: 'Tier 1 — Executive', color: 'bg-indigo-500', email: 'dylan@digitalpoint.com',   emergencyContact: '+233 20 000 0001', profitShare: 20, avatarUrl: '/headshots/Dylan.png'   },
+  { id: 'u-duke',    name: 'Duke',    role: 'Executive Director',       initials: 'DK', department: 'Executive Ops', tier: 'Tier 1 — Executive', color: 'bg-blue-500',   email: 'duke@digitalpoint.com',    emergencyContact: '+233 20 000 0002', profitShare: 20, avatarUrl: '/headshots/Duke.png'    },
+  { id: 'u-rodney',  name: 'Rodney',  role: 'Lead Software Engineer',   initials: 'RD', department: 'Software',      tier: 'Tier 2 — Software', color: 'bg-cyan-400',   email: 'rodney@digitalpoint.com',  isDeptHead: true, emergencyContact: '+233 20 000 0003', profitShare: 10, avatarUrl: '/headshots/Rodney.png'  },
+  { id: 'u-nadia',   name: 'Nadia',   role: 'PR Lead',                  initials: 'NA', department: 'Comms & PR',   tier: 'Tier 2 — Comms',    color: 'bg-rose-400',   email: 'nadia@digitalpoint.com',   isDeptHead: true, emergencyContact: '+233 20 000 0006', profitShare: 10, avatarUrl: '/headshots/Nadia.jpeg'  },
+  { id: 'u-kenneth', name: 'Kenneth', role: 'Lead UI/UX Architect',     initials: 'KN', department: 'Design',        tier: 'Tier 2 — Design',   color: 'bg-purple-400', email: 'kenneth@digitalpoint.com', emergencyContact: '+233 20 000 0004', profitShare: 10 },
+  { id: 'u-kelvin',  name: 'Kelvin',  role: 'Data Analytics',           initials: 'KV', department: 'Data',          tier: 'Tier 2 — Data',     color: 'bg-emerald-400',email: 'kelvin@digitalpoint.com',  emergencyContact: '+233 20 000 0005', profitShare: 10 },
 ];
 
 export const AUTH_MAP: Record<string, string> = {

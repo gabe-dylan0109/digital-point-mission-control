@@ -92,6 +92,7 @@ export default function App() {
             dmThreads={dmThreads}
             setDmThreads={setDmThreads}
             dark={dark}
+            tasks={tasks}
           />
         )}
         {currentView === 'vault' && <ExecutiveVault currentUser={currentUser} dark={dark} />}
@@ -100,8 +101,6 @@ export default function App() {
       {showProfile && (
         <ProfileModal
           user={currentUser}
-          activeTasks={activeTasks}
-          deployedTasks={deployedTasks}
           dark={dark}
           onClose={() => setShowProfile(false)}
           onUpdate={setCurrentUser}
