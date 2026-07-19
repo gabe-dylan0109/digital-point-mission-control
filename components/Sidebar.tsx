@@ -1,11 +1,11 @@
-'use client';
-
-import type { User, ViewId } from '../lib/types';
-import { isExecutive } from '../lib/data';
+import React, { useState, useMemo } from 'react';
+import type { User, ViewId, Task } from '../lib/types';
+import { isExecutive, AUDIT_LOG, selectNotifications } from '../lib/data';
 import {
-  LayoutGrid, Package, Calendar, MessageSquare, Lock, Sun, LogOut, Layers
+  LayoutGrid, Package, Calendar, MessageSquare, Lock, Sun, LogOut, Layers, Bell
 } from 'lucide-react';
 import Logo from './Logo';
+import NotificationsPanel from './NotificationsPanel';
 
 interface SidebarProps {
   currentView: ViewId;
@@ -15,6 +15,7 @@ interface SidebarProps {
   onToggleTheme: () => void;
   onLogout: () => void;
   onProfileClick: () => void;
+  tasks: Task[];
 }
 
 const NAV_ITEMS: { id: ViewId; label: string; icon: React.ElementType; execOnly?: boolean }[] = [
@@ -27,9 +28,31 @@ const NAV_ITEMS: { id: ViewId; label: string; icon: React.ElementType; execOnly?
 ];
 
 export default function Sidebar({
-  currentView, setCurrentView, currentUser, dark, onToggleTheme, onLogout, onProfileClick
+  currentView, setCurrentView, currentUser, dark, onToggleTheme, onLogout, onProfileClick, tasks
 }: SidebarProps) {
   const exec = isExecutive(currentUser);
+  
+  // Notification states
+  const [showNotifications, setShowNotifications] = useState(false);
+  const [readIds, setReadIds] = useState<string[]>([]);
+
+  const notifications = useMemo(
+    () => selectNotifications(currentUser, AUDIT_LOG, tasks),
+    [currentUser, tasks]
+  );
+
+  const unreadCount = useMemo(
+    () => notifications.filter(n => !readIds.includes(n.id)).length,
+    [notifications, readIds]
+  );
+
+  const handleMarkAsRead = (id: string) => {
+    setReadIds(prev => prev.includes(id) ? prev : [...prev, id]);
+  };
+
+  const handleMarkAllAsRead = () => {
+    setReadIds(notifications.map(n => n.id));
+  };
   const t = {
     bg: dark ? 'bg-[#0f0f0f] border-zinc-800' : 'bg-[#fcfcfc] border-zinc-200',
     text: dark ? 'text-zinc-300' : 'text-zinc-600',
@@ -72,6 +95,34 @@ export default function Sidebar({
       </div>
 
       <div className={`mt-auto pt-3 border-t space-y-2 ${t.profile}`}>
+        <div className="relative">
+          <button
+            onClick={() => setShowNotifications(prev => !prev)}
+            className={`flex items-center justify-between w-full px-3 py-2 rounded-lg text-sm ${t.text} ${t.hover} transition-colors`}
+          >
+            <div className="flex items-center gap-3">
+              <Bell size={16} />
+              <span>Notifications</span>
+            </div>
+            {unreadCount > 0 && (
+              <span className="font-mono text-[10px] bg-indigo-600 text-white px-2 py-0.5 rounded-full font-bold">
+                {unreadCount}
+              </span>
+            )}
+          </button>
+          
+          {showNotifications && (
+            <NotificationsPanel
+              notifications={notifications}
+              readIds={readIds}
+              onMarkAsRead={handleMarkAsRead}
+              onMarkAllAsRead={handleMarkAllAsRead}
+              dark={dark}
+              onClose={() => setShowNotifications(false)}
+            />
+          )}
+        </div>
+
         <button
           onClick={onToggleTheme}
           className={`flex items-center gap-3 w-full px-3 py-2 rounded-lg text-sm ${t.text} ${t.hover} transition-colors`}

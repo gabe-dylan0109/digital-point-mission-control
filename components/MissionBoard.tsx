@@ -2,7 +2,7 @@
 
 import { useState, useMemo } from 'react';
 import type { Task, TaskStatus, User, Project } from '../lib/types';
-import { USERS, PROJECTS, DEPARTMENTS, fmtDate, isExecutive, selectVisibleTasks, deriveExecutiveMetrics } from '../lib/data';
+import { USERS, PROJECTS, DEPARTMENTS, fmtDate, isExecutive, selectVisibleTasks, deriveExecutiveMetrics, AUDIT_LOG } from '../lib/data';
 import TaskPanel from './TaskPanel';
 import ExecutiveMetricBar from './ExecutiveMetricBar';
 import {
@@ -162,6 +162,27 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark }: Mis
     return deriveExecutiveMetrics(projectScoped);
   }, [exec, visibleTasks, activeProject]);
 
+  const overdueCount = useMemo(() => {
+    const today = new Date('2026-07-19T02:11:04Z'); // Current simulated environment date
+    today.setHours(0, 0, 0, 0);
+    return tasks.filter(tk => tk.status !== 'deployed' && tk.dueDate && new Date(tk.dueDate) < today).length;
+  }, [tasks]);
+
+  const unassignedCount = useMemo(() => {
+    return tasks.filter(tk => !tk.assigneeId).length;
+  }, [tasks]);
+
+  const accessDeniedCount7d = useMemo(() => {
+    const today = new Date('2026-07-19T02:11:04Z');
+    const sevenDaysAgo = new Date(today);
+    sevenDaysAgo.setDate(today.getDate() - 7);
+    return AUDIT_LOG.filter(log => {
+      if (log.type !== 'ACCESS_DENIED') return false;
+      const logDate = new Date(log.timestamp);
+      return logDate >= sevenDaysAgo && logDate <= today;
+    }).length;
+  }, []);
+
   const handleUpdate = (updated: Task) => {
     setTasks(prev => prev.map(tk => tk.id === updated.id ? updated : tk));
     setSelectedTask(updated);
@@ -247,6 +268,29 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark }: Mis
           <DepartmentSwitcher value={deptScope} onChange={setDeptScope} dark={dark} />
         )}
       </div>
+
+      {/* Tier 1 Executive Intelligence Strip */}
+      {exec && (
+        <div className={`flex gap-6 items-center px-4 py-2 text-[10px] uppercase tracking-widest ${dark ? 'bg-zinc-950/40 border border-zinc-800/80 text-zinc-400' : 'bg-zinc-100/50 border border-zinc-200 text-zinc-500'} shrink-0 mb-4 rounded-lg`}>
+          <div className="flex items-center gap-1.5">
+            <span className="font-semibold text-indigo-400">Intelligence ·</span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <span>Overdue:</span>
+            <span className="font-mono font-bold text-red-400">{overdueCount}</span>
+          </div>
+          <div className="h-3 w-px bg-zinc-800/40" />
+          <div className="flex items-center gap-1.5">
+            <span>Unassigned:</span>
+            <span className="font-mono font-bold text-amber-500">{unassignedCount}</span>
+          </div>
+          <div className="h-3 w-px bg-zinc-800/40" />
+          <div className="flex items-center gap-1.5">
+            <span>Access Denied (7d):</span>
+            <span className="font-mono font-bold text-indigo-400">{accessDeniedCount7d}</span>
+          </div>
+        </div>
+      )}
 
       {/* Executive Metric Bar — L1 RBAC Exclusion: structurally absent
           for Tier 2 sessions, never conditionally hidden via CSS. */}

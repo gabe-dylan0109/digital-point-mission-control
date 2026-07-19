@@ -61,6 +61,7 @@ export const INITIAL_TASKS: Task[] = [
   { id: 'DP-001', title: 'Low-fidelity wireframes — marketing site', status: 'deployed', department: 'Design', assigneeId: 'u-kenneth', parentTaskId: null, dueDate: '2026-07-15', projectId: 'web-redesign' },
   { id: 'DP-002', title: 'High-fidelity Figma prototype', status: 'review', department: 'Design', assigneeId: 'u-kenneth', parentTaskId: null, dueDate: '2026-07-12', projectId: 'web-redesign' },
   { id: 'DP-003', title: 'Next.js 14 App Router scaffold', status: 'review', department: 'Software', assigneeId: 'u-rodney', parentTaskId: null, dueDate: '2026-07-05', projectId: 'web-redesign' },
+  { id: 'DP-003.1', title: 'Create scaffold folders', status: 'backlog', department: 'Software', assigneeId: 'u-kwame', parentTaskId: 'DP-003', dueDate: '2026-07-20', projectId: 'web-redesign' },
   { id: 'DP-004', title: 'Supabase Auth + RLS integration', status: 'backlog', department: 'Software', assigneeId: 'u-rodney', parentTaskId: null, dueDate: '2026-07-29', projectId: 'web-redesign' },
   { id: 'DP-005', title: 'Analytics & event tracking plan', status: 'in_progress', department: 'Data', assigneeId: 'u-kelvin', parentTaskId: null, dueDate: '2026-07-22', projectId: 'web-redesign' },
   { id: 'DP-006', title: 'Executive review & launch sign-off', status: 'backlog', department: 'Executive Ops', assigneeId: 'u-dylan', parentTaskId: null, dueDate: '2026-07-25', projectId: 'web-redesign' },
@@ -455,3 +456,94 @@ export function deriveDepartmentMetrics(visibleTasks: Task[]): DepartmentMetrics
 
   return { active, backlog, review, deployed, upcomingDeadlines, overdueCount };
 }
+
+// ─── Sprint 11: Audit Log & Notification Selector ───────────────────────────────────
+
+export interface AuditLogEntry {
+  id: string;
+  type: 'STATUS_UPDATE' | 'ACCESS_DENIED' | 'COMMENT_ADDED' | 'TASK_ASSIGNED';
+  taskId?: string;
+  message: string;
+  timestamp: string; // ISO string
+}
+
+export const AUDIT_LOG: AuditLogEntry[] = [
+  {
+    id: 'log-1',
+    type: 'TASK_ASSIGNED',
+    taskId: 'DP-003',
+    message: 'Rodney assigned Next.js 14 App Router scaffold to Rodney',
+    timestamp: '2026-07-18T10:00:00Z',
+  },
+  {
+    id: 'log-2',
+    type: 'ACCESS_DENIED',
+    message: 'Unauthorized mutation attempt on task EX-001 by Rodney (Tier 2)',
+    timestamp: '2026-07-17T14:32:00Z', // within 7 days
+  },
+  {
+    id: 'log-3',
+    type: 'ACCESS_DENIED',
+    message: 'Unauthorized deletion attempt on task EX-002 by Nadia (Tier 2)',
+    timestamp: '2026-07-18T09:15:00Z', // within 7 days
+  },
+  {
+    id: 'log-4',
+    type: 'ACCESS_DENIED',
+    message: 'Attempted department edit on task DP-005 by Kenneth (Tier 2)',
+    timestamp: '2026-07-10T11:00:00Z', // older than 7 days
+  },
+  {
+    id: 'log-5',
+    type: 'TASK_ASSIGNED',
+    taskId: 'DP-003.1',
+    message: 'Rodney assigned sub-task "Create scaffold folders" to Kwame',
+    timestamp: '2026-07-19T01:00:00Z',
+  },
+  {
+    id: 'log-6',
+    type: 'COMMENT_ADDED',
+    taskId: 'DP-003.1',
+    message: 'Rodney commented on "Create scaffold folders": "Please check the readme first."',
+    timestamp: '2026-07-19T01:10:00Z',
+  },
+  {
+    id: 'log-7',
+    type: 'STATUS_UPDATE',
+    taskId: 'DP-002',
+    message: 'Kenneth moved High-fidelity Figma prototype to Review',
+    timestamp: '2026-07-18T16:45:00Z',
+  }
+];
+
+export function selectNotifications(
+  currentUser: User,
+  auditLog: AuditLogEntry[],
+  tasks: Task[]
+): AuditLogEntry[] {
+  // L3 ENFORCEMENT: A user must NEVER see a notification for an entity outside their selectVisibleTasks scope.
+  const visibleTasks = selectVisibleTasks(currentUser, tasks);
+  const visibleTaskIds = new Set(visibleTasks.map(t => t.id));
+  const isTier3 = currentUser.tier.includes('Tier 3');
+
+  return auditLog.filter(log => {
+    if (log.taskId) {
+      // Must be in visibleTasks scope
+      if (!visibleTaskIds.has(log.taskId)) return false;
+
+      // Tier 3 specific: only show notifications for tasks assigned to them.
+      if (isTier3) {
+        const task = tasks.find(t => t.id === log.taskId);
+        if (task && task.assigneeId !== currentUser.id) return false;
+      }
+    } else {
+      // If there is no taskId (e.g. general access denied log)
+      // Access denied logs are strictly for Tier 1 Executives
+      if (log.type === 'ACCESS_DENIED' && !isExecutive(currentUser)) {
+        return false;
+      }
+    }
+    return true;
+  });
+}
+

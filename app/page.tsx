@@ -68,6 +68,7 @@ export default function App() {
         onToggleTheme={() => setDark(d => !d)}
         onLogout={handleLogout}
         onProfileClick={() => setShowProfile(true)}
+        tasks={tasks}
       />
 
       <main className="flex-1 overflow-hidden flex flex-col">
