@@ -49,13 +49,15 @@ function AvatarOrImg({
   size?: 'sm' | 'md' | 'lg';
   dark: boolean;
 }) {
+  const [imgError, setImgError] = useState(false);
   const dim = size === 'sm' ? 'w-10 h-10 text-sm' : size === 'lg' ? 'w-12 h-12 text-base' : 'w-11 h-11 text-sm';
-  if (user.avatarUrl) {
+  if (user.avatarUrl && !imgError) {
     return (
       <img
         src={user.avatarUrl}
         alt={user.name}
         className={`${dim} rounded-full object-cover`}
+        onError={() => setImgError(true)}
       />
     );
   }

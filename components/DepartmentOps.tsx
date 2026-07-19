@@ -105,7 +105,7 @@ interface DepartmentOpsProps {
 
 // ─── Component ────────────────────────────────────────────────────────────────
 
-export default function DepartmentOps({ currentUser, tasks, dark, onAddTask }: DepartmentOpsProps) {
+export default function DepartmentOps({ currentUser, tasks, dark, onAddTask, onUpdateTask }: DepartmentOpsProps) {
   const exec = isExecutive(currentUser);
 
   // For Tier 1 executives: allow switching the viewed department
@@ -403,6 +403,7 @@ export default function DepartmentOps({ currentUser, tasks, dark, onAddTask }: D
                               title: subTaskTitle,
                               assigneeId: subTaskAssigneeId,
                               status: 'backlog',
+                              projectId: parent.projectId,
                             };
 
                             onAddTask(newTask);

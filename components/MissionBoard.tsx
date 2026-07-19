@@ -121,7 +121,14 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark }: Mis
     // The DepartmentSwitcher (Tier 1 only) and search compose ON TOP of
     // visibleTasks — they narrow the client-side view but never widen it
     // beyond what selectVisibleTasks() already permits.
-    let list = visibleTasks.filter(tk => tk.projectId === activeProject.id);
+    //
+    // Tier 3 exception: sub-tasks created via DepartmentOps may have been
+    // seeded without a projectId. We surface them on "My Desk" so the board
+    // is never blank for Tier 3 staff.
+    const isTier3 = currentUser.tier.includes('Tier 3');
+    let list = visibleTasks.filter(tk =>
+      tk.projectId === activeProject.id || (isTier3 && !tk.projectId)
+    );
     if (exec && deptScope !== 'ALL') list = list.filter(tk => tk.department === deptScope);
     if (exec && bottleneckDept !== 'COMPANY-WIDE') list = list.filter(tk => tk.department === bottleneckDept);
     if (search.trim()) {
@@ -129,7 +136,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark }: Mis
       list = list.filter(tk => tk.title.toLowerCase().includes(q) || tk.id.toLowerCase().includes(q));
     }
     return list;
-  }, [visibleTasks, activeProject, exec, deptScope, bottleneckDept, search]);
+  }, [visibleTasks, activeProject, exec, deptScope, bottleneckDept, search, currentUser.tier]);
 
   const reviewCount = useMemo(() => filtered.filter(tk => tk.status === 'review').length, [filtered]);
 
