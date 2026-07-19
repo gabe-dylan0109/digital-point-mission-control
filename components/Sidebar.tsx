@@ -85,12 +85,13 @@ export default function Sidebar({
           className={`flex items-center gap-3 p-2 rounded-lg cursor-pointer ${t.hover} transition-colors`}
         >
           <img
-            src={`/headshots/${currentUser.name}.png`}
+            src={currentUser.avatarUrl ?? `/headshots/${currentUser.name}.png`}
             alt={currentUser.name}
             className="w-9 h-9 rounded-full object-cover shrink-0"
             onError={(e) => {
-              const target = e.currentTarget as HTMLImageElement;
-              target.src = `/headshots/${currentUser.name}.jpeg`;
+              // Stop the loop — replace broken src with a transparent pixel.
+              e.currentTarget.onerror = null;
+              e.currentTarget.src = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
             }}
           />
           <div className="flex-1 min-w-0">

@@ -80,12 +80,12 @@ export default function ProfileModal({ user, dark, onClose, onUpdate }: ProfileM
                   className="shrink-0 rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-white/60 transition-opacity hover:opacity-80"
                 >
                   <img
-                    src={`/headshots/${user.name}.png`}
+                    src={user.avatarUrl ?? `/headshots/${user.name}.png`}
                     alt={user.name}
                     className="w-20 h-20 rounded-full object-cover"
                     onError={(e) => {
-                      const target = e.currentTarget as HTMLImageElement;
-                      target.src = `/headshots/${user.name}.jpeg`;
+                      e.currentTarget.onerror = null;
+                      e.currentTarget.src = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
                     }}
                   />
                 </button>
@@ -232,12 +232,12 @@ export default function ProfileModal({ user, dark, onClose, onUpdate }: ProfileM
             onClick={e => e.stopPropagation()}
           >
             <img
-              src={`/headshots/${user.name}.png`}
+              src={user.avatarUrl ?? `/headshots/${user.name}.png`}
               alt={user.name}
               className="w-64 h-64 rounded-full object-cover shadow-2xl ring-1 ring-white/20"
               onError={(e) => {
-                const target = e.currentTarget as HTMLImageElement;
-                target.src = `/headshots/${user.name}.jpeg`;
+                e.currentTarget.onerror = null;
+                e.currentTarget.src = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
               }}
             />
             <button

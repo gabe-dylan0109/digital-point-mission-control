@@ -65,7 +65,7 @@ export default function TimelineCalendar({ currentUser, tasks, setTasks, dark }:
     // single enforcing selector — we never map over the raw prop directly.
     let list = selectVisibleTasks(currentUser, tasks);
     if (currentUser.tier.includes('Tier 3')) {
-      list = list.filter(tk => tk.assigneeId === currentUser.id);
+      list = list.filter(tk => tk.assigneeId === currentUser.id && tk.parentTaskId !== null);
     }
     list.forEach(tk => {
       if (!tk.dueDate) return;

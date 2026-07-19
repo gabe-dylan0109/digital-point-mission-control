@@ -10,7 +10,7 @@ import {
 } from '../lib/data';
 import {
   CircleDashed, Timer, Eye, CheckCircle2, X,
-  AlertTriangle, TrendingUp, Layers, CalendarClock,
+  AlertTriangle, TrendingUp, Layers, CalendarClock, Trash2,
 } from 'lucide-react';
 
 // ─── Status config ────────────────────────────────────────────────────────────
@@ -101,11 +101,12 @@ interface DepartmentOpsProps {
   dark: boolean;
   onAddTask: (t: Task) => void;
   onUpdateTask?: (t: Task) => void;
+  onDeleteTask?: (id: string) => void;
 }
 
 // ─── Component ────────────────────────────────────────────────────────────────
 
-export default function DepartmentOps({ currentUser, tasks, dark, onAddTask, onUpdateTask }: DepartmentOpsProps) {
+export default function DepartmentOps({ currentUser, tasks, dark, onAddTask, onUpdateTask, onDeleteTask }: DepartmentOpsProps) {
   const exec = isExecutive(currentUser);
 
   // For Tier 1 executives: allow switching the viewed department
@@ -115,6 +116,7 @@ export default function DepartmentOps({ currentUser, tasks, dark, onAddTask, onU
   // Sub-task inline draft
   const [subTaskTitle, setSubTaskTitle]           = useState('');
   const [subTaskAssigneeId, setSubTaskAssigneeId] = useState('');
+  const [subTaskDueDate, setSubTaskDueDate]       = useState('');
 
   // ── L3 Silo — MUST go through selectVisibleTasks ──────────────────────────
   // selectVisibleTasks enforces Tier 2 users to only see their own dept tasks.
@@ -177,6 +179,7 @@ export default function DepartmentOps({ currentUser, tasks, dark, onAddTask, onU
     const newTask: Task = {
       id: `${prefix}-${Math.floor(100 + Math.random() * 900)}`,
       parentTaskId: selectedTask.id,
+      projectId: selectedTask.projectId,           // inherit parent's project context
       department: activeDepartment,
       title: subTaskTitle,
       assigneeId: subTaskAssigneeId,
@@ -252,8 +255,8 @@ export default function DepartmentOps({ currentUser, tasks, dark, onAddTask, onU
       {/* ── Metrics Bar ────────────────────────────────────────────────────── */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
         {[
-          { label: 'In Progress', value: metrics.active,   icon: Timer,        accent: 'text-amber-400' },
           { label: 'Backlog',     value: metrics.backlog,  icon: CircleDashed, accent: 'text-zinc-400' },
+          { label: 'In Progress', value: metrics.active,   icon: Timer,        accent: 'text-amber-400' },
           { label: 'In Review',   value: metrics.review,   icon: Eye,          accent: 'text-indigo-400' },
           { label: 'Deployed',    value: metrics.deployed, icon: TrendingUp,   accent: 'text-emerald-400' },
         ].map(({ label, value, icon: Icon, accent }) => (
@@ -356,7 +359,7 @@ export default function DepartmentOps({ currentUser, tasks, dark, onAddTask, onU
                           {children.map(child => {
                             const assignee = USERS.find(u => u.id === child.assigneeId);
                             return (
-                              <div key={child.id} className="flex items-center justify-between py-2 text-xs">
+                              <div key={child.id} className="flex items-center justify-between py-2 text-xs group">
                                 <div className="flex items-center gap-2 min-w-0 flex-1 pr-4">
                                   <span className={`font-mono text-[10px] ${t.textSub}`}>{child.id}</span>
                                   <span className={`font-medium ${t.textH} truncate`}>{child.title}</span>
@@ -366,6 +369,26 @@ export default function DepartmentOps({ currentUser, tasks, dark, onAddTask, onU
                                     <Avatar user={assignee} />
                                     <span className={`${t.textSub} text-[11px]`}>{assignee?.name ?? '—'}</span>
                                   </div>
+                                  {!exec ? (
+                                    <input
+                                      type="date"
+                                      value={child.dueDate || ''}
+                                      onChange={e => {
+                                        onUpdateTask?.({ ...child, dueDate: e.target.value || undefined });
+                                      }}
+                                      className={`text-[10px] rounded-lg border px-2 py-0.5 outline-none cursor-pointer shrink-0 ${
+                                        dark
+                                          ? 'bg-zinc-900 border-zinc-700 text-zinc-300 focus:border-zinc-500'
+                                          : 'bg-zinc-50 border-zinc-200 text-zinc-700 focus:border-zinc-400'
+                                      }`}
+                                    />
+                                  ) : (
+                                    child.dueDate && (
+                                      <span className={`font-mono text-[10px] ${t.textSub}`}>
+                                        {child.dueDate}
+                                      </span>
+                                    )
+                                  )}
                                   {exec
                                     ? <StatusBadge status={child.status} />
                                     : <InteractiveStatusSelect
@@ -376,6 +399,16 @@ export default function DepartmentOps({ currentUser, tasks, dark, onAddTask, onU
                                         }}
                                       />
                                   }
+                                  {!exec && currentUser.tier.includes('Tier 2') && (
+                                    <button
+                                      type="button"
+                                      onClick={() => onDeleteTask?.(child.id)}
+                                      className="text-zinc-500 hover:text-red-400 p-0.5 rounded transition-colors hidden group-hover:block"
+                                      aria-label="Delete sub-task"
+                                    >
+                                      <Trash2 size={13} />
+                                    </button>
+                                  )}
                                 </div>
                               </div>
                             );
@@ -395,20 +428,23 @@ export default function DepartmentOps({ currentUser, tasks, dark, onAddTask, onU
                               'Comms & PR': 'PR', 'Executive Ops': 'EX',
                             };
                             const prefix = prefixes[activeDepartment] ?? 'DP';
+                            const parentNum = parent.id.split('-')[1] || parent.id;
 
                             const newTask: Task = {
-                              id: `${prefix}-${Math.floor(100 + Math.random() * 900)}`,
+                              id: `${prefix}-${parentNum}.${children.length + 1}`,
                               parentTaskId: parent.id,
                               department: activeDepartment,
                               title: subTaskTitle,
                               assigneeId: subTaskAssigneeId,
                               status: 'backlog',
                               projectId: parent.projectId,
+                              dueDate: subTaskDueDate || undefined,
                             };
 
                             onAddTask(newTask);
                             setSubTaskTitle('');
                             setSubTaskAssigneeId('');
+                            setSubTaskDueDate('');
                           }}
                           className={`flex items-center gap-2 p-2 rounded-xl border mt-2 ${
                             dark ? 'bg-[#121212] border-zinc-800' : 'bg-white border-zinc-200'
@@ -425,6 +461,19 @@ export default function DepartmentOps({ currentUser, tasks, dark, onAddTask, onU
                               dark ? 'text-white' : 'text-zinc-900'
                             }`}
                           />
+                          <input
+                            type="date"
+                            value={selectedTaskId === parent.id ? subTaskDueDate : ''}
+                            onChange={e => {
+                              setSelectedTaskId(parent.id);
+                              setSubTaskDueDate(e.target.value);
+                            }}
+                            className={`text-[10px] rounded-lg border px-2 py-1 outline-none cursor-pointer shrink-0 ${
+                              dark
+                                ? 'bg-zinc-900 border-zinc-700 text-zinc-300 focus:border-zinc-500'
+                                : 'bg-zinc-50 border-zinc-200 text-zinc-700 focus:border-zinc-400'
+                            }`}
+                          />
                           <select
                             value={selectedTaskId === parent.id ? subTaskAssigneeId : ''}
                             onChange={e => {
@@ -437,13 +486,13 @@ export default function DepartmentOps({ currentUser, tasks, dark, onAddTask, onU
                                 : 'bg-zinc-50 border-zinc-200 text-zinc-700 focus:border-zinc-400'
                             }`}
                           >
-                            <option value="" disabled>Select Tier 3 Assignee…</option>
+                            <option value="" disabled className="bg-zinc-900 text-white">Select Tier 3 Assignee…</option>
                             {USERS.filter(u =>
                               u.department === activeDepartment &&
                               u.tier.includes('Tier 3') &&
                               u.id !== currentUser.id
                             ).map(u => (
-                              <option key={u.id} value={u.id}>
+                              <option key={u.id} value={u.id} className="bg-zinc-900 text-white">
                                 {u.name} ({u.role})
                               </option>
                             ))}

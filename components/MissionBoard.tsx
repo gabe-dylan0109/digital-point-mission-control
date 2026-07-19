@@ -110,9 +110,9 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark }: Mis
     () => {
       const base = selectVisibleTasks(currentUser, tasks);
       if (currentUser.tier.includes('Tier 3')) {
-        return base.filter(t => t.assigneeId === currentUser.id);
+        return base.filter(t => t.assigneeId === currentUser.id && t.parentTaskId !== null);
       }
-      return base;
+      return base.filter(t => t.parentTaskId === null);
     },
     [currentUser, tasks]
   );
@@ -206,7 +206,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark }: Mis
       <div className="flex items-center justify-between mb-6 gap-4">
         <div>
           <h1 className={`text-base font-bold ${t.text} tracking-tight`}>
-            {currentUser.tier.includes('Tier 3') ? 'My Desk | PERSONAL WORKSPACE' : 'Mission Board | GLOBAL OPERATIONS'}
+            {currentUser.tier.includes('Tier 3') ? `My Desk | ${currentUser.name.split(' ')[0].toUpperCase()}'S ASSIGNMENTS` : 'Mission Board | GLOBAL OPERATIONS'}
           </h1>
         </div>
         <div className="relative">
@@ -314,6 +314,11 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark }: Mis
                         <span className={`font-mono text-[11px] ${t.sub}`}>{task.id}</span>
                         <Avatar user={assignee} />
                       </div>
+                      {task.parentTaskId && (
+                        <div className="text-[10px] text-zinc-500 uppercase tracking-wider mb-1">
+                          Objective: {task.parentTaskId}
+                        </div>
+                      )}
                       <p className={`text-[13px] font-medium leading-snug mb-2 ${t.text}`}>{task.title}</p>
                       <div className="flex items-center justify-between">
                         <StatusBadge status={task.status} dark={dark} />
@@ -324,7 +329,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark }: Mis
                       {subTotal > 0 && (
                         <div className={`mt-2.5 pt-2 border-t ${dark ? 'border-zinc-800/60' : 'border-zinc-100'}`}>
                           {/* Progress bar track */}
-                          <div className={`w-full h-[3px] rounded-full mb-1.5 ${dark ? 'bg-zinc-800' : 'bg-zinc-100'}`}>
+                          <div className={`w-full h-1 rounded-full mb-1.5 ${dark ? 'bg-zinc-800' : 'bg-zinc-100'}`}>
                             <div
                               className={`h-full rounded-full transition-all duration-500 ${subAllDone ? 'bg-emerald-500' : 'bg-indigo-500/70'}`}
                               style={{ width: `${subPct}%` }}
@@ -332,12 +337,12 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark }: Mis
                           </div>
                           {/* Fraction / ready label */}
                           {subAllDone ? (
-                            <span className="text-[10px] font-semibold text-emerald-500/80 tracking-wide">
+                            <span className="text-xs text-emerald-500/80 font-semibold tracking-wide">
                               ✓ Ready to Review
                             </span>
                           ) : (
-                            <span className={`text-[10px] font-medium ${t.sub}`}>
-                              {subDone}/{subTotal} Sub-tasks
+                            <span className="text-xs text-zinc-500 font-medium">
+                              {subDone}/{subTotal} Completed
                             </span>
                           )}
                         </div>

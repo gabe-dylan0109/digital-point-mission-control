@@ -165,7 +165,7 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
               <label className={`block text-xs font-medium mb-1.5 ${label}`}>Due Date</label>
               <input
                 type="date"
-                value={draftTask.dueDate || ''}
+                defaultValue={task.dueDate}
                 onChange={e => updateDraft({ dueDate: e.target.value })}
                 disabled={!isExecutive(currentUser)}
                 className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none ${isExecutive(currentUser) ? 'cursor-pointer' : 'cursor-not-allowed opacity-60'} ${input}`}

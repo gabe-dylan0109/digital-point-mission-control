@@ -81,6 +81,7 @@ export default function App() {
             dark={dark}
             onAddTask={newTask => setTasks(prev => [...prev, newTask])}
             onUpdateTask={updatedTask => setTasks(prev => prev.map(t => t.id === updatedTask.id ? updatedTask : t))}
+            onDeleteTask={taskId => setTasks(prev => prev.filter(t => t.id !== taskId))}
           />
         )}
         {currentView === 'armory' && <Armory dark={dark} />}
