@@ -253,17 +253,7 @@ export default function MessagesView({ user, dmThreads, setDmThreads, dark, task
                 </div>
                 <div>
                   <div className={`font-semibold text-sm ${t.textH}`}>{member.name}</div>
-                  <div className="text-[11px] text-zinc-500">{member.role}</div>
-                </div>
-                {/* Tier badge */}
-                <div className="ml-auto">
-                  <span className={`text-[10px] font-mono px-2 py-0.5 rounded-full ${
-                    member.tier.includes('Tier 1')
-                      ? 'bg-indigo-500/20 text-indigo-400'
-                      : 'bg-zinc-700/40 text-zinc-400'
-                  }`}>
-                    {member.tier.includes('Tier 1') ? 'T1' : 'T2'}
-                  </span>
+                  <div className="text-[11px] text-zinc-500">{member.role} · {member.department}</div>
                 </div>
               </div>
             ))}

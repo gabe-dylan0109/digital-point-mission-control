@@ -390,17 +390,9 @@ export function sendMessage(
  *                      returned array — hard exclusion, not a disabled state.
  */
 export function selectMessageableUsers(currentUser: User): User[] {
-  if (isExecutive(currentUser)) {
-    // Tier 1 — full roster minus self
-    return USERS.filter(u => u.id !== currentUser.id);
-  }
-
-  // Tier 2 — Tier 1 executives + own department only
-  return USERS.filter(u => {
-    if (u.id === currentUser.id) return false;       // exclude self
-    if (isExecutive(u)) return true;                 // always include Tier 1
-    return u.department === currentUser.department;  // same dept only
-  });
+  // Global messaging access — every employee may DM any other roster member.
+  // No tier-based or departmental filtering applies here.
+  return USERS.filter(u => u.id !== currentUser.id);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

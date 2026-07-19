@@ -80,6 +80,7 @@ function InteractiveStatusSelect({
         textAlignLast: 'center',
         paddingRight: '6px',
         paddingLeft: '6px',
+        colorScheme: 'dark',
       }}
     >
       <option value="backlog" className={dark ? 'bg-zinc-950 text-zinc-400 font-semibold' : 'bg-white text-zinc-600 font-semibold'}>BACKLOG</option>
@@ -402,7 +403,11 @@ export default function DepartmentOps({ currentUser, tasks, dark, onAddTask, onU
                                   {!exec && currentUser.tier.includes('Tier 2') && (
                                     <button
                                       type="button"
-                                      onClick={() => onDeleteTask?.(child.id)}
+                                      onClick={() => {
+                                        if (window.confirm("Are you sure you want to delete this sub-task?")) {
+                                          onDeleteTask?.(child.id);
+                                        }
+                                      }}
                                       className="text-zinc-500 hover:text-red-400 p-0.5 rounded transition-colors hidden group-hover:block"
                                       aria-label="Delete sub-task"
                                     >
@@ -480,6 +485,7 @@ export default function DepartmentOps({ currentUser, tasks, dark, onAddTask, onU
                               setSelectedTaskId(parent.id);
                               setSubTaskAssigneeId(e.target.value);
                             }}
+                            style={{ colorScheme: 'dark' }}
                             className={`text-[10px] rounded-lg border px-2 py-1 outline-none cursor-pointer shrink-0 ${
                               dark
                                 ? 'bg-zinc-900 border-zinc-700 text-zinc-300 focus:border-zinc-500'

@@ -41,11 +41,11 @@ function DepartmentSwitcher({ value, onChange, dark }: { value: string; onChange
   );
 }
 
-const STATUSES: { key: TaskStatus; label: string; icon: React.ElementType }[] = [
+const STATUSES: { key: TaskStatus; label: string; tier3Label?: string; icon: React.ElementType }[] = [
   { key: 'backlog', label: 'Backlog', icon: CircleDashed },
   { key: 'in_progress', label: 'In Progress', icon: Timer },
   { key: 'review', label: 'Review', icon: Eye },
-  { key: 'deployed', label: 'Deployed', icon: CheckCircle2 },
+  { key: 'deployed', label: 'Deployed', tier3Label: 'Completed', icon: CheckCircle2 },
 ];
 
 function StatusBadge({ status, dark }: { status: TaskStatus; dark: boolean }) {
@@ -280,7 +280,9 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark }: Mis
               <header className="flex items-center justify-between mb-3 px-1">
                 <div className="flex items-center gap-2">
                   <col.icon size={14} className={t.sub} />
-                  <h3 className={`text-sm font-semibold ${dark ? 'text-zinc-300' : 'text-zinc-700'}`}>{col.label}</h3>
+                  <h3 className={`text-sm font-semibold ${dark ? 'text-zinc-300' : 'text-zinc-700'}`}>
+                    {currentUser.tier.includes('Tier 3') && col.tier3Label ? col.tier3Label : col.label}
+                  </h3>
                   <span className={`font-mono text-[11px] ${t.sub}`}>{columnTasks.length}</span>
                 </div>
                 {col.key === 'backlog' && exec && (

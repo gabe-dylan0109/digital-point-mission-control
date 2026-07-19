@@ -5,11 +5,11 @@ import type { Task, TaskStatus, User } from '../lib/types';
 import { USERS, DEPARTMENT_LABELS, normalizeTask, selectAssignableUsers, isExecutive } from '../lib/data';
 import { CircleDashed, Timer, Eye, CheckCircle2, X, AlertTriangle } from 'lucide-react';
 
-const STATUSES: { key: TaskStatus; label: string; icon: React.ElementType }[] = [
-  { key: 'backlog', label: 'Backlog', icon: CircleDashed },
+const ALL_STATUSES: { key: TaskStatus; label: string; tier3Label?: string; icon: React.ElementType }[] = [
+  { key: 'backlog',     label: 'Backlog',     icon: CircleDashed },
   { key: 'in_progress', label: 'In Progress', icon: Timer },
-  { key: 'review', label: 'Review', icon: Eye },
-  { key: 'deployed', label: 'Deployed', icon: CheckCircle2 },
+  { key: 'review',      label: 'Review',      icon: Eye },
+  { key: 'deployed',    label: 'Deployed',    tier3Label: 'Completed', icon: CheckCircle2 },
 ];
 
 // Department UI chips render off the closed taxonomy (lib/types#Department)
@@ -96,20 +96,23 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
             <div>
               <label className={`block text-xs font-medium mb-2 ${label}`}>Status</label>
               <div className="flex flex-wrap gap-2">
-                {STATUSES.map(s => (
-                  <button
-                    key={s.key}
-                    onClick={() => updateDraft({ status: s.key })}
-                    className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold transition-colors ${
-                      draftTask.status === s.key
-                        ? 'bg-white text-black'
-                        : dark ? 'bg-zinc-800 text-zinc-400 hover:text-zinc-200' : 'bg-zinc-100 text-zinc-500'
-                    }`}
-                  >
-                    <s.icon size={12} />
-                    {s.label}
-                  </button>
-                ))}
+                {ALL_STATUSES.map(s => {
+                  const displayLabel = s.key === 'deployed' && currentUser.tier.includes('Tier 3') ? 'Completed' : s.label;
+                  return (
+                    <button
+                      key={s.key}
+                      onClick={() => updateDraft({ status: s.key })}
+                      className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold transition-colors ${
+                        draftTask.status === s.key
+                          ? 'bg-white text-black'
+                          : dark ? 'bg-zinc-800 text-zinc-400 hover:text-zinc-200' : 'bg-zinc-100 text-zinc-500'
+                      }`}
+                    >
+                      <s.icon size={12} />
+                      {displayLabel}
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
@@ -145,19 +148,24 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
                   </span>
                 )}
               </div>
-              <select
-                value={draftTask.department}
-                onChange={e => updateDraft({ department: e.target.value, unmapped: false })}
-                disabled={!isExecutive(currentUser)}
-                className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none ${isExecutive(currentUser) ? 'cursor-pointer' : 'cursor-not-allowed opacity-60'} ${input}`}
-              >
-                {draftTask.unmapped && (
-                  <option value={DEPARTMENT_LABELS.unassigned}>{DEPARTMENT_LABELS.unassigned}</option>
-                )}
-                {DEPARTMENTS.map(d => (
-                  <option key={d} value={d}>{d}</option>
-                ))}
-              </select>
+              {isExecutive(currentUser) ? (
+                <select
+                  value={draftTask.department}
+                  onChange={e => updateDraft({ department: e.target.value, unmapped: false })}
+                  className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none cursor-pointer ${input}`}
+                >
+                  {draftTask.unmapped && (
+                    <option value={DEPARTMENT_LABELS.unassigned}>{DEPARTMENT_LABELS.unassigned}</option>
+                  )}
+                  {DEPARTMENTS.map(d => (
+                    <option key={d} value={d}>{d}</option>
+                  ))}
+                </select>
+              ) : (
+                <div className={`w-full rounded-xl border px-3.5 py-2.5 text-sm ${input}`}>
+                  {draftTask.department}
+                </div>
+              )}
             </div>
 
 
