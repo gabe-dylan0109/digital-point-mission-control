@@ -54,6 +54,18 @@ export default function Sidebar({
   const handleMarkAllAsRead = () => {
     setReadIds(notifications.map(n => n.id));
   };
+
+  const isTier3 = currentUser.tier.includes('Tier 3');
+  // Shared between the desktop nav and the mobile bottom tab bar so the
+  // route-visibility rule (Tier 3 vs Tier 2 vs Tier 1) is defined once.
+  const visibleNavItems = useMemo(
+    () => NAV_ITEMS.filter(item => {
+      if (isTier3 && (item.id === 'ops' || item.id === 'vault')) return false;
+      return !item.execOnly || exec;
+    }),
+    [isTier3, exec]
+  );
+
   const t = {
     bg: dark ? 'bg-bgSidebar border-zinc-800' : 'bg-bgOffWhite border-zinc-200',
     text: dark ? 'text-zinc-300' : 'text-zinc-600',
@@ -64,21 +76,16 @@ export default function Sidebar({
   };
 
   return (
-    <nav className={`w-64 border-r flex flex-col p-4 shrink-0 ${t.bg}`}>
+    <>
+    {/* Desktop: permanent left-side vertical nav, unchanged below md. */}
+    <nav className={`hidden md:flex w-64 border-r md:flex-col p-4 shrink-0 ${t.bg}`}>
       <div className="flex items-center justify-center gap-2.5 mb-4 px-6">
         <Logo dark={dark} size="h-24" />
       </div>
       <p className={`text-[9px] tracking-[0.2em] uppercase mb-4 px-6 ${t.sub}`}>Mission Control</p>
 
       <div className="space-y-0.5 flex-1 -mt-2">
-        {NAV_ITEMS.filter(item => {
-          const isTier3 = currentUser.tier.includes('Tier 3');
-          if (isTier3 && (item.id === 'ops' || item.id === 'vault')) {
-            return false;
-          }
-          return !item.execOnly || exec;
-        }).map(item => {
-          const isTier3 = currentUser.tier.includes('Tier 3');
+        {visibleNavItems.map(item => {
           const label = (item.id === 'board' && isTier3) ? 'My Desk' : item.label;
           return (
             <button
@@ -165,5 +172,27 @@ export default function Sidebar({
         </div>
       </div>
     </nav>
+
+    {/* Mobile: fixed bottom tab bar, core routes only. Account controls
+        (notifications/theme/profile/logout) stay desktop-only — this
+        task's scope is core navigation, not a full mobile account menu. */}
+    <nav className={`flex md:hidden fixed bottom-0 left-0 right-0 z-40 border-t ${t.bg}`}>
+      {visibleNavItems.map(item => {
+        const label = (item.id === 'board' && isTier3) ? 'My Desk' : item.label;
+        return (
+          <button
+            key={item.id}
+            onClick={() => setCurrentView(item.id)}
+            className={`flex-1 flex flex-col items-center justify-center gap-1 py-2.5 text-[10px] font-medium transition-colors ${
+              currentView === item.id ? t.active : `${t.text} ${t.hover}`
+            }`}
+          >
+            <item.icon size={18} />
+            <span className="truncate max-w-full px-1">{label}</span>
+          </button>
+        );
+      })}
+    </nav>
+    </>
   );
 }

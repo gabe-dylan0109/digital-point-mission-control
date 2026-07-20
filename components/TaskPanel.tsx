@@ -227,7 +227,17 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
         onClick={onClose}
       />
       <div
-        className={`fixed right-0 top-0 bottom-0 z-50 w-full max-w-md border-l overflow-y-auto transition-transform duration-150 ease-out motion-reduce:transition-none motion-reduce:translate-x-0 ${entered ? 'translate-x-0' : 'translate-x-full'} ${panel}`}
+        // Mobile: iOS-style bottom sheet, sliding up (translate-y). At md+:
+        // reverts completely to the original right-edge drawer, sliding in
+        // horizontally (translate-x). md:translate-y-0 is unconditional
+        // (not part of the entered/!entered ternary) because translate-x
+        // and translate-y both back the same `transform` property via
+        // separate CSS vars — without explicitly zeroing translate-y at
+        // md+, the mobile vertical offset would still apply on desktop
+        // alongside the horizontal one.
+        className={`fixed inset-x-0 bottom-0 z-50 max-h-[85vh] w-full rounded-t-2xl border-t overflow-y-auto transition-transform duration-150 ease-out motion-reduce:transition-none motion-reduce:translate-x-0 motion-reduce:translate-y-0 md:inset-x-auto md:right-0 md:top-0 md:bottom-0 md:left-auto md:max-h-none md:max-w-md md:rounded-none md:border-t-0 md:border-l md:translate-y-0 ${
+          entered ? 'translate-y-0 md:translate-x-0' : 'translate-y-full md:translate-x-full'
+        } ${panel}`}
       >
         <div className="p-6">
           <div className="flex items-center justify-between mb-6">

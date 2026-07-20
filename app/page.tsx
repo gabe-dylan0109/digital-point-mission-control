@@ -74,7 +74,11 @@ export default function App() {
         auditLog={auditLog}
       />
 
-      <main className="flex-1 overflow-hidden flex flex-col">
+      {/* pb-16 reserves space for Sidebar's fixed mobile bottom tab bar
+          (which occupies no normal-flow space of its own); md:pb-0 since
+          the desktop sidebar sits in-flow and there's no bottom bar to
+          clear at that breakpoint. */}
+      <main className="flex-1 overflow-hidden flex flex-col pb-16 md:pb-0">
         {currentView === 'board' && (
           <MissionBoard
             currentUser={currentUser}

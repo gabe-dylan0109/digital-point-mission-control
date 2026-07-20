@@ -10,7 +10,7 @@ import {
 import TaskPanel from './TaskPanel';
 import ExecutiveMetricBar from './ExecutiveMetricBar';
 import {
-  CircleDashed, Timer, Eye, CheckCircle2, Search, ChevronDown, X, LayoutGrid, Boxes
+  CircleDashed, Timer, Eye, CheckCircle2, Search, ChevronDown, X, LayoutGrid, Boxes, SlidersHorizontal
 } from 'lucide-react';
 
 // react-three-fiber's <Canvas> touches WebGL/window at module-eval time, which
@@ -96,6 +96,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
   const searchInputRef = useRef<HTMLInputElement>(null);
   const [selectedTask, setSelectedTask] = useState<Task | null>(null);
   const [filters, setFilters] = useState<TaskFilterState>(EMPTY_TASK_FILTERS);
+  const [showMobileFilters, setShowMobileFilters] = useState(false);
   const [viewMode, setViewMode] = useState<'kanban' | 'topology'>('kanban');
   const [showNewTask, setShowNewTask] = useState(false);
   const [draftTitle, setDraftTitle] = useState('');
@@ -381,10 +382,106 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
         </div>
       )}
 
-      {/* Sprint 13 — composable board filter bar. Every select narrows
+      {/* Mobile-only Filter/Command trigger (directive 4) — replaces the
+          full filter row below on small screens so it doesn't clutter the
+          primary view. The dot indicates an active filter without having
+          to open the overlay to check. */}
+      <button
+        type="button"
+        onClick={() => setShowMobileFilters(true)}
+        className={`md:hidden inline-flex items-center gap-2 self-start rounded-full border px-3 py-1.5 text-xs font-medium mb-3 ${t.input}`}
+      >
+        <SlidersHorizontal size={14} />
+        Filter / Command
+        {(filters.status || filters.assigneeId || filters.department) && (
+          <span className={`h-1.5 w-1.5 rounded-full ${dark ? 'bg-white' : 'bg-zinc-900'}`} />
+        )}
+      </button>
+
+      {showMobileFilters && (
+        <div className="fixed inset-0 z-50 md:hidden">
+          <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={() => setShowMobileFilters(false)} />
+          <div className={`absolute bottom-0 left-0 right-0 max-h-[80vh] overflow-y-auto rounded-t-2xl border-t p-5 space-y-3 ${dark ? 'bg-bgPanel border-zinc-800' : 'bg-white border-zinc-200'}`}>
+            <div className="flex items-center justify-between mb-1">
+              <h2 className={`text-sm font-bold uppercase tracking-wide ${t.text}`}>Filters</h2>
+              <button type="button" onClick={() => setShowMobileFilters(false)} className={t.sub} aria-label="Close filters">
+                <X size={18} />
+              </button>
+            </div>
+
+            <select
+              value={filters.status ?? 'ALL'}
+              onChange={e => setFilters(f => ({ ...f, status: e.target.value === 'ALL' ? null : e.target.value as TaskStatus }))}
+              className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none cursor-pointer ${t.input}`}
+            >
+              <option value="ALL">All Statuses</option>
+              {STATUSES.map(s => <option key={s.key} value={s.key}>{s.label}</option>)}
+            </select>
+
+            {!currentUser.tier.includes('Tier 3') && (
+              <select
+                value={filters.assigneeId ?? 'ALL'}
+                onChange={e => setFilters(f => ({ ...f, assigneeId: e.target.value === 'ALL' ? null : e.target.value }))}
+                className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none cursor-pointer ${t.input}`}
+              >
+                <option value="ALL">All Assignees</option>
+                {assigneeOptions.map(u => <option key={u.id} value={u.id}>{u.name}</option>)}
+              </select>
+            )}
+
+            {exec && (
+              <select
+                value={filters.department ?? 'ALL'}
+                onChange={e => setFilters(f => ({ ...f, department: e.target.value === 'ALL' ? null : e.target.value }))}
+                className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none cursor-pointer ${t.input}`}
+              >
+                <option value="ALL">All Departments</option>
+                {SWITCHABLE_DEPARTMENTS.map(d => <option key={d} value={d}>{d}</option>)}
+              </select>
+            )}
+
+            {(filters.status || filters.assigneeId || filters.department) && (
+              <div className="flex flex-wrap gap-2 pt-1">
+                {filters.status && (
+                  <FilterChip
+                    label={`STATUS: ${STATUSES.find(s => s.key === filters.status)?.label ?? filters.status}`}
+                    onRemove={() => setFilters(f => ({ ...f, status: null }))}
+                    dark={dark}
+                  />
+                )}
+                {filters.assigneeId && (
+                  <FilterChip
+                    label={`ASSIGNEE: ${USERS.find(u => u.id === filters.assigneeId)?.name ?? filters.assigneeId}`}
+                    onRemove={() => setFilters(f => ({ ...f, assigneeId: null }))}
+                    dark={dark}
+                  />
+                )}
+                {filters.department && (
+                  <FilterChip
+                    label={`DEPT: ${filters.department}`}
+                    onRemove={() => setFilters(f => ({ ...f, department: null }))}
+                    dark={dark}
+                  />
+                )}
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setFilters(EMPTY_TASK_FILTERS)}
+              className={`w-full rounded-xl border px-3.5 py-2.5 text-sm font-medium ${t.input}`}
+            >
+              Clear All
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Sprint 13 — composable board filter bar (desktop only — the mobile
+          equivalent is the overlay above). Every select narrows
           `projectScoped` (itself derived from selectVisibleTasks()) via
           applyFilters() — it can only ever shrink the authorized corpus. */}
-      <div className="flex flex-wrap items-center gap-2 mb-3">
+      <div className="hidden md:flex flex-wrap items-center gap-2 mb-3">
         <select
           value={filters.status ?? 'ALL'}
           onChange={e => setFilters(f => ({ ...f, status: e.target.value === 'ALL' ? null : e.target.value as TaskStatus }))}
@@ -488,11 +585,14 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
           <TopologyGraph tasks={filtered} dark={dark} onSelectTask={setSelectedTask} />
         </div>
       ) : (
-      <div className="flex gap-3 flex-1 overflow-x-auto pb-3">
+      <div className="flex gap-3 flex-1 overflow-x-auto pb-3 snap-x snap-mandatory scroll-smooth md:snap-none">
         {STATUSES.map(col => {
           const columnTasks = filtered.filter(tk => tk.status === col.key);
           return (
-            <section key={col.key} className="flex-1 min-w-[220px] flex flex-col">
+            <section
+              key={col.key}
+              className="w-[85vw] shrink-0 snap-center md:w-auto md:shrink md:flex-1 md:min-w-[220px] md:snap-align-none flex flex-col"
+            >
               <header className="flex items-center justify-between mb-2 px-1">
                 <div className="flex items-center gap-2">
                   <col.icon size={14} className={t.sub} />
