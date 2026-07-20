@@ -119,8 +119,18 @@ export default function ActivityMatrix({ auditLog, dark }: ActivityMatrixProps) 
   const color = dark ? '#71717a' : '#3f3f46';
 
   return (
-    <Canvas camera={{ position: [6, 5, 8], fov: 45 }} gl={{ alpha: true }}>
-      <ParticleGrid color={color} rippleStartRef={rippleStartRef} />
-    </Canvas>
+    // Explicit click-through isolation at the source, not only relied on
+    // from the caller's wrapper: ExecutiveVault.tsx already sets
+    // pointer-events-none on the div it mounts this component into, but
+    // that alone depends on pointer-events correctly inheriting down
+    // through whatever <Canvas> renders internally. Setting it again here,
+    // directly on the div enclosing <Canvas>, means this component is
+    // click-through-safe on its own, regardless of how any future caller
+    // chooses to wrap it.
+    <div className="w-full h-full pointer-events-none">
+      <Canvas camera={{ position: [6, 5, 8], fov: 45 }} gl={{ alpha: true }}>
+        <ParticleGrid color={color} rippleStartRef={rippleStartRef} />
+      </Canvas>
+    </div>
   );
 }
