@@ -721,7 +721,12 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
                   onChange={e => setDraftAssignee(e.target.value)}
                   className={`w-full rounded-2xl border px-4 py-3 text-sm outline-none ${t.input}`}
                 >
-                  {USERS.filter(u => exec || u.department === currentUser.department).map(u => (
+                  {/* Cross-referenced against the department chosen below
+                      (draftDepartment), not currentUser.department — this
+                      form is exec-only, so the old `exec ||` bypass meant
+                      the assignee list never actually narrowed to the
+                      selected department at all. */}
+                  {USERS.filter(u => u.department === draftDepartment).map(u => (
                     <option key={u.id} value={u.id}>{u.name} — {u.role}</option>
                   ))}
                 </select>
@@ -730,7 +735,19 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
                 <label className={`block text-xs font-bold mb-2 ${t.sub}`}>Department</label>
                 <select
                   value={draftDepartment}
-                  onChange={e => setDraftDepartment(e.target.value)}
+                  onChange={e => {
+                    const newDept = e.target.value;
+                    setDraftDepartment(newDept);
+                    // State reset fallback: if the currently selected
+                    // assignee doesn't belong to the newly chosen
+                    // department, fall back to the first valid member of
+                    // that department rather than leaving a stale,
+                    // now-invalid cross-department assignee in place.
+                    const deptUsers = USERS.filter(u => u.department === newDept);
+                    if (!deptUsers.some(u => u.id === draftAssignee)) {
+                      setDraftAssignee(deptUsers[0]?.id ?? '');
+                    }
+                  }}
                   className={`w-full rounded-2xl border px-4 py-3 text-sm outline-none ${t.input}`}
                 >
                   {DEPARTMENTS.filter(d => d !== 'COMPANY-WIDE').map(dept => (

@@ -184,7 +184,13 @@ export default function ActivityMatrix({ auditLog, dark }: ActivityMatrixProps) 
     // this component is click-through-safe and full-bleed on its own,
     // regardless of how any future caller chooses to wrap it.
     <div className="absolute inset-0 z-0 pointer-events-none">
-      <Canvas camera={{ position: [6, 5, 8], fov: 45 }} gl={{ alpha: true }}>
+      {/* Belt-and-suspenders: the wrapper div's pointer-events-none class
+          above should already cascade down (pointer-events is CSS-
+          inherited), but setting it again as an inline style directly on
+          the element R3F actually renders removes any dependency on that
+          inheritance chain holding up — this is the highest-specificity,
+          most direct place to guarantee it. */}
+      <Canvas style={{ pointerEvents: 'none' }} camera={{ position: [6, 5, 8], fov: 45 }} gl={{ alpha: true }}>
         <ParticleGrid color={color} pulseRef={pulseRef} />
       </Canvas>
     </div>
