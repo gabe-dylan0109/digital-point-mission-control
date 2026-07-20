@@ -17,10 +17,30 @@ interface ActivityMatrixProps {
   dark: boolean;
 }
 
-const GRID_SIZE = 32;
-const SPACING = 0.42;
+// Bumped from the prior 32x32 (1024 points) to 48x48 (2304 points) for
+// directive 2's "dense, high-resolution... microscopic" field, while
+// SPACING shrinks proportionally so the overall footprint stays ~13 units
+// across either way — the grid gets finer-grained, not bigger.
+const GRID_SIZE = 48;
+const SPACING = 0.28;
 const POINT_COUNT = GRID_SIZE * GRID_SIZE;
-const RIPPLE_DURATION = 1.6; // seconds
+const PULSE_DURATION = 1.4; // seconds
+const PULSE_RADIUS = 3.2;   // world units — how far the localized pulse reaches
+
+interface PulseState {
+  x: number;
+  z: number;
+  startedAt: number; // wall-clock seconds (performance.now() / 1000)
+}
+
+/** Deterministic string -> [0, 1) — same log entry id always pulses from the same spot. */
+function hashToUnit(value: string): number {
+  let hash = 0;
+  for (let i = 0; i < value.length; i++) {
+    hash = (hash * 31 + value.charCodeAt(i)) | 0;
+  }
+  return (Math.abs(hash) % 1000) / 1000;
+}
 
 /**
  * The dense point-cloud itself. Lives inside <Canvas> — useFrame only works
@@ -28,14 +48,15 @@ const RIPPLE_DURATION = 1.6; // seconds
  * component that creates the Canvas.
  */
 function ParticleGrid({
-  color, rippleStartRef,
+  color, pulseRef,
 }: {
-  color: string; rippleStartRef: React.MutableRefObject<number>;
+  color: string; pulseRef: React.MutableRefObject<PulseState | null>;
 }) {
   const groupRef = useRef<THREE.Group>(null);
   const pointsRef = useRef<THREE.Points>(null);
+  const materialRef = useRef<THREE.PointsMaterial>(null);
 
-  // Static isometric grid — computed once. Ripple/idle motion below only
+  // Static isometric grid — computed once. Pulse/idle motion below only
   // ever displaces Y relative to this, never accumulates drift into it.
   const basePositions = useMemo(() => {
     const arr = new Float32Array(POINT_COUNT * 3);
@@ -57,33 +78,54 @@ function ParticleGrid({
   const livePositions = useMemo(() => basePositions.slice(), [basePositions]);
 
   useFrame(({ clock }) => {
-    // Directive 5 — very slow, continuous ambient rotation.
+    // Directive 4 — very slow, continuous ambient rotation.
     if (groupRef.current) groupRef.current.rotation.y += 0.0008;
 
     const t = clock.getElapsedTime();
-    const now = performance.now() / 1000; // wall-clock, matches how rippleStartRef is set
-    const sinceRipple = now - rippleStartRef.current;
-    const rippleActive = rippleStartRef.current > 0 && sinceRipple < RIPPLE_DURATION;
+    const now = performance.now() / 1000; // wall-clock, matches how pulseRef is set
+    const pulse = pulseRef.current;
+    const sincePulse = pulse ? now - pulse.startedAt : Infinity;
+    const pulseActive = pulse !== null && sincePulse < PULSE_DURATION;
+    const pulseDecay = pulseActive ? 1 - sincePulse / PULSE_DURATION : 0;
 
     for (let i = 0; i < POINT_COUNT; i++) {
       const bx = basePositions[i * 3];
       const bz = basePositions[i * 3 + 2];
-      let y: number;
-      if (rippleActive) {
-        // Directive 4 — a wave radiating outward from the origin, decaying
-        // over RIPPLE_DURATION, triggered by a new audit log entry.
-        const dist = Math.sqrt(bx * bx + bz * bz);
-        const decay = 1 - sinceRipple / RIPPLE_DURATION;
-        y = Math.sin(dist * 2.2 - sinceRipple * 6) * 0.32 * decay;
-      } else {
-        // Bare idle shimmer, an order of magnitude subtler than the ripple.
-        y = Math.sin(t * 0.4 + bx * 0.5 + bz * 0.5) * 0.02;
+      // Bare idle shimmer, always present — an order of magnitude subtler
+      // than the pulse, and independent of it.
+      let y = Math.sin(t * 0.4 + bx * 0.5 + bz * 0.5) * 0.015;
+
+      if (pulseActive && pulse) {
+        // Directive 3 — localized: only nodes within PULSE_RADIUS of the
+        // epicenter react at all, with linear falloff by distance, rather
+        // than a wave that crosses the entire field.
+        const dx = bx - pulse.x;
+        const dz = bz - pulse.z;
+        const dist = Math.sqrt(dx * dx + dz * dz);
+        if (dist < PULSE_RADIUS) {
+          const localFalloff = 1 - dist / PULSE_RADIUS;
+          y += Math.sin(dist * 3 - sincePulse * 8) * 0.4 * localFalloff * pulseDecay;
+        }
       }
+
       livePositions[i * 3 + 1] = y;
     }
 
     const attr = pointsRef.current?.geometry.attributes.position as THREE.BufferAttribute | undefined;
     if (attr) attr.needsUpdate = true;
+
+    // Directive 4 — size/opacity fluctuation synced to the pulse. Honest
+    // limitation: THREE.PointsMaterial has one size/opacity for the whole
+    // buffer — true per-vertex size would need a custom shader material,
+    // which this task's "material honesty, zero post-processing" doctrine
+    // argues against introducing for a background ambient layer. This
+    // flashes the whole field's material subtly brighter/larger in sync
+    // with the (already spatially localized) position pulse above, rather
+    // than claiming genuine per-node material variation.
+    if (materialRef.current) {
+      materialRef.current.size = 0.022 + (pulseActive ? pulseDecay * 0.018 : 0);
+      materialRef.current.opacity = 0.7 + (pulseActive ? pulseDecay * 0.25 : 0);
+    }
   });
 
   return (
@@ -93,21 +135,33 @@ function ParticleGrid({
           <bufferAttribute attach="attributes-position" args={[livePositions, 3]} />
         </bufferGeometry>
         {/* Monochrome, unlit — no bloom, no gradients, no post-processing. */}
-        <pointsMaterial color={color} size={0.035} sizeAttenuation transparent opacity={0.75} />
+        <pointsMaterial ref={materialRef} color={color} size={0.022} sizeAttenuation transparent opacity={0.7} />
       </points>
     </group>
   );
 }
 
 export default function ActivityMatrix({ auditLog, dark }: ActivityMatrixProps) {
-  const rippleStartRef = useRef(0);
+  const pulseRef = useRef<PulseState | null>(null);
   const prevCountRef = useRef(auditLog.length);
 
-  // Directive 4 — a real, data-driven trigger: fires only when the log
-  // actually grew (a new entry appended), never on every render.
+  // Directive 3 — a real, data-driven trigger: fires only when the log
+  // actually grew (a new entry appended), never on every render. The
+  // epicenter is derived from the newest entry's id (deterministic, no
+  // Math.random() needed for something this cosmetic) and kept within the
+  // grid's bounds so the pulse is always visible, not off in empty space.
   useEffect(() => {
     if (auditLog.length > prevCountRef.current) {
-      rippleStartRef.current = performance.now() / 1000;
+      const newest = auditLog[auditLog.length - 1];
+      const seed = newest ? hashToUnit(newest.id) : 0;
+      const halfExtent = ((GRID_SIZE - 1) / 2) * SPACING;
+      const angle = seed * Math.PI * 2;
+      const radius = halfExtent * 0.6;
+      pulseRef.current = {
+        x: Math.cos(angle) * radius,
+        z: Math.sin(angle) * radius,
+        startedAt: performance.now() / 1000,
+      };
     }
     prevCountRef.current = auditLog.length;
   }, [auditLog]);
@@ -124,12 +178,14 @@ export default function ActivityMatrix({ auditLog, dark }: ActivityMatrixProps) 
     // pointer-events-none on the div it mounts this component into, but
     // that alone depends on pointer-events correctly inheriting down
     // through whatever <Canvas> renders internally. Setting it again here,
-    // directly on the div enclosing <Canvas>, means this component is
-    // click-through-safe on its own, regardless of how any future caller
-    // chooses to wrap it.
-    <div className="w-full h-full pointer-events-none">
+    // directly on the div enclosing <Canvas> — as an absolute layer pinned
+    // to its positioned parent's box (ExecutiveVault's `fixed inset-0`
+    // wrapper) rather than depending on w-full/h-full flow sizing — means
+    // this component is click-through-safe and full-bleed on its own,
+    // regardless of how any future caller chooses to wrap it.
+    <div className="absolute inset-0 z-0 pointer-events-none">
       <Canvas camera={{ position: [6, 5, 8], fov: 45 }} gl={{ alpha: true }}>
-        <ParticleGrid color={color} rippleStartRef={rippleStartRef} />
+        <ParticleGrid color={color} pulseRef={pulseRef} />
       </Canvas>
     </div>
   );
