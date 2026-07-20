@@ -1,10 +1,19 @@
 'use client';
 
 import { useState, useMemo } from 'react';
+import dynamic from 'next/dynamic';
 import type { Task, TaskStatus } from '../lib/types';
-import { PROJECTS, GLOBAL_WAR_CHEST, CLIENT_DEALS, USERS, INITIAL_TASKS, fmtDate, ghs } from '../lib/data';
+import { PROJECTS, GLOBAL_WAR_CHEST, CLIENT_DEALS, USERS, INITIAL_TASKS, fmtDate, ghs, isExecutive, type AuditLogEntry } from '../lib/data';
 import TaskPanel from './TaskPanel';
 import type { User } from '../lib/types';
+
+// ExecutiveVault itself is a plain static import in app/page.tsx (unlike
+// MissionBoard's TopologyGraph, which is already lazy-loaded there) — a
+// regular `import ActivityMatrix` would pull the entire three.js/
+// @react-three/fiber stack into every user's initial bundle, including
+// Tier 2/3 staff who can never see the Vault. ssr:false is also required:
+// three.js touches window/WebGL, which crashes during Next's server render.
+const ActivityMatrix = dynamic(() => import('./ActivityMatrix'), { ssr: false });
 import {
   Lock, Landmark, Scale, Users, KeyRound, Briefcase, X, Plus, CircleDashed, Timer, Eye, CheckCircle2, Search, ChevronDown
 } from 'lucide-react';
@@ -55,9 +64,18 @@ const STATUSES: { key: TaskStatus; label: string; icon: React.ElementType }[] = 
 interface ExecutiveVaultProps {
   currentUser: User;
   dark: boolean;
+  /**
+   * Optional and defaulted to `[]`: app/page.tsx does not currently pass its
+   * `auditLog` state through to this component (this task's file scope is
+   * ExecutiveVault.tsx + ActivityMatrix.tsx only, not page.tsx). Until a
+   * one-line `auditLog={auditLog}` is added to page.tsx's <ExecutiveVault />
+   * call, the Activity Matrix mounts and animates but never sees a real,
+   * growing log — it has nothing to ripple in response to.
+   */
+  auditLog?: AuditLogEntry[];
 }
 
-export default function ExecutiveVault({ currentUser, dark }: ExecutiveVaultProps) {
+export default function ExecutiveVault({ currentUser, dark, auditLog = [] }: ExecutiveVaultProps) {
   const [tab, setTab] = useState<VaultTab>('treasury');
   const [project, setProject] = useState(PROJECTS[1].id);
   const [revenue, setRevenue] = useState(100000);
@@ -229,8 +247,37 @@ export default function ExecutiveVault({ currentUser, dark }: ExecutiveVaultProp
     banner: dark ? 'bg-bgPanel border-zinc-800' : 'bg-white border-zinc-200',
   };
 
+  // L1 RBAC Enforcement — placed after every hook above has run
+  // unconditionally (an early return before hook calls would violate the
+  // Rules of Hooks), but before any JSX is produced: unlike every other
+  // Tier-1-exclusive surface in this app (MissionBoard's DepartmentSwitcher/
+  // Intelligence Ticker, Sidebar's vault nav item), ExecutiveVault
+  // previously had no internal guard of its own — it relied entirely on the
+  // caller only rendering it when currentView === 'vault', with no
+  // isExecutive() check backing that up. This restores the same
+  // structural-exclusion convention used everywhere else: the entire Vault
+  // (financials, compliance, client intel, access control, and now the
+  // Activity Matrix) never renders for a non-Tier-1 user, not merely
+  // hidden via CSS.
+  if (!isExecutive(currentUser)) return null;
+
   return (
-    <div className={`flex-1 overflow-y-auto p-8 ${t.bg}`}>
+    <div className={`relative flex-1 overflow-y-auto p-8 ${t.bg}`}>
+      {/* Fixed ambient backdrop — pinned to the viewport (not scrolling
+          with the vault's own content), pointer-events-none so the HTML UI
+          on top stays fully interactive. Tier-1 exclusive by construction:
+          this whole component (and therefore this layer) already returned
+          null above for anyone else. */}
+      <div className="fixed inset-0 z-0 pointer-events-none">
+        <ActivityMatrix auditLog={auditLog} dark={dark} />
+      </div>
+
+      {/* Explicit stacking wrapper for the rest of the Vault's real content.
+          Necessary, not decorative: an unpositioned sibling paints BEHIND a
+          `position: fixed` element regardless of z-index value — only an
+          element that is itself positioned (relative + z-10, here) competes
+          in the same stacking order as the fixed backdrop above it. */}
+      <div className="relative z-10">
       <div className="flex items-center gap-3 mb-2">
         <div className={`p-2 rounded-lg border ${t.card}`}>
           <Lock size={18} />
@@ -641,6 +688,7 @@ export default function ExecutiveVault({ currentUser, dark }: ExecutiveVaultProp
           </div>
         </div>
       )}
+      </div>
     </div>
   );
 }
