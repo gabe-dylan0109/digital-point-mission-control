@@ -97,6 +97,8 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
   const [selectedTask, setSelectedTask] = useState<Task | null>(null);
   const [filters, setFilters] = useState<TaskFilterState>(EMPTY_TASK_FILTERS);
   const [showMobileFilters, setShowMobileFilters] = useState(false);
+  const [draggedTaskId, setDraggedTaskId] = useState<string | null>(null);
+  const [dragOverCol, setDragOverCol] = useState<TaskStatus | null>(null);
   const [viewMode, setViewMode] = useState<'kanban' | 'topology'>('kanban');
   const [showNewTask, setShowNewTask] = useState(false);
   const [draftTitle, setDraftTitle] = useState('');
@@ -153,6 +155,25 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
     },
     [currentUser, tasks]
   );
+
+  // Task 4 — Notification deep-linking. This app has no Next.js routes to
+  // push a `?taskId=` query param onto (single-page, client-state views),
+  // so Sidebar dispatches this window CustomEvent (after switching
+  // currentView to 'board') instead of a router navigation. Looked up
+  // against visibleTasks (RBAC-scoped), never raw `tasks` — a deep link
+  // can only ever open a task this user could already see on their board.
+  // Note: visibleTasks excludes sub-tasks for Tier 1/2 (the Kanban only
+  // shows top-level tasks for them), so a notification referencing a
+  // sub-task id will find nothing and silently no-op for those tiers.
+  useEffect(() => {
+    function handleOpenTask(e: Event) {
+      const taskId = (e as CustomEvent<string>).detail;
+      const target = visibleTasks.find(tk => tk.id === taskId);
+      if (target) setSelectedTask(target);
+    }
+    window.addEventListener('dp:open-task', handleOpenTask);
+    return () => window.removeEventListener('dp:open-task', handleOpenTask);
+  }, [visibleTasks]);
 
   // Tier 3 exception: sub-tasks created via DepartmentOps may have been
   // seeded without a projectId. We surface them on "My Desk" so the board
@@ -241,6 +262,21 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
   const handleDelete = (id: string) => {
     setTasks(prev => prev.filter(tk => tk.id !== id));
     setSelectedTask(null);
+  };
+
+  // Optimistic drag-and-drop: setTasks is this app's only source of truth
+  // (no network round-trip to reconcile with), so updating it directly on
+  // drop already IS the instant, zero-lag update — the same status change
+  // a user could already make by opening the card and clicking a status
+  // pill in TaskPanel, just via drag instead of a form. No new authority
+  // is introduced: Tier 3's board is already scoped to only their own
+  // tasks via the existing visibleTasks/filtered pipeline above.
+  const handleDropOnColumn = (newStatus: TaskStatus) => {
+    if (draggedTaskId) {
+      setTasks(prev => prev.map(tk => tk.id === draggedTaskId ? { ...tk, status: newStatus } : tk));
+    }
+    setDraggedTaskId(null);
+    setDragOverCol(null);
   };
 
   const handleNewTask = (e: React.FormEvent) => {
@@ -591,7 +627,12 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
           return (
             <section
               key={col.key}
-              className="w-[85vw] shrink-0 snap-center md:w-auto md:shrink md:flex-1 md:min-w-[220px] md:snap-align-none flex flex-col"
+              onDragOver={e => { e.preventDefault(); setDragOverCol(col.key); }}
+              onDragLeave={() => setDragOverCol(prev => (prev === col.key ? null : prev))}
+              onDrop={e => { e.preventDefault(); handleDropOnColumn(col.key); }}
+              className={`w-[85vw] shrink-0 snap-center md:w-auto md:shrink md:flex-1 md:min-w-[220px] md:snap-align-none flex flex-col rounded-xl transition-colors duration-150 ${
+                dragOverCol === col.key ? (dark ? 'bg-zinc-900/40' : 'bg-zinc-100/70') : ''
+              }`}
             >
               <header className="flex items-center justify-between mb-2 px-1">
                 <div className="flex items-center gap-2">
@@ -611,6 +652,13 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
                 )}
               </header>
               <div className="grid gap-2">
+                {columnTasks.length === 0 && (
+                  <div className="flex items-center justify-center py-10">
+                    <span className="text-zinc-500 text-xs font-mono tracking-[0.2em] text-center">
+                      NO OPERATIONS — LANE CLEAR
+                    </span>
+                  </div>
+                )}
                 {columnTasks.map(task => {
                   const assignee   = USERS.find(u => u.id === task.assigneeId);
                   const subTasks   = tasks.filter(t => t.parentTaskId === task.id);
@@ -618,15 +666,25 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
                   const subDone    = subTasks.filter(t => t.status === 'deployed').length;
                   const subPct     = subTotal > 0 ? Math.round((subDone / subTotal) * 100) : 0;
                   const subAllDone = subTotal > 0 && subDone === subTotal;
+                  const isDragging = draggedTaskId === task.id;
                   return (
                     <button
                       key={task.id}
+                      draggable
+                      onDragStart={e => {
+                        e.dataTransfer.effectAllowed = 'move';
+                        setDraggedTaskId(task.id);
+                      }}
+                      onDragEnd={() => {
+                        setDraggedTaskId(null);
+                        setDragOverCol(null);
+                      }}
                       onClick={() => setSelectedTask(task)}
                       className={`w-full text-left rounded-xl border p-3 cursor-pointer hover:border-zinc-600 transition-all duration-200 hover:translate-x-[2px] hover:translate-y-[2px] hover:shadow-none motion-reduce:transition-none motion-reduce:hover:translate-x-0 motion-reduce:hover:translate-y-0 ${t.card} ${
                         subAllDone
                           ? dark ? 'border-emerald-800/60' : 'border-emerald-300/70'
                           : ''
-                      }`}
+                      } ${isDragging ? 'opacity-50 border-dashed border-2 border-zinc-500' : ''}`}
                     >
                       <div className="flex items-center justify-between mb-2">
                         <span className={`font-mono text-[11px] ${t.sub}`}>{task.id}</span>

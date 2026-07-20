@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import dynamic from 'next/dynamic';
 import type { Task, TaskStatus } from '../lib/types';
 import { PROJECTS, GLOBAL_WAR_CHEST, CLIENT_DEALS, USERS, INITIAL_TASKS, fmtDate, ghs, isExecutive, type AuditLogEntry } from '../lib/data';
@@ -77,6 +77,21 @@ interface ExecutiveVaultProps {
 
 export default function ExecutiveVault({ currentUser, dark, auditLog = [] }: ExecutiveVaultProps) {
   const [tab, setTab] = useState<VaultTab>('treasury');
+
+  // OBS-02 — Vault sub-tab performance governance. Flips true the instant a
+  // sub-tab is clicked (before the new tab's content has rendered), and
+  // back to false one frame after the new `tab` value has committed and
+  // painted — so ActivityMatrix's WebGL loop is told to pause for exactly
+  // the width of the view swap, not a fixed arbitrary delay. ActivityMatrix
+  // mounts once for the whole Vault lifetime regardless of which sub-tab is
+  // active, so without this its useFrame loop would keep running through
+  // every Treasury/Compliance/Clients/Access/Ops switch.
+  const [isTabTransitioning, setIsTabTransitioning] = useState(false);
+  useEffect(() => {
+    const id = requestAnimationFrame(() => setIsTabTransitioning(false));
+    return () => cancelAnimationFrame(id);
+  }, [tab]);
+
   const [project, setProject] = useState(PROJECTS[1].id);
   const [revenue, setRevenue] = useState(100000);
 
@@ -269,7 +284,7 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [] }: Exe
           this whole component (and therefore this layer) already returned
           null above for anyone else. */}
       <div className="fixed inset-0 z-0 pointer-events-none">
-        <ActivityMatrix auditLog={auditLog} dark={dark} />
+        <ActivityMatrix auditLog={auditLog} dark={dark} isPaused={isTabTransitioning} />
       </div>
 
       {/* Explicit stacking wrapper for the rest of the Vault's real content.
@@ -292,7 +307,10 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [] }: Exe
         {TABS.map(tabItem => (
           <button
             key={tabItem.id}
-            onClick={() => setTab(tabItem.id)}
+            onClick={() => {
+              setIsTabTransitioning(true);
+              setTab(tabItem.id);
+            }}
             className={`flex items-center gap-2 px-4 py-3 text-xs font-medium whitespace-nowrap border-b-2 transition-colors -mb-px ${
               tab === tabItem.id ? t.tabActive : `${t.tab} border-transparent`
             }`}

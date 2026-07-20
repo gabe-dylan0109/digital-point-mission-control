@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef } from 'react';
 import { Canvas, useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import type { AuditLogEntry } from '../lib/data';
+import { COMMAND_PALETTE_EVENT } from './CommandPalette';
 
 interface ActivityMatrixProps {
   /**
@@ -15,6 +16,13 @@ interface ActivityMatrixProps {
    */
   auditLog: AuditLogEntry[];
   dark: boolean;
+  /**
+   * OBS-02 — caller-driven pause (e.g. ExecutiveVault flips this true for
+   * one frame around a sub-tab switch). Combined with this component's own
+   * tab-visibility and Command Palette signals below; any one of the three
+   * being "paused" stops the useFrame loop.
+   */
+  isPaused?: boolean;
 }
 
 // Bumped from the prior 32x32 (1024 points) to 48x48 (2304 points) for
@@ -48,9 +56,9 @@ function hashToUnit(value: string): number {
  * component that creates the Canvas.
  */
 function ParticleGrid({
-  color, pulseRef,
+  color, pulseRef, isAnimatingRef,
 }: {
-  color: string; pulseRef: React.MutableRefObject<PulseState | null>;
+  color: string; pulseRef: React.MutableRefObject<PulseState | null>; isAnimatingRef: React.MutableRefObject<boolean>;
 }) {
   const groupRef = useRef<THREE.Group>(null);
   const pointsRef = useRef<THREE.Points>(null);
@@ -78,6 +86,14 @@ function ParticleGrid({
   const livePositions = useMemo(() => basePositions.slice(), [basePositions]);
 
   useFrame(({ clock }) => {
+    // Task 3 — performance governor: skip all rotation/pulse math (not
+    // merely stop updating the visuals) whenever the tab is hidden or a
+    // global modal (e.g. the Command Palette) is open. This is an early
+    // return before the per-point loop below, so it genuinely stops the
+    // work from hitting the main thread rather than computing it and
+    // discarding the result.
+    if (!isAnimatingRef.current) return;
+
     // Directive 4 — very slow, continuous ambient rotation.
     if (groupRef.current) groupRef.current.rotation.y += 0.0008;
 
@@ -141,9 +157,51 @@ function ParticleGrid({
   );
 }
 
-export default function ActivityMatrix({ auditLog, dark }: ActivityMatrixProps) {
+export default function ActivityMatrix({ auditLog, dark, isPaused = false }: ActivityMatrixProps) {
   const pulseRef = useRef<PulseState | null>(null);
   const prevCountRef = useRef(auditLog.length);
+
+  // Task 3/OBS-02 — Constellation Performance Governance. Three independent
+  // signals all gate the same ref: tab visibility (native
+  // `visibilitychange`), whether a global modal/drawer (the Command
+  // Palette) is open, and the caller-driven `isPaused` prop (ExecutiveVault
+  // flips this for one frame around a Vault sub-tab switch). Each is synced
+  // into the combined ref by its own effect/listener rather than derived
+  // once, so any one of them updating alone is immediately correct without
+  // the others having to stay in lockstep.
+  const tabVisibleRef = useRef(typeof document !== 'undefined' ? !document.hidden : true);
+  const paletteClosedRef = useRef(true);
+  const notPausedByCallerRef = useRef(!isPaused);
+  const isAnimatingRef = useRef(true);
+
+  function syncAnimating() {
+    isAnimatingRef.current = tabVisibleRef.current && paletteClosedRef.current && notPausedByCallerRef.current;
+  }
+
+  useEffect(() => {
+    notPausedByCallerRef.current = !isPaused;
+    syncAnimating();
+  }, [isPaused]);
+
+  useEffect(() => {
+    function handleVisibilityChange() {
+      tabVisibleRef.current = !document.hidden;
+      syncAnimating();
+    }
+
+    function handlePaletteToggle(e: Event) {
+      const isPaletteOpen = (e as CustomEvent<boolean>).detail;
+      paletteClosedRef.current = !isPaletteOpen;
+      syncAnimating();
+    }
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener(COMMAND_PALETTE_EVENT, handlePaletteToggle);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener(COMMAND_PALETTE_EVENT, handlePaletteToggle);
+    };
+  }, []);
 
   // Directive 3 — a real, data-driven trigger: fires only when the log
   // actually grew (a new entry appended), never on every render. The
@@ -191,7 +249,7 @@ export default function ActivityMatrix({ auditLog, dark }: ActivityMatrixProps) 
           inheritance chain holding up — this is the highest-specificity,
           most direct place to guarantee it. */}
       <Canvas style={{ pointerEvents: 'none' }} camera={{ position: [6, 5, 8], fov: 45 }} gl={{ alpha: true }}>
-        <ParticleGrid color={color} pulseRef={pulseRef} />
+        <ParticleGrid color={color} pulseRef={pulseRef} isAnimatingRef={isAnimatingRef} />
       </Canvas>
     </div>
   );

@@ -9,6 +9,8 @@ interface NotificationsPanelProps {
   readIds: string[];
   onMarkAsRead: (id: string) => void;
   onMarkAllAsRead: () => void;
+  /** Task 4 — deep-link a task-related notification to the Mission Board + Task Drawer. */
+  onOpenTask: (taskId: string) => void;
   dark: boolean;
   onClose: () => void;
 }
@@ -18,6 +20,7 @@ export default function NotificationsPanel({
   readIds,
   onMarkAsRead,
   onMarkAllAsRead,
+  onOpenTask,
   dark,
   onClose,
 }: NotificationsPanelProps) {
@@ -64,7 +67,17 @@ export default function NotificationsPanel({
             return (
               <div
                 key={item.id}
-                onClick={() => !isRead && onMarkAsRead(item.id)}
+                onClick={() => {
+                  if (!isRead) onMarkAsRead(item.id);
+                  // Task 4 — deep-link only entries that actually reference a
+                  // task (security/ACCESS_DENIED entries never carry a
+                  // taskId, so they naturally keep the old mark-as-read-only
+                  // behavior below).
+                  if (item.taskId) {
+                    onOpenTask(item.taskId);
+                    onClose();
+                  }
+                }}
                 className={`p-3 rounded-xl border transition-all text-left cursor-pointer flex gap-2 items-start ${
                   isRead ? 'border-transparent opacity-60' : `${unreadBg} border`
                 } ${itemHover}`}

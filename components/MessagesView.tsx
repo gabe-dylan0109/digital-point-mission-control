@@ -3,7 +3,7 @@
 import { useState, useEffect, useRef } from 'react';
 import type { User, DMThread, DMMessage, Task } from '../lib/types';
 import { USERS, makeThreadId, sendMessage, selectMessageableUsers, isExecutive, selectVisibleTasks } from '../lib/data';
-import { Search, Filter, Info, Plus, Smile, ArrowUp, MessageSquarePlus, X } from 'lucide-react';
+import { Search, Filter, Info, Plus, Smile, ArrowUp, MessageSquarePlus, X, Send, Check } from 'lucide-react';
 
 // ─── Display helpers ──────────────────────────────────────────────────────────
 
@@ -103,6 +103,16 @@ export default function MessagesView({ user, dmThreads, setDmThreads, dark, task
   const [isMuted, setIsMuted]                         = useState(false);
   const [showEmojiPicker, setShowEmojiPicker]         = useState(false);
   const [showAttachMenu, setShowAttachMenu]           = useState(false);
+  // Task 5 — "Send to Armory". IMPORTANT LIMITATION: ARMORY_ASSETS in
+  // lib/data.ts is a plain module-level constant with no setter anywhere in
+  // the app (even Armory.tsx's own "+ New Asset" modal doesn't persist to
+  // it). Genuinely bridging an asset into that repository would require
+  // lifting it into real state shared across app/page.tsx and Armory.tsx —
+  // neither of which is in this task's file scope. This tracks which of
+  // the (already-hardcoded, fake) Shared Assets stub items have been
+  // "sent" for local UI acknowledgment only; it does not write into the
+  // real Armory anywhere.
+  const [sentToArmory, setSentToArmory] = useState<Set<string>>(new Set());
 
   // Close floating popovers on thread switch
   useEffect(() => {
@@ -658,17 +668,43 @@ export default function MessagesView({ user, dmThreads, setDmThreads, dark, task
                       { name: 'schema_v2.json', size: '142 KB' },
                       { name: 'figma_mockup_link', size: 'External' },
                       { name: 'prod_logs.txt', size: '89 KB' },
-                    ].map(asset => (
-                      <div
-                        key={asset.name}
-                        className={`p-3 rounded-xl border flex flex-col justify-between h-20 ${
-                          dark ? 'bg-bgPanel border-zinc-800 hover:border-zinc-700' : 'bg-white border-zinc-200 hover:border-zinc-300'
-                        } cursor-pointer transition-colors`}
-                      >
-                        <span className="text-xs font-semibold truncate leading-snug">{asset.name}</span>
-                        <span className="text-[9px] font-mono text-zinc-500 uppercase tracking-wide">{asset.size}</span>
-                      </div>
-                    ))}
+                    ].map(asset => {
+                      const isSent = sentToArmory.has(asset.name);
+                      return (
+                        <div
+                          key={asset.name}
+                          className={`p-3 rounded-xl border flex flex-col justify-between h-20 ${
+                            dark ? 'bg-bgPanel border-zinc-800 hover:border-zinc-700' : 'bg-white border-zinc-200 hover:border-zinc-300'
+                          } cursor-pointer transition-colors`}
+                        >
+                          <div className="flex items-start justify-between gap-1">
+                            <span className="text-xs font-semibold truncate leading-snug">{asset.name}</span>
+                            {/* Task 5 — local acknowledgment only, see the
+                                sentToArmory comment above: this does not
+                                write into the real ARMORY_ASSETS store. */}
+                            <button
+                              type="button"
+                              onClick={e => {
+                                e.stopPropagation();
+                                if (!isSent) setSentToArmory(prev => new Set(prev).add(asset.name));
+                              }}
+                              disabled={isSent}
+                              title={isSent ? 'Sent to Armory' : 'Send to Armory'}
+                              className={`shrink-0 p-1 rounded-full transition-colors ${
+                                isSent
+                                  ? 'text-emerald-500'
+                                  : dark ? 'text-zinc-500 hover:text-white' : 'text-zinc-400 hover:text-zinc-900'
+                              }`}
+                            >
+                              {isSent ? <Check size={12} /> : <Send size={12} />}
+                            </button>
+                          </div>
+                          <span className="text-[9px] font-mono text-zinc-500 uppercase tracking-wide">
+                            {isSent ? 'Sent to Armory' : asset.size}
+                          </span>
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
 

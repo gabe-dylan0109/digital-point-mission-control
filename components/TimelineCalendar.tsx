@@ -22,6 +22,21 @@ const STATUS_DOT: Record<string, string> = {
 export default function TimelineCalendar({ currentUser, tasks, setTasks, dark }: TimelineCalendarProps) {
   const [month, setMonth] = useState(new Date(2026, 6, 1)); // July 2026
   const [selectedTask, setSelectedTask] = useState<Task | null>(null);
+  const [draggedTaskId, setDraggedTaskId] = useState<string | null>(null);
+  const [dragOverDate, setDragOverDate] = useState<string | null>(null);
+
+  // OBS-01 — reschedule by drag. setTasks is this app's only source of
+  // truth (no network round-trip to reconcile with), so writing the new
+  // dueDate here directly IS the optimistic, zero-lag update — identical in
+  // effect to editing the due date field in TaskPanel, just via a drop
+  // instead of a date input.
+  const handleDropOnDate = (fullDate: string) => {
+    if (draggedTaskId) {
+      setTasks(prev => prev.map(tk => tk.id === draggedTaskId ? { ...tk, dueDate: fullDate } : tk));
+    }
+    setDraggedTaskId(null);
+    setDragOverDate(null);
+  };
 
   const t = {
     bg: dark ? 'bg-bgApp text-zinc-300' : 'bg-zinc-50 text-zinc-600',
@@ -103,17 +118,34 @@ export default function TimelineCalendar({ currentUser, tasks, setTasks, dark }:
             return (
               <div
                 key={i}
-                className={`min-h-[100px] p-2 border ${t.cell} ${!cell.current ? 'opacity-40' : ''}`}
+                onDragOver={e => { e.preventDefault(); setDragOverDate(cell.fullDate); }}
+                onDragLeave={() => setDragOverDate(prev => (prev === cell.fullDate ? null : prev))}
+                onDrop={e => { e.preventDefault(); handleDropOnDate(cell.fullDate); }}
+                className={`min-h-[100px] p-2 border transition-colors ${t.cell} ${!cell.current ? 'opacity-40' : ''} ${
+                  dragOverDate === cell.fullDate ? (dark ? 'bg-zinc-900/40' : 'bg-zinc-100/70') : ''
+                }`}
               >
                 <span className={`text-xs font-medium ${t.sub}`}>{cell.date}</span>
                 <div className="mt-1 space-y-1">
                   {dayTasks.map(tk => {
                     const user = getUserById(tk.assigneeId);
+                    const isDragging = draggedTaskId === tk.id;
                     return (
                       <button
                         key={tk.id}
+                        draggable
+                        onDragStart={e => {
+                          e.dataTransfer.effectAllowed = 'move';
+                          setDraggedTaskId(tk.id);
+                        }}
+                        onDragEnd={() => {
+                          setDraggedTaskId(null);
+                          setDragOverDate(null);
+                        }}
                         onClick={() => setSelectedTask(tk)}
-                        className={`w-full flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[10px] truncate transition-colors hover:border-zinc-500 ${t.pill}`}
+                        className={`w-full flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[10px] truncate transition-colors hover:border-zinc-500 ${t.pill} ${
+                          isDragging ? 'opacity-50 border-dashed border-zinc-900' : ''
+                        }`}
                       >
                         <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${STATUS_DOT[tk.status]}`} />
                         <span className={`truncate ${t.text}`}>{tk.id}</span>

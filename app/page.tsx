@@ -13,6 +13,7 @@ import MessagesView from '../components/MessagesView';
 import ExecutiveVault from '../components/ExecutiveVault';
 import ProfileModal from '../components/ProfileModal';
 import DepartmentOps from '../components/DepartmentOps';
+import CommandPalette from '../components/CommandPalette';
 
 export default function App() {
   const [loggedIn, setLoggedIn] = useState(false);
@@ -27,6 +28,15 @@ export default function App() {
   useEffect(() => {
     document.documentElement.classList.toggle('dark', dark);
   }, [dark]);
+
+  // Route-change dismount for the Profile modal. This app has no Next.js
+  // routing (single-page, client-state views), so usePathname() would
+  // never re-fire on a view switch — currentView is the signal that
+  // actually changes on navigation, and showProfile/currentView are
+  // already colocated here.
+  useEffect(() => {
+    setShowProfile(false);
+  }, [currentView]);
 
   const handleLogin = (email: string) => {
     const userId = AUTH_MAP[email];
@@ -112,7 +122,7 @@ export default function App() {
             tasks={tasks}
           />
         )}
-        {currentView === 'vault' && <ExecutiveVault currentUser={currentUser} dark={dark} />}
+        {currentView === 'vault' && <ExecutiveVault currentUser={currentUser} dark={dark} auditLog={auditLog} />}
       </main>
 
       {showProfile && (
@@ -123,6 +133,10 @@ export default function App() {
           onUpdate={setCurrentUser}
         />
       )}
+
+      {/* Global Command Palette (Cmd/Ctrl+K) — mounted once at the page
+          root so it's reachable from any view. */}
+      <CommandPalette currentUser={currentUser} dark={dark} onNavigate={setCurrentView} />
     </div>
   );
 }

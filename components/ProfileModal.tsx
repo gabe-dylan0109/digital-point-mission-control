@@ -33,8 +33,11 @@ export default function ProfileModal({ user, dark, onClose, onUpdate }: ProfileM
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className={`w-full max-w-lg rounded-2xl border shadow-2xl max-h-[90vh] overflow-y-auto ${modal}`}>
+    // Click-outside governor: the backdrop itself closes the modal;
+    // stopPropagation on the panel below prevents clicks inside the modal
+    // from bubbling up to this handler and closing it on every interaction.
+    <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4" onClick={onClose}>
+      <div className={`w-full max-w-lg rounded-2xl border shadow-2xl max-h-[90vh] overflow-y-auto ${modal}`} onClick={e => e.stopPropagation()}>
 
         {/* ── Modal Header ──────────────────────────────────────────────────── */}
         <div className={`sticky top-0 z-10 flex items-center justify-between p-6 border-b ${dark ? 'bg-bgPanel border-zinc-800' : 'bg-white border-zinc-200'}`}>
@@ -223,7 +226,15 @@ export default function ProfileModal({ user, dark, onClose, onUpdate }: ProfileM
       {showLightbox && (
         <div
           className="fixed inset-0 z-[60] bg-black/80 backdrop-blur-md flex items-center justify-center"
-          onClick={() => setShowLightbox(false)}
+          onClick={e => {
+            // Without stopping propagation here, this click would also
+            // bubble up to the ProfileModal backdrop's own onClick={onClose}
+            // below it in the tree (the lightbox is a sibling of the modal
+            // panel, not nested inside it) and close the whole profile
+            // modal along with the lightbox.
+            e.stopPropagation();
+            setShowLightbox(false);
+          }}
         >
           <div
             className="relative animate-in fade-in zoom-in-95 duration-200"

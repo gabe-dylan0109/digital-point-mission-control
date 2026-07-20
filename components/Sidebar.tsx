@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import type { User, ViewId, Task } from '../lib/types';
 import { isExecutive, selectNotifications, type AuditLogEntry } from '../lib/data';
 import {
@@ -53,6 +53,27 @@ export default function Sidebar({
 
   const handleMarkAllAsRead = () => {
     setReadIds(notifications.map(n => n.id));
+  };
+
+  // Route-change dismount: this app has no Next.js routing (single-page,
+  // client-state views — `currentView` never touches the URL), so
+  // `usePathname()` would return the same value for the whole session and
+  // never re-fire this effect. `currentView` is the thing that actually
+  // changes on navigation, and Sidebar already has it as a prop.
+  useEffect(() => {
+    setShowNotifications(false);
+  }, [currentView]);
+
+  // Task 4 — notification deep-linking. This app has no Next.js routes
+  // (single-page, client-state views), so "navigate to the Mission Board
+  // and open the task" means: switch currentView (a prop Sidebar already
+  // has for its own nav buttons) and dispatch a window CustomEvent that
+  // MissionBoard listens for once it's mounted/visible — MissionBoard is a
+  // sibling of Sidebar under app/page.tsx, with no direct prop path between
+  // them for this.
+  const handleOpenTaskNotification = (taskId: string) => {
+    setCurrentView('board');
+    window.dispatchEvent(new CustomEvent('dp:open-task', { detail: taskId }));
   };
 
   const isTier3 = currentUser.tier.includes('Tier 3');
@@ -120,14 +141,25 @@ export default function Sidebar({
           </button>
           
           {showNotifications && (
-            <NotificationsPanel
-              notifications={notifications}
-              readIds={readIds}
-              onMarkAsRead={handleMarkAsRead}
-              onMarkAllAsRead={handleMarkAllAsRead}
-              dark={dark}
-              onClose={() => setShowNotifications(false)}
-            />
+            <>
+              {/* Click-outside governor: an invisible full-viewport
+                  backdrop behind the panel. NotificationsPanel itself is
+                  z-50 (see its own className), above this z-40 layer, so
+                  clicks on the panel are caught by the panel and never
+                  reach this backdrop — only clicks on the rest of the
+                  app do. Same pattern this app already uses for its other
+                  overlays (TaskPanel, ProfileModal, etc). */}
+              <div className="fixed inset-0 z-40" onClick={() => setShowNotifications(false)} />
+              <NotificationsPanel
+                notifications={notifications}
+                readIds={readIds}
+                onMarkAsRead={handleMarkAsRead}
+                onMarkAllAsRead={handleMarkAllAsRead}
+                onOpenTask={handleOpenTaskNotification}
+                dark={dark}
+                onClose={() => setShowNotifications(false)}
+              />
+            </>
           )}
         </div>
 
