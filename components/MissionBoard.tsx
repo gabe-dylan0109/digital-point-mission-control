@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useMemo, useEffect, useRef } from 'react';
+import dynamic from 'next/dynamic';
 import type { Task, TaskStatus, User, Project } from '../lib/types';
 import {
   USERS, PROJECTS, DEPARTMENTS, fmtDate, isExecutive, selectVisibleTasks, deriveExecutiveMetrics,
@@ -9,8 +10,19 @@ import {
 import TaskPanel from './TaskPanel';
 import ExecutiveMetricBar from './ExecutiveMetricBar';
 import {
-  CircleDashed, Timer, Eye, CheckCircle2, Search, ChevronDown, X
+  CircleDashed, Timer, Eye, CheckCircle2, Search, ChevronDown, X, LayoutGrid, Boxes
 } from 'lucide-react';
+
+// react-three-fiber's <Canvas> touches WebGL/window at module-eval time, which
+// crashes during Next.js server rendering — ssr: false keeps it client-only.
+const TopologyGraph = dynamic(() => import('./TopologyGraph'), {
+  ssr: false,
+  loading: () => (
+    <div className="flex flex-1 items-center justify-center text-xs font-mono uppercase tracking-widest text-zinc-500">
+      Loading 3D Topology…
+    </div>
+  ),
+});
 
 const SWITCHABLE_DEPARTMENTS = DEPARTMENTS.filter(d => d !== 'COMPANY-WIDE');
 
@@ -84,6 +96,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
   const searchInputRef = useRef<HTMLInputElement>(null);
   const [selectedTask, setSelectedTask] = useState<Task | null>(null);
   const [filters, setFilters] = useState<TaskFilterState>(EMPTY_TASK_FILTERS);
+  const [viewMode, setViewMode] = useState<'kanban' | 'topology'>('kanban');
   const [showNewTask, setShowNewTask] = useState(false);
   const [draftTitle, setDraftTitle] = useState('');
   const [draftAssignee, setDraftAssignee] = useState(currentUser.id);
@@ -439,9 +452,42 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
             Clear All
           </button>
         )}
+
+        {/* Intelligence Node Topology — 3D view toggle, adjacent to the
+            filter bar. Switches the main view area only; RBAC filtering
+            above (visibleTasks -> projectScoped -> applyFilters) is
+            unaffected by which view renders it. */}
+        <div className={`ml-auto inline-flex items-center gap-1 rounded-full border p-1 ${dark ? 'bg-bgPanel border-zinc-800' : 'bg-white border-zinc-200'}`}>
+          <button
+            type="button"
+            onClick={() => setViewMode('kanban')}
+            aria-label="Kanban view"
+            aria-pressed={viewMode === 'kanban'}
+            className={`p-1.5 rounded-full transition-colors duration-150 ${
+              viewMode === 'kanban' ? (dark ? 'bg-white text-black' : 'bg-zinc-900 text-white') : t.sub
+            }`}
+          >
+            <LayoutGrid size={14} />
+          </button>
+          <button
+            type="button"
+            onClick={() => setViewMode('topology')}
+            aria-label="3D Topology view"
+            aria-pressed={viewMode === 'topology'}
+            className={`p-1.5 rounded-full transition-colors duration-150 ${
+              viewMode === 'topology' ? (dark ? 'bg-white text-black' : 'bg-zinc-900 text-white') : t.sub
+            }`}
+          >
+            <Boxes size={14} />
+          </button>
+        </div>
       </div>
 
-      {/* Kanban */}
+      {viewMode === 'topology' ? (
+        <div className={`flex-1 rounded-xl border overflow-hidden ${dark ? 'border-zinc-800' : 'border-zinc-200'}`}>
+          <TopologyGraph tasks={filtered} dark={dark} onSelectTask={setSelectedTask} />
+        </div>
+      ) : (
       <div className="flex gap-3 flex-1 overflow-x-auto pb-3">
         {STATUSES.map(col => {
           const columnTasks = filtered.filter(tk => tk.status === col.key);
@@ -527,6 +573,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
           );
         })}
       </div>
+      )}
 
       {selectedTask && (
         <TaskPanel
