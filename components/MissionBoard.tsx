@@ -85,7 +85,6 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark }: Mis
   const [activeProject, setActiveProject] = useState<Project>(PROJECTS[0]);
   const [search, setSearch] = useState('');
   const [selectedTask, setSelectedTask] = useState<Task | null>(null);
-  const [bottleneckDept, setBottleneckDept] = useState('COMPANY-WIDE');
   const [deptScope, setDeptScope] = useState('ALL');
   const [showNewTask, setShowNewTask] = useState(false);
   const [draftTitle, setDraftTitle] = useState('');
@@ -130,13 +129,12 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark }: Mis
       tk.projectId === activeProject.id || (isTier3 && !tk.projectId)
     );
     if (exec && deptScope !== 'ALL') list = list.filter(tk => tk.department === deptScope);
-    if (exec && bottleneckDept !== 'COMPANY-WIDE') list = list.filter(tk => tk.department === bottleneckDept);
     if (search.trim()) {
       const q = search.toLowerCase();
       list = list.filter(tk => tk.title.toLowerCase().includes(q) || tk.id.toLowerCase().includes(q));
     }
     return list;
-  }, [visibleTasks, activeProject, exec, deptScope, bottleneckDept, search, currentUser.tier]);
+  }, [visibleTasks, activeProject, exec, deptScope, search, currentUser.tier]);
 
   const reviewCount = useMemo(() => filtered.filter(tk => tk.status === 'review').length, [filtered]);
 
@@ -224,7 +222,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark }: Mis
   return (
     <div className={`flex-1 overflow-auto flex flex-col p-4 ${t.bg}`}>
       {/* Header */}
-      <div className="flex items-center justify-between mb-6 gap-4">
+      <div className="flex items-center justify-between mb-4 gap-4">
         <div>
           <h1 className={`text-base font-bold ${t.text} tracking-tight`}>
             {currentUser.tier.includes('Tier 3') ? `My Desk | ${currentUser.name.split(' ')[0].toUpperCase()}'S ASSIGNMENTS` : 'Mission Board | GLOBAL OPERATIONS'}
@@ -271,7 +269,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark }: Mis
 
       {/* Tier 1 Executive Intelligence Strip */}
       {exec && (
-        <div className={`flex gap-6 items-center px-4 py-2 text-[10px] uppercase tracking-widest ${dark ? 'bg-zinc-950/40 border border-zinc-800/80 text-zinc-400' : 'bg-zinc-100/50 border border-zinc-200 text-zinc-500'} shrink-0 mb-4 rounded-lg`}>
+        <div className={`flex gap-4 items-center px-4 py-1.5 text-[10px] uppercase tracking-tight ${dark ? 'bg-zinc-950/40 border border-zinc-800/80 text-zinc-400' : 'bg-zinc-100/50 border border-zinc-200 text-zinc-500'} shrink-0 mb-2 rounded-lg`}>
           <div className="flex items-center gap-1.5">
             <span className="font-semibold text-indigo-400">Intelligence ·</span>
           </div>
@@ -300,18 +298,9 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark }: Mis
 
       {/* Review Bottleneck (executives only) */}
       {exec && (
-        <div className={`flex items-center justify-between rounded-xl border p-5 mb-6 ${t.banner}`}>
-          <div>
-            <p className={`text-[10px] font-bold tracking-widest uppercase mb-1 ${t.sub}`}>Review Bottleneck</p>
-            <p className={`text-2xl font-bold ${t.text}`}>{reviewCount} Tasks Pending</p>
-          </div>
-          <select
-            value={bottleneckDept}
-            onChange={e => setBottleneckDept(e.target.value)}
-            className={`rounded-lg border px-4 py-2 text-xs font-bold uppercase tracking-wide outline-none cursor-pointer ${t.input}`}
-          >
-            {DEPARTMENTS.map(d => <option key={d} value={d}>{d}</option>)}
-          </select>
+        <div className={`rounded-xl border p-3 mb-3 ${t.banner}`}>
+          <p className={`text-[10px] font-bold tracking-tight uppercase mb-0.5 ${t.sub}`}>Review Bottleneck</p>
+          <p className={`text-xl font-bold tracking-tight ${t.text}`}>{reviewCount} {reviewCount === 1 ? 'Task' : 'Tasks'} Pending</p>
         </div>
       )}
 

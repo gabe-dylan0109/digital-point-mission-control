@@ -30,44 +30,44 @@ export default function ExecutiveMetricBar({ metrics, dark }: ExecutiveMetricBar
   const deptEntries = Object.entries(metrics.perDepartment);
 
   return (
-    <div className={`rounded-xl border p-5 mb-6 ${t.card}`}>
-      <div className="grid grid-cols-3 gap-4 mb-4">
-        <div className="flex items-center gap-3">
-          <div className={`p-2 rounded-lg ${dark ? 'bg-blue-500/10' : 'bg-blue-100'}`}>
-            <Activity size={16} className={dark ? 'text-blue-400' : 'text-blue-600'} />
+    <div className={`rounded-xl border p-3 mb-3 ${t.card}`}>
+      <div className="grid grid-cols-3 gap-3 mb-2">
+        <div className="flex items-center gap-2">
+          <div className={`p-1.5 rounded-lg ${dark ? 'bg-blue-500/10' : 'bg-blue-100'}`}>
+            <Activity size={14} className={dark ? 'text-blue-400' : 'text-blue-600'} />
           </div>
           <div>
-            <p className={`text-[10px] font-bold tracking-widest uppercase mb-0.5 ${t.sub}`}>Active</p>
-            <p className={`font-mono text-2xl font-bold ${t.text}`}>{metrics.totalActive}</p>
+            <p className={`text-[9px] font-bold tracking-tight uppercase mb-0 ${t.sub}`}>Active</p>
+            <p className={`font-mono text-lg font-bold tracking-tight ${t.text}`}>{metrics.totalActive}</p>
           </div>
         </div>
-        <div className="flex items-center gap-3">
-          <div className={`p-2 rounded-lg ${dark ? 'bg-emerald-500/10' : 'bg-emerald-100'}`}>
-            <CheckCircle2 size={16} className={dark ? 'text-emerald-400' : 'text-emerald-600'} />
+        <div className="flex items-center gap-2">
+          <div className={`p-1.5 rounded-lg ${dark ? 'bg-emerald-500/10' : 'bg-emerald-100'}`}>
+            <CheckCircle2 size={14} className={dark ? 'text-emerald-400' : 'text-emerald-600'} />
           </div>
           <div>
-            <p className={`text-[10px] font-bold tracking-widest uppercase mb-0.5 ${t.sub}`}>Completed</p>
-            <p className={`font-mono text-2xl font-bold ${t.text}`}>{metrics.totalCompleted}</p>
+            <p className={`text-[9px] font-bold tracking-tight uppercase mb-0 ${t.sub}`}>Completed</p>
+            <p className={`font-mono text-lg font-bold tracking-tight ${t.text}`}>{metrics.totalCompleted}</p>
           </div>
         </div>
-        <div className="flex items-center gap-3">
-          <div className={`p-2 rounded-lg ${dark ? 'bg-amber-500/10' : 'bg-amber-100'}`}>
-            <AlertTriangle size={16} className={dark ? 'text-amber-400' : 'text-amber-600'} />
+        <div className="flex items-center gap-2">
+          <div className={`p-1.5 rounded-lg ${dark ? 'bg-amber-500/10' : 'bg-amber-100'}`}>
+            <AlertTriangle size={14} className={dark ? 'text-amber-400' : 'text-amber-600'} />
           </div>
           <div>
-            <p className={`text-[10px] font-bold tracking-widest uppercase mb-0.5 ${t.sub}`}>Overdue</p>
-            <p className={`font-mono text-2xl font-bold ${t.text}`}>{metrics.overdueCount}</p>
+            <p className={`text-[9px] font-bold tracking-tight uppercase mb-0 ${t.sub}`}>Overdue</p>
+            <p className={`font-mono text-lg font-bold tracking-tight ${t.text}`}>{metrics.overdueCount}</p>
           </div>
         </div>
       </div>
 
       {deptEntries.length > 0 && (
-        <div className={`flex items-center gap-2 pt-4 border-t flex-wrap ${t.divider}`}>
+        <div className={`flex items-center gap-2 pt-2 border-t flex-wrap ${t.divider}`}>
           <LayoutGrid size={12} className={t.sub} />
           {deptEntries.map(([dept, count]) => (
             <span
               key={dept}
-              className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1 text-xs font-medium ${dark ? 'border-zinc-800 text-zinc-300' : 'border-zinc-200 text-zinc-700'}`}
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-0.5 text-xs font-medium ${dark ? 'border-zinc-800 text-zinc-300' : 'border-zinc-200 text-zinc-700'}`}
             >
               {dept}
               <span className={`font-mono font-bold ${t.text}`}>{count}</span>
