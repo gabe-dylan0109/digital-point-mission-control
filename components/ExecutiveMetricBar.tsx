@@ -31,22 +31,22 @@ export default function ExecutiveMetricBar({ metrics, dark }: ExecutiveMetricBar
       <div className="h-3 w-px bg-zinc-800/40" />
       <div className="flex items-center gap-1.5">
         <span>Active (Proj):</span>
-        <span className="font-mono font-bold text-blue-400">{metrics.totalActive}</span>
+        <span className="font-mono font-bold text-blue-400 transition-colors duration-150">{metrics.totalActive}</span>
       </div>
       <div className="h-3 w-px bg-zinc-800/40" />
       <div className="flex items-center gap-1.5">
         <span>Completed (Proj):</span>
-        <span className="font-mono font-bold text-emerald-400">{metrics.totalCompleted}</span>
+        <span className="font-mono font-bold text-emerald-400 transition-colors duration-150">{metrics.totalCompleted}</span>
       </div>
       <div className="h-3 w-px bg-zinc-800/40" />
       <div className="flex items-center gap-1.5">
         <span>Overdue (Proj):</span>
-        <span className="font-mono font-bold text-amber-500">{metrics.overdueCount}</span>
+        <span className="font-mono font-bold text-amber-500 transition-colors duration-150">{metrics.overdueCount}</span>
       </div>
       {deptEntries.map(([dept, count]) => (
-        <div key={dept} className={`flex items-center gap-1.5 border-l pl-3 ${divider}`}>
+        <div key={dept} className={`flex items-center gap-1.5 border-l pl-3 transition-colors duration-150 ${divider}`}>
           <span>{dept}:</span>
-          <span className="font-mono font-bold text-zinc-300">{count}</span>
+          <span className="font-mono font-bold text-zinc-300 transition-colors duration-150">{count}</span>
         </div>
       ))}
     </>

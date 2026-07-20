@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Task, TaskComment, TaskStatus, User } from '../lib/types';
 import {
   USERS, DEPARTMENT_LABELS, normalizeTask, selectAssignableUsers, isExecutive,
@@ -73,6 +73,26 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [activeTab, setActiveTab] = useState<'details' | 'files' | 'comments'>('details');
 
+  // Drawer slide-in / backdrop fade-in — starts in the "hidden" position on
+  // mount, then flips to "entered" one frame later so the Tailwind
+  // transition classes actually animate rather than snapping instantly.
+  const [entered, setEntered] = useState(false);
+  useEffect(() => {
+    const id = requestAnimationFrame(() => setEntered(true));
+    return () => cancelAnimationFrame(id);
+  }, []);
+
+  // Same mount-then-animate trick for the Delete Confirmation modal's fade-in.
+  const [deleteModalEntered, setDeleteModalEntered] = useState(false);
+  useEffect(() => {
+    if (!showDeleteConfirm) {
+      setDeleteModalEntered(false);
+      return;
+    }
+    const id = requestAnimationFrame(() => setDeleteModalEntered(true));
+    return () => cancelAnimationFrame(id);
+  }, [showDeleteConfirm]);
+
   // ── Comments / @mention composer state (Sprint 12) ────────────────────────
   const commentInputRef = useRef<HTMLTextAreaElement>(null);
   const [commentDraft, setCommentDraft] = useState('');
@@ -91,6 +111,8 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
     const q = mentionQuery.toLowerCase();
     return assignableUsers.filter(u => u.name.toLowerCase().startsWith(q));
   }, [assignableUsers, mentionQuery]);
+
+  const mentionOpen = mentionQuery !== null && mentionCandidates.length > 0;
 
   // ── Files tab — resolve attachmentIds by reference against ARMORY_ASSETS,
   // respecting the same silo rule as task visibility. Never throws on a
@@ -200,8 +222,13 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
 
   return (
     <>
-      <div className="fixed inset-0 z-40 bg-black/50 backdrop-blur-sm" onClick={onClose} />
-      <div className={`fixed right-0 top-0 bottom-0 z-50 w-full max-w-md border-l overflow-y-auto ${panel}`}>
+      <div
+        className={`fixed inset-0 z-40 bg-black/50 backdrop-blur-sm transition-opacity duration-150 ${entered ? 'opacity-100' : 'opacity-0'}`}
+        onClick={onClose}
+      />
+      <div
+        className={`fixed right-0 top-0 bottom-0 z-50 w-full max-w-md border-l overflow-y-auto transition-transform duration-150 ease-out motion-reduce:transition-none motion-reduce:translate-x-0 ${entered ? 'translate-x-0' : 'translate-x-full'} ${panel}`}
+      >
         <div className="p-6">
           <div className="flex items-center justify-between mb-6">
             <span className={`font-mono text-sm ${label}`}>{task.id}</span>
@@ -209,12 +236,12 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
               {showDelete && onDelete && (
                 <button
                   onClick={() => setShowDeleteConfirm(true)}
-                  className="text-[10px] font-bold tracking-wider text-red-400 hover:text-red-300 uppercase"
+                  className="text-[10px] font-bold tracking-wider text-red-400 hover:text-red-300 uppercase transition-colors duration-150"
                 >
                   Delete Task
                 </button>
               )}
-              <button onClick={onClose} className={`${label} hover:text-white transition-colors`}>
+              <button onClick={onClose} className={`${label} hover:text-white transition-colors duration-150`}>
                 <X size={18} />
               </button>
             </div>
@@ -233,7 +260,7 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
                 key={tabDef.key}
                 type="button"
                 onClick={() => setActiveTab(tabDef.key)}
-                className={`flex items-center gap-1.5 px-3 py-2 text-xs font-semibold uppercase tracking-wide border-b-2 -mb-px transition-colors ${
+                className={`flex items-center gap-1.5 px-3 py-2 text-xs font-semibold uppercase tracking-wide border-b-2 -mb-px transition-colors duration-150 ${
                   activeTab === tabDef.key
                     ? `border-white ${dark ? 'text-white' : 'text-zinc-900'}`
                     : `border-transparent ${label} hover:text-zinc-300`
@@ -257,7 +284,7 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
                         <button
                           key={s.key}
                           onClick={() => updateDraft({ status: s.key })}
-                          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold transition-colors ${
+                          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold transition-colors duration-150 ${
                             draftTask.status === s.key
                               ? 'bg-white text-black'
                               : dark ? 'bg-zinc-800 text-zinc-400 hover:text-zinc-200' : 'bg-zinc-100 text-zinc-500'
@@ -358,7 +385,7 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
 
               <button
                 onClick={handleSave}
-                className="mt-8 w-full rounded-xl bg-white text-black font-bold py-2.5 text-sm hover:bg-zinc-200 transition-colors uppercase tracking-wide"
+                className="mt-8 w-full rounded-xl bg-white text-black font-bold py-2.5 text-sm hover:bg-zinc-200 transition-colors duration-150 uppercase tracking-wide"
               >
                 Save Changes
               </button>
@@ -379,7 +406,7 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
                         href={att.asset.url || '#'}
                         target={att.asset.url ? '_blank' : undefined}
                         rel={att.asset.url ? 'noopener noreferrer' : undefined}
-                        className={`flex items-center gap-3 rounded-xl border p-3 transition-colors ${dark ? 'border-zinc-800 hover:border-zinc-600' : 'border-zinc-200 hover:border-zinc-400'}`}
+                        className={`flex items-center gap-3 rounded-xl border p-3 transition-colors duration-150 ${dark ? 'border-zinc-800 hover:border-zinc-600' : 'border-zinc-200 hover:border-zinc-400'}`}
                       >
                         <Icon size={16} className={label} />
                         <div className="min-w-0 flex-1">
@@ -459,27 +486,29 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
                   className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none resize-none ${input}`}
                 />
 
-                {mentionQuery !== null && mentionCandidates.length > 0 && (
-                  <div className={`absolute z-10 bottom-full mb-1 w-56 max-h-40 overflow-y-auto border shadow-lg ${dark ? 'bg-zinc-950 border-zinc-800' : 'bg-white border-zinc-200'}`}>
-                    {mentionCandidates.map(u => (
-                      <button
-                        key={u.id}
-                        type="button"
-                        onMouseDown={e => e.preventDefault()}
-                        onClick={() => selectMention(u)}
-                        className={`flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs transition-colors ${dark ? 'hover:bg-zinc-900 text-zinc-200' : 'hover:bg-zinc-100 text-zinc-800'}`}
-                      >
-                        <span className="font-semibold">{u.name}</span>
-                        <span className={`text-[10px] ${label}`}>{u.role}</span>
-                      </button>
-                    ))}
-                  </div>
-                )}
+                <div
+                  className={`absolute z-10 bottom-full mb-1 w-56 overflow-hidden border shadow-lg transition-all duration-200 ease-in-out ${
+                    dark ? 'bg-zinc-950 border-zinc-800' : 'bg-white border-zinc-200'
+                  } ${mentionOpen ? 'max-h-40 opacity-100 pointer-events-auto' : 'max-h-0 opacity-0 pointer-events-none border-transparent'}`}
+                >
+                  {mentionCandidates.map(u => (
+                    <button
+                      key={u.id}
+                      type="button"
+                      onMouseDown={e => e.preventDefault()}
+                      onClick={() => selectMention(u)}
+                      className={`flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs transition-colors duration-150 ${dark ? 'hover:bg-zinc-900 text-zinc-200' : 'hover:bg-zinc-100 text-zinc-800'}`}
+                    >
+                      <span className="font-semibold">{u.name}</span>
+                      <span className={`text-[10px] ${label}`}>{u.role}</span>
+                    </button>
+                  ))}
+                </div>
 
                 <button
                   type="submit"
                   disabled={!commentDraft.trim()}
-                  className="mt-2 w-full rounded-xl bg-white text-black font-bold py-2 text-sm hover:bg-zinc-200 transition-colors uppercase tracking-wide disabled:opacity-40 disabled:cursor-not-allowed"
+                  className="mt-2 w-full rounded-xl bg-white text-black font-bold py-2 text-sm hover:bg-zinc-200 transition-colors duration-150 uppercase tracking-wide disabled:opacity-40 disabled:cursor-not-allowed"
                 >
                   Post Comment
                 </button>
@@ -490,7 +519,9 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
           {/* Delete Confirmation Modal */}
           {showDeleteConfirm && (
             <>
-              <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4" />
+              <div
+                className={`fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 transition-opacity duration-150 ${deleteModalEntered ? 'opacity-100' : 'opacity-0'}`}
+              />
               <div className={`fixed inset-0 z-50 flex items-center justify-center p-4 pointer-events-none`}>
                 <div className={`rounded-2xl border p-6 w-full max-w-sm pointer-events-auto ${panel}`}>
                   <h2 className={`text-lg font-bold mb-2 ${label === 'text-zinc-400' ? 'text-white' : 'text-zinc-900'}`}>
@@ -502,7 +533,7 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
                   <div className="flex gap-3 justify-end">
                     <button
                       onClick={() => setShowDeleteConfirm(false)}
-                      className={`rounded-xl px-4 py-2.5 text-sm font-semibold transition-colors ${
+                      className={`rounded-xl px-4 py-2.5 text-sm font-semibold transition-colors duration-150 ${
                         dark ? 'bg-zinc-800 text-white hover:bg-zinc-700' : 'bg-zinc-100 text-black hover:bg-zinc-200'
                       }`}
                     >
@@ -510,7 +541,7 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
                     </button>
                     <button
                       onClick={handleDeleteConfirm}
-                      className="rounded-xl px-4 py-2.5 text-sm font-semibold bg-red-500 text-white hover:bg-red-600 transition-colors"
+                      className="rounded-xl px-4 py-2.5 text-sm font-semibold bg-red-500 text-white hover:bg-red-600 transition-colors duration-150"
                     >
                       Delete
                     </button>

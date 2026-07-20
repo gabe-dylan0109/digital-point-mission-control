@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import type { Task, TaskStatus, User, Project } from '../lib/types';
 import { USERS, PROJECTS, DEPARTMENTS, fmtDate, isExecutive, selectVisibleTasks, deriveExecutiveMetrics, type AuditLogEntry } from '../lib/data';
 import TaskPanel from './TaskPanel';
@@ -32,7 +32,7 @@ function DepartmentSwitcher({ value, onChange, dark }: { value: string; onChange
           key={dept}
           type="button"
           onClick={() => onChange(dept)}
-          className={`px-2.5 py-1 rounded-full text-xs font-semibold uppercase tracking-tight transition-colors ${value === dept ? active : base}`}
+          className={`px-2.5 py-1 rounded-full text-xs font-semibold uppercase tracking-tight transition-colors duration-150 ${value === dept ? active : base}`}
         >
           {dept}
         </button>
@@ -59,7 +59,7 @@ function StatusBadge({ status, dark }: { status: TaskStatus; dark: boolean }) {
     backlog: 'Backlog', in_progress: 'In Progress', review: 'Review', deployed: 'Deployed',
   };
   return (
-    <span className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wide ${map[status]}`}>
+    <span className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wide transition-colors duration-150 ${map[status]}`}>
       {labels[status]}
     </span>
   );
@@ -93,11 +93,21 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
   const [draftAssignee, setDraftAssignee] = useState(currentUser.id);
   const [draftDueDate, setDraftDueDate] = useState('');
   const [draftDepartment, setDraftDepartment] = useState(currentUser.department);
+  const [newTaskEntered, setNewTaskEntered] = useState(false);
+
+  useEffect(() => {
+    if (!showNewTask) {
+      setNewTaskEntered(false);
+      return;
+    }
+    const id = requestAnimationFrame(() => setNewTaskEntered(true));
+    return () => cancelAnimationFrame(id);
+  }, [showNewTask]);
 
   const exec = isExecutive(currentUser);
   const t = {
     bg: dark ? 'bg-[#0a0a0a] text-zinc-300' : 'bg-zinc-50 text-zinc-600',
-    card: dark ? 'bg-[#121212] border-zinc-800' : 'bg-white border-zinc-200 shadow-sm hover:shadow-md',
+    card: dark ? 'bg-[#121212] border-zinc-800 shadow-sm' : 'bg-white border-zinc-200 shadow-sm',
     input: dark ? 'bg-[#121212] border-zinc-800 text-white' : 'bg-white border-zinc-200 text-zinc-900',
     text: dark ? 'text-white' : 'text-zinc-900',
     sub: dark ? 'text-zinc-500' : 'text-zinc-400',
@@ -254,11 +264,11 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
         <div className="flex items-center gap-3 text-xs font-semibold">
           <div className="flex items-center gap-1.5">
             <span className={t.sub}>ACTIVE:</span>
-            <span className={`font-mono ${t.text}`}>{velocityCounters.active}</span>
+            <span className={`font-mono transition-colors duration-150 ${t.text}`}>{velocityCounters.active}</span>
           </div>
           <div className="flex items-center gap-1.5">
             <span className={t.sub}>COMPLETED:</span>
-            <span className={`font-mono ${t.text}`}>{velocityCounters.completed}</span>
+            <span className={`font-mono transition-colors duration-150 ${t.text}`}>{velocityCounters.completed}</span>
           </div>
         </div>
         {/* L1 RBAC Exclusion: DepartmentSwitcher is structurally absent
@@ -280,23 +290,23 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
           </div>
           <div className="flex items-center gap-1.5">
             <span>Overdue (All):</span>
-            <span className="font-mono font-bold text-red-400">{overdueCount}</span>
+            <span className="font-mono font-bold text-red-400 transition-colors duration-150">{overdueCount}</span>
           </div>
           <div className="h-3 w-px bg-zinc-800/40" />
           <div className="flex items-center gap-1.5">
             <span>Unassigned:</span>
-            <span className="font-mono font-bold text-amber-500">{unassignedCount}</span>
+            <span className="font-mono font-bold text-amber-500 transition-colors duration-150">{unassignedCount}</span>
           </div>
           <div className="h-3 w-px bg-zinc-800/40" />
           <div className="flex items-center gap-1.5">
             <span>Access Denied (7d):</span>
-            <span className="font-mono font-bold text-indigo-400">{accessDeniedCount7d}</span>
+            <span className="font-mono font-bold text-indigo-400 transition-colors duration-150">{accessDeniedCount7d}</span>
           </div>
           {executiveMetrics && <ExecutiveMetricBar metrics={executiveMetrics} dark={dark} />}
           <div className="h-3 w-px bg-zinc-800/40" />
           <div className="flex items-center gap-1.5">
             <span>Review Pending:</span>
-            <span className={`inline-flex items-center rounded px-1.5 py-0.5 font-mono font-bold normal-case ${dark ? 'bg-amber-500/10 text-amber-400' : 'bg-amber-100 text-amber-600'}`}>
+            <span className={`inline-flex items-center rounded px-1.5 py-0.5 font-mono font-bold normal-case transition-colors duration-150 ${dark ? 'bg-amber-500/10 text-amber-400' : 'bg-amber-100 text-amber-600'}`}>
               {reviewCount} {reviewCount === 1 ? 'Task' : 'Tasks'}
             </span>
           </div>
@@ -320,7 +330,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
                 {col.key === 'backlog' && exec && (
                   <button
                     onClick={() => setShowNewTask(true)}
-                    className={`text-xs font-medium ${t.sub} hover:text-white transition-colors`}
+                    className={`text-xs font-medium ${t.sub} hover:text-white transition-colors duration-150`}
                   >
                     + New Task
                   </button>
@@ -338,7 +348,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
                     <button
                       key={task.id}
                       onClick={() => setSelectedTask(task)}
-                      className={`w-full text-left rounded-xl border p-3 shadow-sm transition-all hover:shadow-md cursor-pointer hover:border-zinc-600 ${t.card} ${
+                      className={`w-full text-left rounded-xl border p-3 cursor-pointer hover:border-zinc-600 transition-all duration-200 hover:translate-x-[2px] hover:translate-y-[2px] hover:shadow-none motion-reduce:transition-none motion-reduce:hover:translate-x-0 motion-reduce:hover:translate-y-0 ${t.card} ${
                         subAllDone
                           ? dark ? 'border-emerald-800/60' : 'border-emerald-300/70'
                           : ''
@@ -404,7 +414,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
       )}
 
       {showNewTask && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className={`fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 transition-opacity duration-150 ${newTaskEntered ? 'opacity-100' : 'opacity-0'}`}>
           <div className={`w-full max-w-md rounded-2xl border p-6 ${dark ? 'bg-[#121212] border-zinc-800' : 'bg-white border-zinc-200'}`}>
             <div className="mb-5">
               <h2 className={`text-xl font-bold ${t.text}`}>Draft New Task</h2>
@@ -463,13 +473,13 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
                     setDraftDepartment(currentUser.department);
                     setDraftAssignee(currentUser.id);
                   }}
-                  className={`rounded-2xl border px-5 py-3 text-sm transition-colors ${dark ? 'border-zinc-600 text-zinc-300 hover:bg-zinc-800/80' : 'border-zinc-300 text-zinc-700 hover:bg-zinc-100'}`}
+                  className={`rounded-2xl border px-5 py-3 text-sm transition-colors duration-150 ${dark ? 'border-zinc-600 text-zinc-300 hover:bg-zinc-800/80' : 'border-zinc-300 text-zinc-700 hover:bg-zinc-100'}`}
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className={`rounded-2xl px-5 py-3 text-sm font-semibold transition-colors ${dark ? 'bg-zinc-900 text-white hover:bg-zinc-800' : 'bg-zinc-100 text-black hover:bg-zinc-200'}`}
+                  className={`rounded-2xl px-5 py-3 text-sm font-semibold transition-colors duration-150 ${dark ? 'bg-zinc-900 text-white hover:bg-zinc-800' : 'bg-zinc-100 text-black hover:bg-zinc-200'}`}
                 >
                   Deploy Task
                 </button>
