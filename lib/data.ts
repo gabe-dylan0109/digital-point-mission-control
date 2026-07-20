@@ -59,8 +59,8 @@ export const PROJECTS: Project[] = [
 
 export const INITIAL_TASKS: Task[] = [
   { id: 'DP-001', title: 'Low-fidelity wireframes — marketing site', status: 'deployed', department: 'Design', assigneeId: 'u-kenneth', parentTaskId: null, dueDate: '2026-07-15', projectId: 'web-redesign' },
-  { id: 'DP-002', title: 'High-fidelity Figma prototype', status: 'review', department: 'Design', assigneeId: 'u-kenneth', parentTaskId: null, dueDate: '2026-07-12', projectId: 'web-redesign' },
-  { id: 'DP-003', title: 'Next.js 14 App Router scaffold', status: 'review', department: 'Software', assigneeId: 'u-rodney', parentTaskId: null, dueDate: '2026-07-05', projectId: 'web-redesign' },
+  { id: 'DP-002', title: 'High-fidelity Figma prototype', status: 'review', department: 'Design', assigneeId: 'u-kenneth', parentTaskId: null, dueDate: '2026-07-12', projectId: 'web-redesign', attachmentIds: ['a1', 'a3', 'a99'] },
+  { id: 'DP-003', title: 'Next.js 14 App Router scaffold', status: 'review', department: 'Software', assigneeId: 'u-rodney', parentTaskId: null, dueDate: '2026-07-05', projectId: 'web-redesign', attachmentIds: ['a3', 'a4'] },
   { id: 'DP-003.1', title: 'Create scaffold folders', status: 'backlog', department: 'Software', assigneeId: 'u-kwame', parentTaskId: 'DP-003', dueDate: '2026-07-20', projectId: 'web-redesign' },
   { id: 'DP-004', title: 'Supabase Auth + RLS integration', status: 'backlog', department: 'Software', assigneeId: 'u-rodney', parentTaskId: null, dueDate: '2026-07-29', projectId: 'web-redesign' },
   { id: 'DP-005', title: 'Analytics & event tracking plan', status: 'in_progress', department: 'Data', assigneeId: 'u-kelvin', parentTaskId: null, dueDate: '2026-07-22', projectId: 'web-redesign' },
@@ -74,10 +74,10 @@ export const INITIAL_TASKS: Task[] = [
 ];
 
 export const ARMORY_ASSETS: ArmoryAsset[] = [
-  { id: 'a1', title: 'Figma Component Library', subtitle: 'DP-DS v2.4 • 214 components', icon: 'pin', pinned: true },
-  { id: 'a2', title: 'Brand Guidelines', subtitle: 'Monochrome mandate • PDF 8.2 MB', icon: 'external', url: 'https://drive.digitalpoint.co/brand-guidelines.pdf' },
-  { id: 'a3', title: 'API Environment Variables', subtitle: 'Staging + Production • Vault-sealed', icon: 'key' },
-  { id: 'a4', title: 'Supabase Schema Reference', subtitle: 'ERD + RLS policy map', icon: 'database' },
+  { id: 'a1', title: 'Figma Component Library', subtitle: 'DP-DS v2.4 • 214 components', icon: 'pin', pinned: true, department: 'Design' },
+  { id: 'a2', title: 'Brand Guidelines', subtitle: 'Monochrome mandate • PDF 8.2 MB', icon: 'external', url: 'https://drive.digitalpoint.co/brand-guidelines.pdf', department: 'Comms & PR' },
+  { id: 'a3', title: 'API Environment Variables', subtitle: 'Staging + Production • Vault-sealed', icon: 'key', department: 'Software' },
+  { id: 'a4', title: 'Supabase Schema Reference', subtitle: 'ERD + RLS policy map', icon: 'database', department: 'Software' },
 ];
 
 export const CLIENT_DEALS: ClientDeal[] = [
@@ -205,6 +205,51 @@ export function selectAssignableUsers(currentUser: User | undefined, taskDepartm
   // hard exclusion, not a UI-level disabled state.
   const taskDeptSlug = toDepartmentSlug(taskDepartment);
   return USERS.filter(u => toDepartmentSlug(u.department) === taskDeptSlug);
+}
+
+/**
+ * selectVisibleArmoryAssets() — Sprint 12, mirrors selectVisibleTasks()'s
+ * silo rule exactly: Tier 1 sees every asset; everyone else sees only
+ * assets whose department slug matches their own. An asset with no
+ * department (or an unrecognized one) resolves to 'unassigned' via
+ * toDepartmentSlug() and is therefore Tier-1 exclusive, same as an
+ * unassigned task.
+ */
+export function selectVisibleArmoryAssets(currentUser: User, assets: ArmoryAsset[]): ArmoryAsset[] {
+  if (isExecutive(currentUser)) return assets;
+
+  const userDeptSlug = toDepartmentSlug(currentUser.department);
+  return assets.filter(asset => {
+    const assetDeptSlug = toDepartmentSlug(asset.department);
+    if (assetDeptSlug === 'unassigned') return false;
+    return assetDeptSlug === userDeptSlug;
+  });
+}
+
+export type ResolvedAttachment =
+  | { status: 'ok'; id: string; asset: ArmoryAsset }
+  | { status: 'restricted'; id: string }
+  | { status: 'missing'; id: string };
+
+/**
+ * resolveTaskAttachments() — Sprint 12. Resolves a task's attachmentIds
+ * against ARMORY_ASSETS at render time, by reference only (never
+ * duplicates asset data onto the task). An id that doesn't exist in
+ * ARMORY_ASSETS resolves to 'missing'; an id that exists but falls
+ * outside the caller's selectVisibleArmoryAssets() scope resolves to
+ * 'restricted' (caller must not leak the asset's title/subtitle for
+ * these — id only).
+ */
+export function resolveTaskAttachments(currentUser: User, task: Task): ResolvedAttachment[] {
+  const ids = task.attachmentIds ?? [];
+  const visibleIds = new Set(selectVisibleArmoryAssets(currentUser, ARMORY_ASSETS).map(a => a.id));
+
+  return ids.map(id => {
+    const asset = ARMORY_ASSETS.find(a => a.id === id);
+    if (!asset) return { status: 'missing', id };
+    if (!visibleIds.has(id)) return { status: 'restricted', id };
+    return { status: 'ok', id, asset };
+  });
 }
 
 /** GHS formatter — every financial figure flows through this single point. */
@@ -461,10 +506,12 @@ export function deriveDepartmentMetrics(visibleTasks: Task[]): DepartmentMetrics
 
 export interface AuditLogEntry {
   id: string;
-  type: 'STATUS_UPDATE' | 'ACCESS_DENIED' | 'COMMENT_ADDED' | 'TASK_ASSIGNED';
+  type: 'STATUS_UPDATE' | 'ACCESS_DENIED' | 'COMMENT_ADDED' | 'TASK_ASSIGNED' | 'MENTION';
   taskId?: string;
   message: string;
   timestamp: string; // ISO string
+  /** Sprint 12 — set on MENTION entries; the notification is scoped to this user, not the task's assignee. */
+  mentionedUserId?: string;
 }
 
 export const AUDIT_LOG: AuditLogEntry[] = [
@@ -530,6 +577,13 @@ export function selectNotifications(
     if (log.taskId) {
       // Must be in visibleTasks scope
       if (!visibleTaskIds.has(log.taskId)) return false;
+
+      // MENTION entries are scoped to the mentioned user specifically —
+      // not the task assignee. Someone can be @mentioned on a task they
+      // aren't assigned to (e.g. a dept-mate looped in for visibility).
+      if (log.type === 'MENTION') {
+        return log.mentionedUserId === currentUser.id;
+      }
 
       // Tier 3 specific: only show notifications for tasks assigned to them.
       if (isTier3) {

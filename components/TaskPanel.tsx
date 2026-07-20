@@ -1,9 +1,15 @@
 'use client';
 
-import { useState } from 'react';
-import type { Task, TaskStatus, User } from '../lib/types';
-import { USERS, DEPARTMENT_LABELS, normalizeTask, selectAssignableUsers, isExecutive } from '../lib/data';
-import { CircleDashed, Timer, Eye, CheckCircle2, X, AlertTriangle } from 'lucide-react';
+import { useMemo, useRef, useState } from 'react';
+import type { Task, TaskComment, TaskStatus, User } from '../lib/types';
+import {
+  USERS, DEPARTMENT_LABELS, normalizeTask, selectAssignableUsers, isExecutive,
+  resolveTaskAttachments, type AuditLogEntry,
+} from '../lib/data';
+import {
+  CircleDashed, Timer, Eye, CheckCircle2, X, AlertTriangle,
+  Package, MessageSquare, Lock, Pin, Key, Database, ExternalLink,
+} from 'lucide-react';
 
 const ALL_STATUSES: { key: TaskStatus; label: string; tier3Label?: string; icon: React.ElementType }[] = [
   { key: 'backlog',     label: 'Backlog',     icon: CircleDashed },
@@ -16,6 +22,13 @@ const ALL_STATUSES: { key: TaskStatus; label: string; tier3Label?: string; icon:
 // via DEPARTMENT_LABELS — the single source of truth for display labels.
 const DEPARTMENTS = Object.values(DEPARTMENT_LABELS).filter(label => label !== DEPARTMENT_LABELS.unassigned);
 
+const ASSET_ICON_MAP = { pin: Pin, key: Key, database: Database, external: ExternalLink };
+
+const TABS: { key: 'details' | 'files' | 'comments'; label: string; icon: React.ElementType }[] = [
+  { key: 'details',  label: 'Details',  icon: CircleDashed },
+  { key: 'files',    label: 'Files',    icon: Package },
+  { key: 'comments', label: 'Comments', icon: MessageSquare },
+];
 
 interface TaskPanelProps {
   task: Task;
@@ -25,9 +38,31 @@ interface TaskPanelProps {
   onClose: () => void;
   onUpdate: (task: Task) => void;
   onDelete?: (id: string) => void;
+  /** Optional — only the Mission Board wires this up. Other TaskPanel hosts (Executive Vault, Timeline) still work; mentions there just won't reach the notification feed. */
+  onAddAuditEntry?: (entry: AuditLogEntry) => void;
 }
 
-export default function TaskPanel({ task, currentUser, dark, showDelete, onClose, onUpdate, onDelete }: TaskPanelProps) {
+/** Escapes regex metacharacters so a user's display name can be used safely inside a RegExp. */
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * Re-derives which of the silo-scoped candidates are actually @mentioned in
+ * the final comment body. Deliberately re-parsed from the submitted text
+ * (rather than trusted from popover-selection state) so a mention that was
+ * later deleted from the text never fires a notification.
+ */
+function deriveMentionedUserIds(body: string, candidates: User[]): string[] {
+  const found: string[] = [];
+  for (const user of candidates) {
+    const pattern = new RegExp(`@${escapeRegExp(user.name)}\\b`);
+    if (pattern.test(body)) found.push(user.id);
+  }
+  return found;
+}
+
+export default function TaskPanel({ task, currentUser, dark, showDelete, onClose, onUpdate, onDelete, onAddAuditEntry }: TaskPanelProps) {
   const panel = dark ? 'bg-[#121212] border-zinc-800' : 'bg-white border-zinc-200';
   const input = dark ? 'bg-[#1a1a1a] border-zinc-800 text-white' : 'bg-zinc-50 border-zinc-200 text-zinc-900';
   const label = dark ? 'text-zinc-400' : 'text-zinc-500';
@@ -36,7 +71,34 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
   // missing/unknown department is coerced to 'Unassigned' + unmapped: true.
   const [draftTask, setDraftTask] = useState<Task>(() => normalizeTask(task));
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [activeTab, setActiveTab] = useState<'details' | 'files' | 'comments'>('details');
 
+  // ── Comments / @mention composer state (Sprint 12) ────────────────────────
+  const commentInputRef = useRef<HTMLTextAreaElement>(null);
+  const [commentDraft, setCommentDraft] = useState('');
+  const [mentionQuery, setMentionQuery] = useState<string | null>(null);
+  const [mentionStartIndex, setMentionStartIndex] = useState<number | null>(null);
+
+  // Silo-scoped candidate pool — the ONLY source for both the popover list
+  // and what counts as a real mention on submit. Never widened client-side.
+  const assignableUsers = useMemo(
+    () => selectAssignableUsers(currentUser, draftTask.department).filter(u => u.id !== currentUser.id),
+    [currentUser, draftTask.department]
+  );
+
+  const mentionCandidates = useMemo(() => {
+    if (mentionQuery === null) return [];
+    const q = mentionQuery.toLowerCase();
+    return assignableUsers.filter(u => u.name.toLowerCase().startsWith(q));
+  }, [assignableUsers, mentionQuery]);
+
+  // ── Files tab — resolve attachmentIds by reference against ARMORY_ASSETS,
+  // respecting the same silo rule as task visibility. Never throws on a
+  // stale/unresolvable id.
+  const resolvedAttachments = useMemo(
+    () => resolveTaskAttachments(currentUser, draftTask),
+    [currentUser, draftTask]
+  );
 
   const assignee = USERS.find(u => u.id === draftTask.assigneeId);
 
@@ -64,6 +126,78 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
     setShowDeleteConfirm(false);
   };
 
+  const handleCommentChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
+    const value = e.target.value;
+    const cursor = e.target.selectionStart ?? value.length;
+    setCommentDraft(value);
+
+    const uptoCursor = value.slice(0, cursor);
+    const atIndex = uptoCursor.lastIndexOf('@');
+    if (atIndex === -1 || /\s/.test(uptoCursor.slice(atIndex + 1))) {
+      setMentionQuery(null);
+      setMentionStartIndex(null);
+      return;
+    }
+    setMentionQuery(uptoCursor.slice(atIndex + 1));
+    setMentionStartIndex(atIndex);
+  };
+
+  const selectMention = (user: User) => {
+    if (mentionStartIndex === null) return;
+    const cursor = commentInputRef.current?.selectionStart ?? commentDraft.length;
+    const before = commentDraft.slice(0, mentionStartIndex);
+    const after = commentDraft.slice(cursor);
+    const inserted = `@${user.name} `;
+    const newValue = `${before}${inserted}${after}`;
+    setCommentDraft(newValue);
+    setMentionQuery(null);
+    setMentionStartIndex(null);
+
+    requestAnimationFrame(() => {
+      const el = commentInputRef.current;
+      if (el) {
+        const pos = before.length + inserted.length;
+        el.focus();
+        el.setSelectionRange(pos, pos);
+      }
+    });
+  };
+
+  const handleSubmitComment = (e: React.FormEvent) => {
+    e.preventDefault();
+    const body = commentDraft.trim();
+    if (!body) return;
+
+    const mentionedUserIds = deriveMentionedUserIds(body, assignableUsers);
+    const comment: TaskComment = {
+      id: `cm-${Date.now()}`,
+      authorId: currentUser.id,
+      body,
+      mentionedUserIds,
+      createdAt: new Date().toISOString(),
+    };
+
+    const updatedTask: Task = { ...draftTask, comments: [...(draftTask.comments ?? []), comment] };
+    setDraftTask(updatedTask);
+    onUpdate(updatedTask);
+
+    mentionedUserIds.forEach(uid => {
+      const mentionedUser = USERS.find(u => u.id === uid);
+      onAddAuditEntry?.({
+        id: `log-mention-${Date.now()}-${uid}`,
+        type: 'MENTION',
+        taskId: draftTask.id,
+        message: `${currentUser.name} mentioned ${mentionedUser?.name ?? uid} on "${draftTask.title}"`,
+        timestamp: new Date().toISOString(),
+        mentionedUserId: uid,
+      });
+    });
+
+    setCommentDraft('');
+    setMentionQuery(null);
+    setMentionStartIndex(null);
+  };
+
   return (
     <>
       <div className="fixed inset-0 z-40 bg-black/50 backdrop-blur-sm" onClick={onClose} />
@@ -89,125 +223,269 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
           <input
             value={draftTask.title}
             onChange={e => updateDraft({ title: e.target.value })}
-            className={`w-full rounded-xl border px-4 py-3 text-lg font-semibold outline-none focus:border-zinc-500 mb-6 ${input}`}
+            className={`w-full rounded-xl border px-4 py-3 text-lg font-semibold outline-none focus:border-zinc-500 mb-4 ${input}`}
           />
 
-          <div className="space-y-5">
-            <div>
-              <label className={`block text-xs font-medium mb-2 ${label}`}>Status</label>
-              <div className="flex flex-wrap gap-2">
-                {ALL_STATUSES.map(s => {
-                  const displayLabel = s.key === 'deployed' && currentUser.tier.includes('Tier 3') ? 'Completed' : s.label;
-                  return (
-                    <button
-                      key={s.key}
-                      onClick={() => updateDraft({ status: s.key })}
-                      className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold transition-colors ${
-                        draftTask.status === s.key
-                          ? 'bg-white text-black'
-                          : dark ? 'bg-zinc-800 text-zinc-400 hover:text-zinc-200' : 'bg-zinc-100 text-zinc-500'
-                      }`}
-                    >
-                      <s.icon size={12} />
-                      {displayLabel}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div>
-              <label className={`block text-xs font-medium mb-1.5 ${label}`}>Assignee</label>
-              {isExecutive(currentUser) ? (
-                <select
-                  value={draftTask.assigneeId}
-                  onChange={e => updateDraft({ assigneeId: e.target.value })}
-                  className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none cursor-pointer ${input}`}
-                >
-                  {selectAssignableUsers(currentUser, draftTask.department).map((u: User) => (
-                    <option key={u.id} value={u.id}>{u.name} — {u.role}</option>
-                  ))}
-                </select>
-              ) : (
-                <div className={`w-full rounded-xl border px-3.5 py-2.5 text-sm ${input} flex items-center gap-3`}>
-                  <span className="font-semibold">{assignee ? assignee.name : 'Unassigned'}</span>
-                  {assignee && (
-                    <span className="text-xs text-zinc-500">{assignee.role}</span>
-                  )}
-                </div>
-              )}
-            </div>
-
-            <div>
-              <div className="flex items-center gap-2 mb-1.5">
-                <label className={`block text-xs font-medium ${label}`}>Department</label>
-                {draftTask.unmapped && (
-                  <span className="flex items-center gap-1 rounded-full bg-amber-500/15 text-amber-500 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider">
-                    <AlertTriangle size={10} />
-                    Unmapped
-                  </span>
-                )}
-              </div>
-              {isExecutive(currentUser) ? (
-                <select
-                  value={draftTask.department}
-                  onChange={e => updateDraft({ department: e.target.value, unmapped: false })}
-                  className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none cursor-pointer ${input}`}
-                >
-                  {draftTask.unmapped && (
-                    <option value={DEPARTMENT_LABELS.unassigned}>{DEPARTMENT_LABELS.unassigned}</option>
-                  )}
-                  {DEPARTMENTS.map(d => (
-                    <option key={d} value={d}>{d}</option>
-                  ))}
-                </select>
-              ) : (
-                <div className={`w-full rounded-xl border px-3.5 py-2.5 text-sm ${input}`}>
-                  {draftTask.department}
-                </div>
-              )}
-            </div>
-
-
-            <div>
-              <label className={`block text-xs font-medium mb-1.5 ${label}`}>Due Date</label>
-              <input
-                type="date"
-                defaultValue={task.dueDate}
-                onChange={e => updateDraft({ dueDate: e.target.value })}
-                disabled={!isExecutive(currentUser)}
-                className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none ${isExecutive(currentUser) ? 'cursor-pointer' : 'cursor-not-allowed opacity-60'} ${input}`}
-              />
-            </div>
-
-            <div>
-              <label className={`block text-xs font-medium mb-1.5 ${label}`}>Description</label>
-              <textarea
-                value={draftTask.description || ''}
-                onChange={e => updateDraft({ description: e.target.value })}
-                placeholder="Add description..."
-                rows={4}
-                className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none resize-none ${input}`}
-              />
-            </div>
-
-            <div>
-              <label className={`block text-xs font-medium mb-1.5 ${label}`}>External resource URL</label>
-              <input
-                value={draftTask.externalUrl || ''}
-                onChange={e => updateDraft({ externalUrl: e.target.value })}
-                placeholder="https://..."
-                className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none ${input}`}
-              />
-            </div>
+          {/* ── Tab strip ──────────────────────────────────────────────────── */}
+          <div className={`flex items-center gap-1 mb-5 border-b ${dark ? 'border-zinc-800' : 'border-zinc-200'}`}>
+            {TABS.map(tabDef => (
+              <button
+                key={tabDef.key}
+                type="button"
+                onClick={() => setActiveTab(tabDef.key)}
+                className={`flex items-center gap-1.5 px-3 py-2 text-xs font-semibold uppercase tracking-wide border-b-2 -mb-px transition-colors ${
+                  activeTab === tabDef.key
+                    ? `border-white ${dark ? 'text-white' : 'text-zinc-900'}`
+                    : `border-transparent ${label} hover:text-zinc-300`
+                }`}
+              >
+                <tabDef.icon size={13} />
+                {tabDef.label}
+              </button>
+            ))}
           </div>
 
-          <button
-            onClick={handleSave}
-            className="mt-8 w-full rounded-xl bg-white text-black font-bold py-2.5 text-sm hover:bg-zinc-200 transition-colors uppercase tracking-wide"
-          >
-            Save Changes
-          </button>
+          {activeTab === 'details' && (
+            <>
+              <div className="space-y-5">
+                <div>
+                  <label className={`block text-xs font-medium mb-2 ${label}`}>Status</label>
+                  <div className="flex flex-wrap gap-2">
+                    {ALL_STATUSES.map(s => {
+                      const displayLabel = s.key === 'deployed' && currentUser.tier.includes('Tier 3') ? 'Completed' : s.label;
+                      return (
+                        <button
+                          key={s.key}
+                          onClick={() => updateDraft({ status: s.key })}
+                          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold transition-colors ${
+                            draftTask.status === s.key
+                              ? 'bg-white text-black'
+                              : dark ? 'bg-zinc-800 text-zinc-400 hover:text-zinc-200' : 'bg-zinc-100 text-zinc-500'
+                          }`}
+                        >
+                          <s.icon size={12} />
+                          {displayLabel}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div>
+                  <label className={`block text-xs font-medium mb-1.5 ${label}`}>Assignee</label>
+                  {isExecutive(currentUser) ? (
+                    <select
+                      value={draftTask.assigneeId}
+                      onChange={e => updateDraft({ assigneeId: e.target.value })}
+                      className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none cursor-pointer ${input}`}
+                    >
+                      {selectAssignableUsers(currentUser, draftTask.department).map((u: User) => (
+                        <option key={u.id} value={u.id}>{u.name} — {u.role}</option>
+                      ))}
+                    </select>
+                  ) : (
+                    <div className={`w-full rounded-xl border px-3.5 py-2.5 text-sm ${input} flex items-center gap-3`}>
+                      <span className="font-semibold">{assignee ? assignee.name : 'Unassigned'}</span>
+                      {assignee && (
+                        <span className="text-xs text-zinc-500">{assignee.role}</span>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                <div>
+                  <div className="flex items-center gap-2 mb-1.5">
+                    <label className={`block text-xs font-medium ${label}`}>Department</label>
+                    {draftTask.unmapped && (
+                      <span className="flex items-center gap-1 rounded-full bg-amber-500/15 text-amber-500 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider">
+                        <AlertTriangle size={10} />
+                        Unmapped
+                      </span>
+                    )}
+                  </div>
+                  {isExecutive(currentUser) ? (
+                    <select
+                      value={draftTask.department}
+                      onChange={e => updateDraft({ department: e.target.value, unmapped: false })}
+                      className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none cursor-pointer ${input}`}
+                    >
+                      {draftTask.unmapped && (
+                        <option value={DEPARTMENT_LABELS.unassigned}>{DEPARTMENT_LABELS.unassigned}</option>
+                      )}
+                      {DEPARTMENTS.map(d => (
+                        <option key={d} value={d}>{d}</option>
+                      ))}
+                    </select>
+                  ) : (
+                    <div className={`w-full rounded-xl border px-3.5 py-2.5 text-sm ${input}`}>
+                      {draftTask.department}
+                    </div>
+                  )}
+                </div>
+
+                <div>
+                  <label className={`block text-xs font-medium mb-1.5 ${label}`}>Due Date</label>
+                  <input
+                    type="date"
+                    defaultValue={task.dueDate}
+                    onChange={e => updateDraft({ dueDate: e.target.value })}
+                    disabled={!isExecutive(currentUser)}
+                    className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none ${isExecutive(currentUser) ? 'cursor-pointer' : 'cursor-not-allowed opacity-60'} ${input}`}
+                  />
+                </div>
+
+                <div>
+                  <label className={`block text-xs font-medium mb-1.5 ${label}`}>Description</label>
+                  <textarea
+                    value={draftTask.description || ''}
+                    onChange={e => updateDraft({ description: e.target.value })}
+                    placeholder="Add description..."
+                    rows={4}
+                    className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none resize-none ${input}`}
+                  />
+                </div>
+
+                <div>
+                  <label className={`block text-xs font-medium mb-1.5 ${label}`}>External resource URL</label>
+                  <input
+                    value={draftTask.externalUrl || ''}
+                    onChange={e => updateDraft({ externalUrl: e.target.value })}
+                    placeholder="https://..."
+                    className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none ${input}`}
+                  />
+                </div>
+              </div>
+
+              <button
+                onClick={handleSave}
+                className="mt-8 w-full rounded-xl bg-white text-black font-bold py-2.5 text-sm hover:bg-zinc-200 transition-colors uppercase tracking-wide"
+              >
+                Save Changes
+              </button>
+            </>
+          )}
+
+          {activeTab === 'files' && (
+            <div className="space-y-2">
+              {resolvedAttachments.length === 0 ? (
+                <p className={`text-xs ${label}`}>No linked Armory assets.</p>
+              ) : (
+                resolvedAttachments.map(att => {
+                  if (att.status === 'ok') {
+                    const Icon = ASSET_ICON_MAP[att.asset.icon];
+                    return (
+                      <a
+                        key={att.id}
+                        href={att.asset.url || '#'}
+                        target={att.asset.url ? '_blank' : undefined}
+                        rel={att.asset.url ? 'noopener noreferrer' : undefined}
+                        className={`flex items-center gap-3 rounded-xl border p-3 transition-colors ${dark ? 'border-zinc-800 hover:border-zinc-600' : 'border-zinc-200 hover:border-zinc-400'}`}
+                      >
+                        <Icon size={16} className={label} />
+                        <div className="min-w-0 flex-1">
+                          <p className={`text-sm font-medium truncate ${dark ? 'text-white' : 'text-zinc-900'}`}>{att.asset.title}</p>
+                          <p className={`text-xs truncate ${label}`}>{att.asset.subtitle}</p>
+                        </div>
+                      </a>
+                    );
+                  }
+                  if (att.status === 'restricted') {
+                    return (
+                      <div
+                        key={att.id}
+                        className={`flex items-center gap-3 rounded-xl border border-dashed p-3 ${dark ? 'border-zinc-700 text-zinc-500' : 'border-zinc-300 text-zinc-400'}`}
+                      >
+                        <Lock size={16} className="shrink-0" />
+                        <div className="min-w-0">
+                          <p className="text-sm font-semibold uppercase tracking-wide">Restricted Asset</p>
+                          <p className="text-xs font-mono truncate">Insufficient clearance — DP-ARM-REF {att.id}</p>
+                        </div>
+                      </div>
+                    );
+                  }
+                  return (
+                    <div
+                      key={att.id}
+                      className={`flex items-center gap-3 rounded-xl border border-dashed p-3 ${dark ? 'border-amber-800/60 text-amber-500' : 'border-amber-300 text-amber-600'}`}
+                    >
+                      <AlertTriangle size={16} className="shrink-0" />
+                      <div className="min-w-0">
+                        <p className="text-sm font-semibold uppercase tracking-wide">Missing Asset — DP-ARM-REF</p>
+                        <p className="text-xs font-mono truncate opacity-80">{att.id}</p>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          )}
+
+          {activeTab === 'comments' && (
+            <div>
+              <div className="space-y-3 mb-4 max-h-64 overflow-y-auto pr-1">
+                {(draftTask.comments ?? []).length === 0 ? (
+                  <p className={`text-xs ${label}`}>No comments yet.</p>
+                ) : (
+                  [...(draftTask.comments ?? [])].reverse().map(c => {
+                    const author = USERS.find(u => u.id === c.authorId);
+                    return (
+                      <div key={c.id} className={`rounded-xl border p-3 ${dark ? 'border-zinc-800 bg-[#161616]' : 'border-zinc-200 bg-zinc-50'}`}>
+                        <div className="flex items-center justify-between mb-1 gap-2">
+                          <span className={`text-xs font-semibold truncate ${dark ? 'text-white' : 'text-zinc-900'}`}>{author?.name ?? 'Unknown'}</span>
+                          <span className={`text-[10px] font-mono shrink-0 ${label}`}>
+                            {new Date(c.createdAt).toLocaleString([], { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}
+                          </span>
+                        </div>
+                        <p className="text-sm whitespace-pre-wrap break-words">{c.body}</p>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+
+              <form onSubmit={handleSubmitComment} className="relative">
+                <textarea
+                  ref={commentInputRef}
+                  value={commentDraft}
+                  onChange={handleCommentChange}
+                  onKeyDown={e => {
+                    if (e.key === 'Escape' && mentionQuery !== null) {
+                      setMentionQuery(null);
+                      setMentionStartIndex(null);
+                    }
+                  }}
+                  placeholder="Add a comment... use @ to mention a teammate"
+                  rows={3}
+                  className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none resize-none ${input}`}
+                />
+
+                {mentionQuery !== null && mentionCandidates.length > 0 && (
+                  <div className={`absolute z-10 bottom-full mb-1 w-56 max-h-40 overflow-y-auto border shadow-lg ${dark ? 'bg-zinc-950 border-zinc-800' : 'bg-white border-zinc-200'}`}>
+                    {mentionCandidates.map(u => (
+                      <button
+                        key={u.id}
+                        type="button"
+                        onMouseDown={e => e.preventDefault()}
+                        onClick={() => selectMention(u)}
+                        className={`flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs transition-colors ${dark ? 'hover:bg-zinc-900 text-zinc-200' : 'hover:bg-zinc-100 text-zinc-800'}`}
+                      >
+                        <span className="font-semibold">{u.name}</span>
+                        <span className={`text-[10px] ${label}`}>{u.role}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={!commentDraft.trim()}
+                  className="mt-2 w-full rounded-xl bg-white text-black font-bold py-2 text-sm hover:bg-zinc-200 transition-colors uppercase tracking-wide disabled:opacity-40 disabled:cursor-not-allowed"
+                >
+                  Post Comment
+                </button>
+              </form>
+            </div>
+          )}
 
           {/* Delete Confirmation Modal */}
           {showDeleteConfirm && (

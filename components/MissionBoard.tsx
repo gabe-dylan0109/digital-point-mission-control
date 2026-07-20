@@ -2,7 +2,7 @@
 
 import { useState, useMemo } from 'react';
 import type { Task, TaskStatus, User, Project } from '../lib/types';
-import { USERS, PROJECTS, DEPARTMENTS, fmtDate, isExecutive, selectVisibleTasks, deriveExecutiveMetrics, AUDIT_LOG } from '../lib/data';
+import { USERS, PROJECTS, DEPARTMENTS, fmtDate, isExecutive, selectVisibleTasks, deriveExecutiveMetrics, type AuditLogEntry } from '../lib/data';
 import TaskPanel from './TaskPanel';
 import ExecutiveMetricBar from './ExecutiveMetricBar';
 import {
@@ -79,9 +79,11 @@ interface MissionBoardProps {
   tasks: Task[];
   setTasks: (fn: (prev: Task[]) => Task[]) => void;
   dark: boolean;
+  auditLog: AuditLogEntry[];
+  onAddAuditEntry: (entry: AuditLogEntry) => void;
 }
 
-export default function MissionBoard({ currentUser, tasks, setTasks, dark }: MissionBoardProps) {
+export default function MissionBoard({ currentUser, tasks, setTasks, dark, auditLog, onAddAuditEntry }: MissionBoardProps) {
   const [activeProject, setActiveProject] = useState<Project>(PROJECTS[0]);
   const [search, setSearch] = useState('');
   const [selectedTask, setSelectedTask] = useState<Task | null>(null);
@@ -173,12 +175,12 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark }: Mis
     const today = new Date('2026-07-19T02:11:04Z');
     const sevenDaysAgo = new Date(today);
     sevenDaysAgo.setDate(today.getDate() - 7);
-    return AUDIT_LOG.filter(log => {
+    return auditLog.filter(log => {
       if (log.type !== 'ACCESS_DENIED') return false;
       const logDate = new Date(log.timestamp);
       return logDate >= sevenDaysAgo && logDate <= today;
     }).length;
-  }, []);
+  }, [auditLog]);
 
   const handleUpdate = (updated: Task) => {
     setTasks(prev => prev.map(tk => tk.id === updated.id ? updated : tk));
@@ -397,6 +399,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark }: Mis
           onClose={() => setSelectedTask(null)}
           onUpdate={handleUpdate}
           onDelete={handleDelete}
+          onAddAuditEntry={onAddAuditEntry}
         />
       )}
 

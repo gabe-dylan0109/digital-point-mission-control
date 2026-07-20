@@ -1,6 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import type { User, ViewId, Task } from '../lib/types';
-import { isExecutive, AUDIT_LOG, selectNotifications } from '../lib/data';
+import { isExecutive, selectNotifications, type AuditLogEntry } from '../lib/data';
 import {
   LayoutGrid, Package, Calendar, MessageSquare, Lock, Sun, LogOut, Layers, Bell
 } from 'lucide-react';
@@ -16,6 +16,7 @@ interface SidebarProps {
   onLogout: () => void;
   onProfileClick: () => void;
   tasks: Task[];
+  auditLog: AuditLogEntry[];
 }
 
 const NAV_ITEMS: { id: ViewId; label: string; icon: React.ElementType; execOnly?: boolean }[] = [
@@ -28,17 +29,17 @@ const NAV_ITEMS: { id: ViewId; label: string; icon: React.ElementType; execOnly?
 ];
 
 export default function Sidebar({
-  currentView, setCurrentView, currentUser, dark, onToggleTheme, onLogout, onProfileClick, tasks
+  currentView, setCurrentView, currentUser, dark, onToggleTheme, onLogout, onProfileClick, tasks, auditLog
 }: SidebarProps) {
   const exec = isExecutive(currentUser);
-  
+
   // Notification states
   const [showNotifications, setShowNotifications] = useState(false);
   const [readIds, setReadIds] = useState<string[]>([]);
 
   const notifications = useMemo(
-    () => selectNotifications(currentUser, AUDIT_LOG, tasks),
-    [currentUser, tasks]
+    () => selectNotifications(currentUser, auditLog, tasks),
+    [currentUser, auditLog, tasks]
   );
 
   const unreadCount = useMemo(

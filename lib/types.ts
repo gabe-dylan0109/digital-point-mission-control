@@ -78,6 +78,19 @@ export interface Task {
   externalUrl?: string;
   projectId?: string;
   unmapped?: boolean;
+  /** Sprint 12 — references into ARMORY_ASSETS by id. Reference, never duplication. */
+  attachmentIds?: string[];
+  /** Sprint 12 — inline comment thread, newest last. */
+  comments?: TaskComment[];
+}
+
+/** Sprint 12 — a single task comment, may carry silo-scoped @mentions. */
+export interface TaskComment {
+  id: string;
+  authorId: string;
+  body: string;
+  mentionedUserIds: string[];
+  createdAt: string;
 }
 
 
@@ -116,6 +129,8 @@ export interface ArmoryAsset {
   icon: 'pin' | 'key' | 'database' | 'external';
   url?: string;
   pinned?: boolean;
+  /** Sprint 12 — legacy Title-Case department label, silo-scoped like Task.department. Missing = Tier-1 exclusive, mirroring selectVisibleTasks(). */
+  department?: string;
 }
 
 export interface ClientDeal {

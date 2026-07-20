@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import type { User, Task, DMThread, ViewId } from '../lib/types';
-import { USERS, AUTH_MAP, INITIAL_TASKS, INITIAL_DM_THREADS } from '../lib/data';
+import { USERS, AUTH_MAP, INITIAL_TASKS, INITIAL_DM_THREADS, AUDIT_LOG, type AuditLogEntry } from '../lib/data';
 
 import LoginPage from '../components/LoginPage';
 import Sidebar from '../components/Sidebar';
@@ -20,6 +20,7 @@ export default function App() {
   const [currentView, setCurrentView] = useState<ViewId>('board');
   const [tasks, setTasks] = useState<Task[]>(INITIAL_TASKS);
   const [dmThreads, setDmThreads] = useState<DMThread[]>(INITIAL_DM_THREADS);
+  const [auditLog, setAuditLog] = useState<AuditLogEntry[]>(AUDIT_LOG);
   const [dark, setDark] = useState(true);
   const [showProfile, setShowProfile] = useState(false);
 
@@ -41,6 +42,10 @@ export default function App() {
     setLoggedIn(false);
     setCurrentView('board');
     setShowProfile(false);
+  };
+
+  const handleAddAuditEntry = (entry: AuditLogEntry) => {
+    setAuditLog(prev => [...prev, entry]);
   };
 
   if (!loggedIn) {
@@ -66,11 +71,19 @@ export default function App() {
         onLogout={handleLogout}
         onProfileClick={() => setShowProfile(true)}
         tasks={tasks}
+        auditLog={auditLog}
       />
 
       <main className="flex-1 overflow-hidden flex flex-col">
         {currentView === 'board' && (
-          <MissionBoard currentUser={currentUser} tasks={tasks} setTasks={fn => setTasks(fn)} dark={dark} />
+          <MissionBoard
+            currentUser={currentUser}
+            tasks={tasks}
+            setTasks={fn => setTasks(fn)}
+            dark={dark}
+            auditLog={auditLog}
+            onAddAuditEntry={handleAddAuditEntry}
+          />
         )}
         {currentView === 'ops' && (
           <DepartmentOps
