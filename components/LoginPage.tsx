@@ -11,8 +11,8 @@ interface LoginPageProps {
 
 export default function LoginPage({ dark, onToggleTheme, onLogin }: LoginPageProps) {
   const bg = dark ? 'bg-black' : 'bg-zinc-50';
-  const card = dark ? 'bg-[#161618] border-zinc-800' : 'bg-white border-zinc-200 shadow-xl';
-  const input = dark ? 'bg-[#09090b] border-zinc-800 text-white' : 'bg-zinc-50 border-zinc-200 text-zinc-900';
+  const card = dark ? 'bg-bgLoginCard border-zinc-800' : 'bg-white border-zinc-200 shadow-xl';
+  const input = dark ? 'bg-bgLoginInput border-zinc-800 text-white' : 'bg-zinc-50 border-zinc-200 text-zinc-900';
   const label = dark ? 'text-zinc-400' : 'text-zinc-500';
   const sub = dark ? 'text-zinc-500' : 'text-zinc-400';
 

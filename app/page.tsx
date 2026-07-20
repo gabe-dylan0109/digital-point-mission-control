@@ -58,7 +58,7 @@ export default function App() {
     );
   }
 
-  const shell = dark ? 'bg-[#0a0a0a] text-zinc-300' : 'bg-zinc-50 text-zinc-700';
+  const shell = dark ? 'bg-bgApp text-zinc-300' : 'bg-zinc-50 text-zinc-700';
 
   return (
     <div className={`flex h-screen ${shell}`}>

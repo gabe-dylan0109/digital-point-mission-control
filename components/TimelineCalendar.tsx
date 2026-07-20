@@ -24,12 +24,12 @@ export default function TimelineCalendar({ currentUser, tasks, setTasks, dark }:
   const [selectedTask, setSelectedTask] = useState<Task | null>(null);
 
   const t = {
-    bg: dark ? 'bg-[#0a0a0a] text-zinc-300' : 'bg-zinc-50 text-zinc-600',
+    bg: dark ? 'bg-bgApp text-zinc-300' : 'bg-zinc-50 text-zinc-600',
     grid: dark ? 'border-zinc-800' : 'border-zinc-200',
     cell: dark ? 'border-zinc-800/60' : 'border-zinc-200',
     text: dark ? 'text-white' : 'text-zinc-900',
     sub: dark ? 'text-zinc-500' : 'text-zinc-400',
-    pill: dark ? 'bg-[#1a1a1a] border-zinc-700' : 'bg-zinc-100 border-zinc-200',
+    pill: dark ? 'bg-bgInput border-zinc-700' : 'bg-zinc-100 border-zinc-200',
     btn: dark ? 'border-zinc-700 text-zinc-400 hover:text-white' : 'border-zinc-300 text-zinc-500 hover:text-zinc-900',
   };
 

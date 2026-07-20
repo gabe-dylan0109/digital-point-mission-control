@@ -22,8 +22,8 @@ export default function ProfileModal({ user, dark, onClose, onUpdate }: ProfileM
   const directory      = selectDirectory(user);
   const canViewDirectory = directory !== null;
 
-  const modal = dark ? 'bg-[#121212] border-zinc-700' : 'bg-white border-zinc-200';
-  const input = dark ? 'bg-[#1a1a1a] border-zinc-800 text-white' : 'bg-zinc-50 border-zinc-200 text-zinc-900';
+  const modal = dark ? 'bg-bgPanel border-zinc-700' : 'bg-white border-zinc-200';
+  const input = dark ? 'bg-bgInput border-zinc-800 text-white' : 'bg-zinc-50 border-zinc-200 text-zinc-900';
   const label = dark ? 'text-zinc-500' : 'text-zinc-400';
 
 
@@ -37,7 +37,7 @@ export default function ProfileModal({ user, dark, onClose, onUpdate }: ProfileM
       <div className={`w-full max-w-lg rounded-2xl border shadow-2xl max-h-[90vh] overflow-y-auto ${modal}`}>
 
         {/* ── Modal Header ──────────────────────────────────────────────────── */}
-        <div className={`sticky top-0 z-10 flex items-center justify-between p-6 border-b ${dark ? 'bg-[#121212] border-zinc-800' : 'bg-white border-zinc-200'}`}>
+        <div className={`sticky top-0 z-10 flex items-center justify-between p-6 border-b ${dark ? 'bg-bgPanel border-zinc-800' : 'bg-white border-zinc-200'}`}>
           <h2 className={`text-sm font-bold tracking-[0.2em] uppercase ${dark ? 'text-white' : 'text-zinc-900'}`}>
             My Profile
           </h2>

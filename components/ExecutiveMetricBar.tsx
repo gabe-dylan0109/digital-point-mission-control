@@ -46,7 +46,7 @@ export default function ExecutiveMetricBar({ metrics, dark }: ExecutiveMetricBar
       {deptEntries.map(([dept, count]) => (
         <div key={dept} className={`flex items-center gap-1.5 border-l pl-3 transition-colors duration-150 ${divider}`}>
           <span>{dept}:</span>
-          <span className="font-mono font-bold text-zinc-300 transition-colors duration-150">{count}</span>
+          <span className={`font-mono font-bold transition-colors duration-150 ${dark ? 'text-zinc-300' : 'text-zinc-700'}`}>{count}</span>
         </div>
       ))}
     </>

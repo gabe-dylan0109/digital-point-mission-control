@@ -141,19 +141,19 @@ export default function DepartmentOps({ currentUser, tasks, dark, onAddTask, onU
 
   // ── Theme tokens ──────────────────────────────────────────────────────────
   const t = {
-    page:       dark ? 'bg-[#0a0a0a] text-zinc-300' : 'bg-zinc-50 text-zinc-700',
-    panel:      dark ? 'bg-[#121212] border-zinc-800' : 'bg-white border-zinc-200',
+    page:       dark ? 'bg-bgApp text-zinc-300' : 'bg-zinc-50 text-zinc-700',
+    panel:      dark ? 'bg-bgPanel border-zinc-800' : 'bg-white border-zinc-200',
     panelHover: dark ? 'hover:border-zinc-700' : 'hover:border-zinc-300',
-    card:       dark ? 'bg-[#1a1a1a] border-zinc-700/50' : 'bg-zinc-50 border-zinc-200',
+    card:       dark ? 'bg-bgInput border-zinc-700/50' : 'bg-zinc-50 border-zinc-200',
     cardActive: dark ? 'border-white bg-zinc-800/50' : 'border-zinc-800 bg-zinc-100',
     textH:      dark ? 'text-white' : 'text-zinc-900',
     textSub:    dark ? 'text-zinc-500' : 'text-zinc-400',
     tabActive:  dark ? 'bg-zinc-800 text-white shadow-sm' : 'bg-zinc-200 text-zinc-900 shadow-sm',
     tabInactive:dark ? 'text-zinc-500 hover:text-zinc-300' : 'text-zinc-400 hover:text-zinc-700',
-    input:      dark ? 'bg-[#1a1a1a] border-zinc-800 text-white focus:border-zinc-500' : 'bg-white border-zinc-200 text-zinc-900 focus:border-zinc-400',
-    select:     dark ? 'bg-[#0a0a0a] border-zinc-700 text-white focus:border-zinc-500' : 'bg-white border-zinc-300 text-zinc-900 focus:border-zinc-400',
+    input:      dark ? 'bg-bgInput border-zinc-800 text-white focus:border-zinc-500' : 'bg-white border-zinc-200 text-zinc-900 focus:border-zinc-400',
+    select:     dark ? 'bg-bgApp border-zinc-700 text-white focus:border-zinc-500' : 'bg-white border-zinc-300 text-zinc-900 focus:border-zinc-400',
     colHeader:  dark ? 'text-zinc-300' : 'text-zinc-700',
-    taskCard:   dark ? 'bg-[#121212] border-zinc-800 text-zinc-100 hover:border-zinc-600' : 'bg-white border-zinc-200 text-zinc-900 hover:border-zinc-400',
+    taskCard:   dark ? 'bg-bgPanel border-zinc-800 text-zinc-100 hover:border-zinc-600' : 'bg-white border-zinc-200 text-zinc-900 hover:border-zinc-400',
   };
 
   // ─────────────────────────────────────────────────────────────────────────
@@ -399,7 +399,7 @@ export default function DepartmentOps({ currentUser, tasks, dark, onAddTask, onU
                             setSubTaskDueDate('');
                           }}
                           className={`flex items-center gap-2 p-2 rounded-xl border mt-2 ${
-                            dark ? 'bg-[#121212] border-zinc-800' : 'bg-white border-zinc-200'
+                            dark ? 'bg-bgPanel border-zinc-800' : 'bg-white border-zinc-200'
                           }`}
                         >
                           <input

@@ -216,17 +216,17 @@ export default function ExecutiveVault({ currentUser, dark }: ExecutiveVaultProp
   };
 
   const t = {
-    bg: dark ? 'bg-[#0a0a0a] text-zinc-300' : 'bg-zinc-50 text-zinc-600',
-    card: dark ? 'bg-[#121212] border-zinc-800' : 'bg-white border-zinc-200',
+    bg: dark ? 'bg-bgApp text-zinc-300' : 'bg-zinc-50 text-zinc-600',
+    card: dark ? 'bg-bgPanel border-zinc-800' : 'bg-white border-zinc-200',
     text: dark ? 'text-white' : 'text-zinc-900',
     sub: dark ? 'text-zinc-500' : 'text-zinc-400',
-    input: dark ? 'bg-[#1a1a1a] border-zinc-800 text-white' : 'bg-zinc-50 border-zinc-200 text-zinc-900',
+    input: dark ? 'bg-bgInput border-zinc-800 text-white' : 'bg-zinc-50 border-zinc-200 text-zinc-900',
     row: dark ? 'border-zinc-800' : 'border-zinc-200',
     tab: dark ? 'text-zinc-500 hover:text-zinc-300' : 'text-zinc-400 hover:text-zinc-700',
     tabActive: dark ? 'text-white border-white' : 'text-zinc-900 border-zinc-900',
     badge: dark ? 'border-zinc-700 text-zinc-500' : 'border-zinc-300 text-zinc-500',
     badgeActive: dark ? 'bg-white text-black' : 'bg-zinc-900 text-white',
-    banner: dark ? 'bg-[#121212] border-zinc-800' : 'bg-white border-zinc-200',
+    banner: dark ? 'bg-bgPanel border-zinc-800' : 'bg-white border-zinc-200',
   };
 
   return (
@@ -580,7 +580,7 @@ export default function ExecutiveVault({ currentUser, dark }: ExecutiveVaultProp
       {/* Executive Ops New Task Modal */}
       {showNewExecTask && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className={`w-full max-w-md rounded-2xl border p-6 ${dark ? 'bg-[#121212] border-zinc-800' : 'bg-white border-zinc-200'}`}>
+          <div className={`w-full max-w-md rounded-2xl border p-6 ${dark ? 'bg-bgPanel border-zinc-800' : 'bg-white border-zinc-200'}`}>
             <div className="mb-5">
               <h2 className={`text-xl font-bold ${t.text}`}>New Executive Task</h2>
               <p className={`text-xs ${t.sub}`}>Duke and Dylan only</p>

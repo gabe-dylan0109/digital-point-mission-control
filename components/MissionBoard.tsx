@@ -27,7 +27,7 @@ function FilterChip({ label, onRemove, dark }: { label: string; onRemove: () => 
         type="button"
         onClick={onRemove}
         aria-label={`Remove filter ${label}`}
-        className={`transition-colors duration-150 ${dark ? 'text-zinc-500 hover:text-white' : 'text-zinc-400 hover:text-zinc-900'}`}
+        className={`transition-colors duration-150 ${dark ? 'text-zinc-500 hover:text-white' : 'text-zinc-600 hover:text-zinc-900'}`}
       >
         <X size={10} />
       </button>
@@ -119,11 +119,11 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
 
   const exec = isExecutive(currentUser);
   const t = {
-    bg: dark ? 'bg-[#0a0a0a] text-zinc-300' : 'bg-zinc-50 text-zinc-600',
-    card: dark ? 'bg-[#121212] border-zinc-800 shadow-sm' : 'bg-white border-zinc-200 shadow-sm',
-    input: dark ? 'bg-[#121212] border-zinc-800 text-white' : 'bg-white border-zinc-200 text-zinc-900',
+    bg: dark ? 'bg-bgApp text-zinc-300' : 'bg-zinc-50 text-zinc-600',
+    card: dark ? 'bg-bgPanel border-zinc-800 shadow-sm' : 'bg-white border-zinc-200 shadow-sm',
+    input: dark ? 'bg-bgPanel border-zinc-800 text-white' : 'bg-white border-zinc-200 text-zinc-900',
     text: dark ? 'text-white' : 'text-zinc-900',
-    sub: dark ? 'text-zinc-500' : 'text-zinc-400',
+    sub: dark ? 'text-zinc-500' : 'text-zinc-600',
   };
 
   // Single chokepoint: all tier-based visibility is resolved exclusively by
@@ -339,7 +339,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
           low-profile row. L1 RBAC Exclusion: structurally absent for
           Tier 2 sessions, never conditionally hidden via CSS. */}
       {exec && (
-        <div className={`flex flex-wrap gap-x-3 gap-y-1 items-center px-3 py-1.5 text-[10px] uppercase tracking-tight ${dark ? 'bg-zinc-950/40 border border-zinc-800/80 text-zinc-400' : 'bg-zinc-100/50 border border-zinc-200 text-zinc-500'} shrink-0 mb-2 rounded-lg`}>
+        <div className={`flex flex-wrap gap-x-3 gap-y-1 items-center px-3 py-1.5 text-[10px] uppercase tracking-tight ${dark ? 'bg-zinc-950/40 border border-zinc-800/80 text-zinc-400' : 'bg-zinc-100/50 border border-zinc-200 text-zinc-600'} shrink-0 mb-2 rounded-lg`}>
           <div className="flex items-center gap-1.5">
             <span className="font-semibold text-indigo-400">Intelligence ·</span>
           </div>
@@ -543,7 +543,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
 
       {showNewTask && (
         <div className={`fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 transition-opacity duration-150 ${newTaskEntered ? 'opacity-100' : 'opacity-0'}`}>
-          <div className={`w-full max-w-md rounded-2xl border p-6 ${dark ? 'bg-[#121212] border-zinc-800' : 'bg-white border-zinc-200'}`}>
+          <div className={`w-full max-w-md rounded-2xl border p-6 ${dark ? 'bg-bgPanel border-zinc-800' : 'bg-white border-zinc-200'}`}>
             <div className="mb-5">
               <h2 className={`text-xl font-bold ${t.text}`}>Draft New Task</h2>
             </div>

@@ -55,11 +55,11 @@ export default function Sidebar({
     setReadIds(notifications.map(n => n.id));
   };
   const t = {
-    bg: dark ? 'bg-[#0f0f0f] border-zinc-800' : 'bg-[#fcfcfc] border-zinc-200',
+    bg: dark ? 'bg-bgSidebar border-zinc-800' : 'bg-bgOffWhite border-zinc-200',
     text: dark ? 'text-zinc-300' : 'text-zinc-600',
     active: dark ? 'bg-zinc-800 text-white' : 'bg-zinc-200 text-zinc-900',
     hover: dark ? 'hover:bg-zinc-800/60' : 'hover:bg-zinc-100',
-    sub: dark ? 'text-zinc-500' : 'text-zinc-400',
+    sub: dark ? 'text-zinc-500' : 'text-zinc-600',
     profile: dark ? 'border-zinc-800' : 'border-zinc-200',
   };
 

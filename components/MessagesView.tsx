@@ -176,20 +176,20 @@ export default function MessagesView({ user, dmThreads, setDmThreads, dark, task
   // ── Theme tokens ─────────────────────────────────────────────────────────
 
   const t = {
-    app:          dark ? 'bg-[#0f0f11] text-zinc-300' : 'bg-white text-zinc-700',
-    col1:         dark ? 'bg-[#121212] border-zinc-800/60' : 'bg-[#fcfcfc] border-zinc-200',
+    app:          dark ? 'bg-bgMessages text-zinc-300' : 'bg-white text-zinc-700',
+    col1:         dark ? 'bg-bgPanel border-zinc-800/60' : 'bg-bgOffWhite border-zinc-200',
     textH:        dark ? 'text-white' : 'text-zinc-900',
     borderL:      dark ? 'border-zinc-800/50' : 'border-zinc-200',
-    bgHover:      dark ? 'hover:bg-[#1a1a1a]' : 'hover:bg-zinc-100',
-    bgInput:      dark ? 'bg-[#1a1a1a] border-zinc-800/80 focus:border-zinc-600' : 'bg-white border-zinc-200 focus:border-zinc-400',
+    bgHover:      dark ? 'hover:bg-bgInput' : 'hover:bg-zinc-100',
+    bgInput:      dark ? 'bg-bgInput border-zinc-800/80 focus:border-zinc-600' : 'bg-white border-zinc-200 focus:border-zinc-400',
     borderH:      dark ? 'border-zinc-800/80' : 'border-zinc-200',
-    bgTabActive:  dark ? 'bg-[#2a2a2a] text-white shadow-sm' : 'bg-white text-zinc-900 shadow-sm',
-    bgChatActive: dark ? 'bg-[#1e1e1e] ring-1 ring-indigo-500/20' : 'bg-zinc-100 ring-1 ring-indigo-400/20',
+    bgTabActive:  dark ? 'bg-bgTabActive text-white shadow-sm' : 'bg-white text-zinc-900 shadow-sm',
+    bgChatActive: dark ? 'bg-bgActive ring-1 ring-indigo-500/20' : 'bg-zinc-100 ring-1 ring-indigo-400/20',
     hoverChat:    dark ? 'hover:bg-zinc-900/50' : 'hover:bg-zinc-50',
     textStrong:   dark ? 'text-zinc-200' : 'text-zinc-800',
-    threadHeader: dark ? 'border-zinc-800/60 bg-[#0f0f11]' : 'border-zinc-200 bg-white',
-    bubbleThem:   dark ? 'bg-[#1e1e1e] text-zinc-200 border border-zinc-800/40' : 'bg-zinc-100 text-zinc-800 border border-zinc-200',
-    threadInput:  dark ? 'bg-[#161616] border-zinc-800/80 focus-within:border-zinc-700' : 'bg-white border-zinc-200 focus-within:border-zinc-400',
+    threadHeader: dark ? 'border-zinc-800/60 bg-bgMessages' : 'border-zinc-200 bg-white',
+    bubbleThem:   dark ? 'bg-bgActive text-zinc-200 border border-zinc-800/40' : 'bg-zinc-100 text-zinc-800 border border-zinc-200',
+    threadInput:  dark ? 'bg-bgSurface border-zinc-800/80 focus-within:border-zinc-700' : 'bg-white border-zinc-200 focus-within:border-zinc-400',
     hoverTextH:   dark ? 'hover:text-white' : 'hover:text-zinc-900',
     pickerHeader: dark ? 'text-zinc-400' : 'text-zinc-500',
   };
@@ -247,7 +247,7 @@ export default function MessagesView({ user, dmThreads, setDmThreads, dark, task
               >
                 <div className="relative shrink-0">
                   <AvatarOrImg user={member} size="sm" />
-                  <div className={`absolute bottom-0 right-0 w-3 h-3 rounded-full border-2 ${dark ? 'border-[#121212]' : 'border-[#fcfcfc]'} ${STATUS_DOT[PRESENCE[member.id] ?? 'offline']}`} />
+                  <div className={`absolute bottom-0 right-0 w-3 h-3 rounded-full border-2 ${dark ? 'border-bgPanel' : 'border-bgOffWhite'} ${STATUS_DOT[PRESENCE[member.id] ?? 'offline']}`} />
                 </div>
                 <div>
                   <div className={`font-semibold text-sm ${t.textH}`}>{member.name}</div>
@@ -284,7 +284,7 @@ export default function MessagesView({ user, dmThreads, setDmThreads, dark, task
 
             {/* All / Unread / Mentions tabs */}
             <div className="px-5 pb-2">
-              <div className={`flex ${dark ? 'bg-[#1a1a1a]' : 'bg-zinc-100/50'} p-1 rounded-lg border ${t.borderH} text-xs font-medium`}>
+              <div className={`flex ${dark ? 'bg-bgInput' : 'bg-zinc-100/50'} p-1 rounded-lg border ${t.borderH} text-xs font-medium`}>
                 {(['All', 'Unread', 'Mentions'] as const).map(tab => (
                   <button
                     key={tab}
@@ -336,7 +336,7 @@ export default function MessagesView({ user, dmThreads, setDmThreads, dark, task
                       {/* Avatar + presence dot */}
                       <div className="relative shrink-0 mt-0.5">
                         <AvatarOrImg user={partner} size="md" />
-                        <div className={`absolute bottom-0 right-0 w-3.5 h-3.5 rounded-full border-2 ${dark ? 'border-[#121212]' : 'border-[#fcfcfc]'} ${STATUS_DOT[presence]}`} />
+                        <div className={`absolute bottom-0 right-0 w-3.5 h-3.5 rounded-full border-2 ${dark ? 'border-bgPanel' : 'border-bgOffWhite'} ${STATUS_DOT[presence]}`} />
                       </div>
 
                       {/* Name + snippet */}
@@ -372,7 +372,7 @@ export default function MessagesView({ user, dmThreads, setDmThreads, dark, task
         <div className="flex-1 flex overflow-hidden relative">
           
           {/* Main chat column */}
-          <div className={`flex-1 flex flex-col ${dark ? 'bg-[#0f0f11]' : 'bg-white'} overflow-hidden relative`}>
+          <div className={`flex-1 flex flex-col ${dark ? 'bg-bgMessages' : 'bg-white'} overflow-hidden relative`}>
 
             {/* Thread header */}
             <div className={`h-[76px] px-6 border-b flex items-center justify-between shrink-0 ${t.threadHeader}`}>
@@ -385,7 +385,7 @@ export default function MessagesView({ user, dmThreads, setDmThreads, dark, task
                 >
                   <div className="relative shrink-0">
                     <AvatarOrImg user={otherUser} size="sm" />
-                    <div className={`absolute bottom-0 right-0 w-3 h-3 rounded-full border-2 ${dark ? 'border-[#0f0f11]' : 'border-white'} ${STATUS_DOT[PRESENCE[otherUser.id] ?? 'offline']}`} />
+                    <div className={`absolute bottom-0 right-0 w-3 h-3 rounded-full border-2 ${dark ? 'border-bgMessages' : 'border-white'} ${STATUS_DOT[PRESENCE[otherUser.id] ?? 'offline']}`} />
                   </div>
                   <div>
                     <p className={`font-semibold ${t.textH}`}>{otherUser.name}</p>
@@ -468,7 +468,7 @@ export default function MessagesView({ user, dmThreads, setDmThreads, dark, task
             </div>
 
             {/* Send form */}
-            <div className={`p-5 pt-2 ${dark ? 'bg-[#0f0f11]' : 'bg-white'} relative`}>
+            <div className={`p-5 pt-2 ${dark ? 'bg-bgMessages' : 'bg-white'} relative`}>
               {/* Emoji Picker Popover Stub */}
               {showEmojiPicker && (
                 <div className="absolute bottom-20 right-6 z-30 w-72 p-4 rounded-2xl border shadow-2xl bg-zinc-950 border-zinc-800 text-zinc-300 animate-in fade-in slide-in-from-bottom-2 duration-150">
@@ -627,7 +627,7 @@ export default function MessagesView({ user, dmThreads, setDmThreads, dark, task
                   return (
                     <div className="space-y-3">
                       <h4 className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest">Active Operations</h4>
-                      <div className={`p-4 rounded-xl border ${dark ? 'bg-[#121212] border-zinc-800' : 'bg-white border-zinc-200'}`}>
+                      <div className={`p-4 rounded-xl border ${dark ? 'bg-bgPanel border-zinc-800' : 'bg-white border-zinc-200'}`}>
                         <div className="flex items-baseline gap-2">
                           <span className={`text-2xl font-mono font-bold ${t.textH}`}>
                             {String(activePartnerTasks.length).padStart(2, '0')}
@@ -662,7 +662,7 @@ export default function MessagesView({ user, dmThreads, setDmThreads, dark, task
                       <div
                         key={asset.name}
                         className={`p-3 rounded-xl border flex flex-col justify-between h-20 ${
-                          dark ? 'bg-[#121212] border-zinc-800 hover:border-zinc-700' : 'bg-white border-zinc-200 hover:border-zinc-300'
+                          dark ? 'bg-bgPanel border-zinc-800 hover:border-zinc-700' : 'bg-white border-zinc-200 hover:border-zinc-300'
                         } cursor-pointer transition-colors`}
                       >
                         <span className="text-xs font-semibold truncate leading-snug">{asset.name}</span>
@@ -680,7 +680,7 @@ export default function MessagesView({ user, dmThreads, setDmThreads, dark, task
 
       ) : (
         /* Empty state */
-        <div className={`flex-1 flex flex-col items-center justify-center gap-3 text-zinc-500 ${dark ? 'bg-[#0f0f11]' : 'bg-white'}`}>
+        <div className={`flex-1 flex flex-col items-center justify-center gap-3 text-zinc-500 ${dark ? 'bg-bgMessages' : 'bg-white'}`}>
           <div className={`w-16 h-16 rounded-2xl ${dark ? 'bg-zinc-900 border-zinc-800' : 'bg-zinc-50 border-zinc-200'} flex items-center justify-center border`}>
             <MessageSquarePlus size={24} className={dark ? 'text-zinc-600' : 'text-zinc-400'} />
           </div>

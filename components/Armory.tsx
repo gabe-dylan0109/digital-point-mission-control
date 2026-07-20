@@ -21,8 +21,8 @@ export default function Armory({ dark }: ArmoryProps) {
   const [assetMetadata, setAssetMetadata] = useState('');
 
   const t = {
-    bg: dark ? 'bg-[#0a0a0a] text-zinc-300' : 'bg-zinc-50 text-zinc-600',
-    card: dark ? 'bg-[#121212] border-zinc-800 hover:border-zinc-600' : 'bg-white border-zinc-200 hover:border-zinc-300',
+    bg: dark ? 'bg-bgApp text-zinc-300' : 'bg-zinc-50 text-zinc-600',
+    card: dark ? 'bg-bgPanel border-zinc-800 hover:border-zinc-600' : 'bg-white border-zinc-200 hover:border-zinc-300',
     text: dark ? 'text-white' : 'text-zinc-900',
     sub: dark ? 'text-zinc-500' : 'text-zinc-400',
   };
@@ -75,7 +75,7 @@ export default function Armory({ dark }: ArmoryProps) {
 
       {showNewAsset && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className={`w-full max-w-md rounded-3xl border p-6 ${dark ? 'bg-[#0f0f10] border-zinc-800' : 'bg-white border-zinc-200'}`}>
+          <div className={`w-full max-w-md rounded-3xl border p-6 ${dark ? 'bg-bgModal border-zinc-800' : 'bg-white border-zinc-200'}`}>
             <div className="flex items-start justify-between gap-4 mb-6">
               <div>
                 <h2 className={`text-xl font-semibold ${t.text}`}>Add Armory Asset</h2>
@@ -96,11 +96,11 @@ export default function Armory({ dark }: ArmoryProps) {
                   value={assetLabel}
                   onChange={e => setAssetLabel(e.target.value)}
                   placeholder="Enter asset label"
-                  className={`w-full rounded-3xl border px-4 py-3 text-sm outline-none ${dark ? 'bg-[#121212] border-zinc-800 text-white' : 'bg-zinc-50 border-zinc-200 text-zinc-900'}`}
+                  className={`w-full rounded-3xl border px-4 py-3 text-sm outline-none ${dark ? 'bg-bgPanel border-zinc-800 text-white' : 'bg-zinc-50 border-zinc-200 text-zinc-900'}`}
                 />
               </div>
 
-              <div className={`rounded-3xl border-dashed border-2 p-8 text-center ${dark ? 'border-zinc-700 bg-[#111] text-zinc-400' : 'border-zinc-300 bg-zinc-50 text-zinc-500'}`}>
+              <div className={`rounded-3xl border-dashed border-2 p-8 text-center ${dark ? 'border-zinc-700 bg-bgDropzone text-zinc-400' : 'border-zinc-300 bg-zinc-50 text-zinc-500'}`}>
                 <div className="mx-auto mb-3 h-10 w-10 rounded-full border border-zinc-500 grid place-items-center">
                   <Package size={18} className={dark ? 'text-zinc-400' : 'text-zinc-500'} />
                 </div>
@@ -114,7 +114,7 @@ export default function Armory({ dark }: ArmoryProps) {
                   value={assetMetadata}
                   onChange={e => setAssetMetadata(e.target.value)}
                   placeholder="Add tags or notes"
-                  className={`w-full rounded-3xl border px-4 py-3 text-sm outline-none ${dark ? 'bg-[#121212] border-zinc-800 text-white' : 'bg-zinc-50 border-zinc-200 text-zinc-900'}`}
+                  className={`w-full rounded-3xl border px-4 py-3 text-sm outline-none ${dark ? 'bg-bgPanel border-zinc-800 text-white' : 'bg-zinc-50 border-zinc-200 text-zinc-900'}`}
                 />
               </div>
 

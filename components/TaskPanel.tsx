@@ -63,9 +63,9 @@ function deriveMentionedUserIds(body: string, candidates: User[]): string[] {
 }
 
 export default function TaskPanel({ task, currentUser, dark, showDelete, onClose, onUpdate, onDelete, onAddAuditEntry }: TaskPanelProps) {
-  const panel = dark ? 'bg-[#121212] border-zinc-800' : 'bg-white border-zinc-200';
-  const input = dark ? 'bg-[#1a1a1a] border-zinc-800 text-white' : 'bg-zinc-50 border-zinc-200 text-zinc-900';
-  const label = dark ? 'text-zinc-400' : 'text-zinc-500';
+  const panel = dark ? 'bg-bgPanel border-zinc-800' : 'bg-white border-zinc-200';
+  const input = dark ? 'bg-bgInput border-zinc-800 text-white' : 'bg-zinc-50 border-zinc-200 text-zinc-900';
+  const label = dark ? 'text-zinc-400' : 'text-zinc-600';
 
   // normalizeTask() guarantees a crash-proof default: any task with a
   // missing/unknown department is coerced to 'Unassigned' + unmapped: true.
@@ -263,7 +263,7 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
                 className={`flex items-center gap-1.5 px-3 py-2 text-xs font-semibold uppercase tracking-wide border-b-2 -mb-px transition-colors duration-150 ${
                   activeTab === tabDef.key
                     ? `border-white ${dark ? 'text-white' : 'text-zinc-900'}`
-                    : `border-transparent ${label} hover:text-zinc-300`
+                    : `border-transparent ${label} ${dark ? 'hover:text-zinc-300' : 'hover:text-zinc-900'}`
                 }`}
               >
                 <tabDef.icon size={13} />
@@ -287,7 +287,7 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
                           className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold transition-colors duration-150 ${
                             draftTask.status === s.key
                               ? 'bg-white text-black'
-                              : dark ? 'bg-zinc-800 text-zinc-400 hover:text-zinc-200' : 'bg-zinc-100 text-zinc-500'
+                              : dark ? 'bg-zinc-800 text-zinc-400 hover:text-zinc-200' : 'bg-zinc-100 text-zinc-600'
                           }`}
                         >
                           <s.icon size={12} />
@@ -420,7 +420,7 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
                     return (
                       <div
                         key={att.id}
-                        className={`flex items-center gap-3 rounded-xl border border-dashed p-3 ${dark ? 'border-zinc-700 text-zinc-500' : 'border-zinc-300 text-zinc-400'}`}
+                        className={`flex items-center gap-3 rounded-xl border border-dashed p-3 ${dark ? 'border-zinc-700 text-zinc-500' : 'border-zinc-300 text-zinc-600'}`}
                       >
                         <Lock size={16} className="shrink-0" />
                         <div className="min-w-0">
@@ -456,7 +456,7 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
                   [...(draftTask.comments ?? [])].reverse().map(c => {
                     const author = USERS.find(u => u.id === c.authorId);
                     return (
-                      <div key={c.id} className={`rounded-xl border p-3 ${dark ? 'border-zinc-800 bg-[#161616]' : 'border-zinc-200 bg-zinc-50'}`}>
+                      <div key={c.id} className={`rounded-xl border p-3 ${dark ? 'border-zinc-800 bg-bgSurface' : 'border-zinc-200 bg-zinc-50'}`}>
                         <div className="flex items-center justify-between mb-1 gap-2">
                           <span className={`text-xs font-semibold truncate ${dark ? 'text-white' : 'text-zinc-900'}`}>{author?.name ?? 'Unknown'}</span>
                           <span className={`text-[10px] font-mono shrink-0 ${label}`}>
