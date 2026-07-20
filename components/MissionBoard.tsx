@@ -1,43 +1,37 @@
 'use client';
 
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo, useEffect, useRef } from 'react';
 import type { Task, TaskStatus, User, Project } from '../lib/types';
-import { USERS, PROJECTS, DEPARTMENTS, fmtDate, isExecutive, selectVisibleTasks, deriveExecutiveMetrics, type AuditLogEntry } from '../lib/data';
+import {
+  USERS, PROJECTS, DEPARTMENTS, fmtDate, isExecutive, selectVisibleTasks, deriveExecutiveMetrics,
+  applyFilters, searchVisibleTasks, EMPTY_TASK_FILTERS, type AuditLogEntry, type TaskFilterState,
+} from '../lib/data';
 import TaskPanel from './TaskPanel';
 import ExecutiveMetricBar from './ExecutiveMetricBar';
 import {
-  CircleDashed, Timer, Eye, CheckCircle2, Search, ChevronDown
+  CircleDashed, Timer, Eye, CheckCircle2, Search, ChevronDown, X
 } from 'lucide-react';
 
 const SWITCHABLE_DEPARTMENTS = DEPARTMENTS.filter(d => d !== 'COMPANY-WIDE');
 
-/**
- * DepartmentSwitcher — Tier 1 exclusive segmented control (Sprint 3).
- *
- * Purely a UI scoping control: its selected value composes ON TOP of
- * whatever selectVisibleTasks() already returned. It never bypasses or
- * replaces the Sprint 2 department silo — for Tier 1 that silo already
- * returns every task, and this switcher simply narrows the client-side
- * view further.
- */
-function DepartmentSwitcher({ value, onChange, dark }: { value: string; onChange: (v: string) => void; dark: boolean }) {
-  const base = dark ? 'text-zinc-400 hover:text-white' : 'text-zinc-500 hover:text-zinc-900';
-  const active = dark ? 'bg-white text-black shadow-sm' : 'bg-zinc-900 text-white shadow-sm';
-  const track = dark ? 'bg-[#121212] border-zinc-800' : 'bg-zinc-100 border-zinc-200';
-
+/** Sprint 13 — removable, font-mono filter chip for the active filter row. */
+function FilterChip({ label, onRemove, dark }: { label: string; onRemove: () => void; dark: boolean }) {
   return (
-    <div className={`inline-flex items-center gap-1 rounded-full border p-1 ${track}`}>
-      {['ALL', ...SWITCHABLE_DEPARTMENTS].map(dept => (
-        <button
-          key={dept}
-          type="button"
-          onClick={() => onChange(dept)}
-          className={`px-2.5 py-1 rounded-full text-xs font-semibold uppercase tracking-tight transition-colors duration-150 ${value === dept ? active : base}`}
-        >
-          {dept}
-        </button>
-      ))}
-    </div>
+    <span
+      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10px] font-mono uppercase tracking-tight transition-colors duration-150 ${
+        dark ? 'border-zinc-700 text-zinc-300' : 'border-zinc-300 text-zinc-600'
+      }`}
+    >
+      {label}
+      <button
+        type="button"
+        onClick={onRemove}
+        aria-label={`Remove filter ${label}`}
+        className={`transition-colors duration-150 ${dark ? 'text-zinc-500 hover:text-white' : 'text-zinc-400 hover:text-zinc-900'}`}
+      >
+        <X size={10} />
+      </button>
+    </span>
   );
 }
 
@@ -86,8 +80,10 @@ interface MissionBoardProps {
 export default function MissionBoard({ currentUser, tasks, setTasks, dark, auditLog, onAddAuditEntry }: MissionBoardProps) {
   const [activeProject, setActiveProject] = useState<Project>(PROJECTS[0]);
   const [search, setSearch] = useState('');
+  const [searchFocused, setSearchFocused] = useState(false);
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const [selectedTask, setSelectedTask] = useState<Task | null>(null);
-  const [deptScope, setDeptScope] = useState('ALL');
+  const [filters, setFilters] = useState<TaskFilterState>(EMPTY_TASK_FILTERS);
   const [showNewTask, setShowNewTask] = useState(false);
   const [draftTitle, setDraftTitle] = useState('');
   const [draftAssignee, setDraftAssignee] = useState(currentUser.id);
@@ -103,6 +99,23 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
     const id = requestAnimationFrame(() => setNewTaskEntered(true));
     return () => cancelAnimationFrame(id);
   }, [showNewTask]);
+
+  // Sprint 13 — global "/" focuses search, ignored while another field is
+  // already being typed into so it never hijacks normal text entry.
+  useEffect(() => {
+    function handleGlobalKeydown(e: KeyboardEvent) {
+      if (e.key !== '/') return;
+      const target = e.target as HTMLElement | null;
+      const isEditable = !!target && (
+        target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable
+      );
+      if (isEditable) return;
+      e.preventDefault();
+      searchInputRef.current?.focus();
+    }
+    window.addEventListener('keydown', handleGlobalKeydown);
+    return () => window.removeEventListener('keydown', handleGlobalKeydown);
+  }, []);
 
   const exec = isExecutive(currentUser);
   const t = {
@@ -127,25 +140,39 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
     [currentUser, tasks]
   );
 
-  const filtered = useMemo(() => {
-    // The DepartmentSwitcher (Tier 1 only) and search compose ON TOP of
-    // visibleTasks — they narrow the client-side view but never widen it
-    // beyond what selectVisibleTasks() already permits.
-    //
-    // Tier 3 exception: sub-tasks created via DepartmentOps may have been
-    // seeded without a projectId. We surface them on "My Desk" so the board
-    // is never blank for Tier 3 staff.
+  // Tier 3 exception: sub-tasks created via DepartmentOps may have been
+  // seeded without a projectId. We surface them on "My Desk" so the board
+  // is never blank for Tier 3 staff.
+  const projectScoped = useMemo(() => {
     const isTier3 = currentUser.tier.includes('Tier 3');
-    let list = visibleTasks.filter(tk =>
-      tk.projectId === activeProject.id || (isTier3 && !tk.projectId)
-    );
-    if (exec && deptScope !== 'ALL') list = list.filter(tk => tk.department === deptScope);
-    if (search.trim()) {
-      const q = search.toLowerCase();
-      list = list.filter(tk => tk.title.toLowerCase().includes(q) || tk.id.toLowerCase().includes(q));
-    }
-    return list;
-  }, [visibleTasks, activeProject, exec, deptScope, search, currentUser.tier]);
+    return visibleTasks.filter(tk => tk.projectId === activeProject.id || (isTier3 && !tk.projectId));
+  }, [visibleTasks, activeProject, currentUser.tier]);
+
+  // Sprint 13 — composable filter pipeline (assignee/department/status).
+  // SECURITY CRITICAL: applyFilters() only ever receives projectScoped,
+  // which is itself derived from visibleTasks (the selectVisibleTasks()
+  // output) — never the raw tasks prop. Filters narrow; they never widen.
+  const filtered = useMemo(
+    () => applyFilters(projectScoped, filters),
+    [projectScoped, filters]
+  );
+
+  // Assignee filter options are derived from visibleTasks itself, so the
+  // list is already bounded to the RBAC-authorized corpus — a Tier 2 lead
+  // can never see (or filter by) an assignee outside their department.
+  const assigneeOptions = useMemo(() => {
+    const ids = new Set(visibleTasks.map(tk => tk.assigneeId).filter(Boolean));
+    return USERS.filter(u => ids.has(u.id));
+  }, [visibleTasks]);
+
+  // Sprint 13 — fenced global search. Searches the FULL RBAC-visible corpus
+  // (all projects), not just the active one, since this is a "jump to task"
+  // tool rather than a board-narrowing filter. Never reads raw `tasks`.
+  const searchResults = useMemo(
+    () => searchVisibleTasks(visibleTasks, search).slice(0, 8),
+    [visibleTasks, search]
+  );
+  const searchOpen = searchFocused && searchResults.length > 0;
 
   const reviewCount = useMemo(() => filtered.filter(tk => tk.status === 'review').length, [filtered]);
 
@@ -254,11 +281,44 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
         <div className="relative flex-1 max-w-xs">
           <Search size={16} className={`absolute left-3 top-1/2 -translate-y-1/2 ${t.sub}`} />
           <input
+            ref={searchInputRef}
             value={search}
             onChange={e => setSearch(e.target.value)}
-            placeholder="Search tasks or IDs..."
+            onFocus={() => setSearchFocused(true)}
+            onBlur={() => setSearchFocused(false)}
+            onKeyDown={e => {
+              if (e.key === 'Escape') {
+                setSearch('');
+                searchInputRef.current?.blur();
+              }
+            }}
+            placeholder="Search tasks... (press /)"
             className={`w-full rounded-full border pl-9 pr-4 py-1 text-sm outline-none ${t.input}`}
           />
+          {searchOpen && (
+            <div
+              className={`absolute left-0 right-0 top-full mt-1 z-30 max-h-72 overflow-y-auto rounded-xl border shadow-lg ${
+                dark ? 'bg-zinc-950 border-zinc-800' : 'bg-white border-zinc-200'
+              }`}
+            >
+              {searchResults.map(result => (
+                <button
+                  key={result.id}
+                  type="button"
+                  onMouseDown={e => e.preventDefault()}
+                  onClick={() => {
+                    setSelectedTask(result);
+                    setSearch('');
+                    searchInputRef.current?.blur();
+                  }}
+                  className={`flex w-full items-center gap-3 px-3 py-2 text-left transition-colors duration-150 ${dark ? 'hover:bg-zinc-900' : 'hover:bg-zinc-100'}`}
+                >
+                  <span className={`font-mono text-[11px] shrink-0 ${t.sub}`}>{result.id}</span>
+                  <span className={`text-xs truncate ${t.text}`}>{result.title}</span>
+                </button>
+              ))}
+            </div>
+          )}
         </div>
         {/* Velocity Counters */}
         <div className="flex items-center gap-3 text-xs font-semibold">
@@ -271,11 +331,6 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
             <span className={`font-mono transition-colors duration-150 ${t.text}`}>{velocityCounters.completed}</span>
           </div>
         </div>
-        {/* L1 RBAC Exclusion: DepartmentSwitcher is structurally absent
-            from the render tree for Tier 2 — not merely hidden via CSS. */}
-        {exec && (
-          <DepartmentSwitcher value={deptScope} onChange={setDeptScope} dark={dark} />
-        )}
       </div>
 
       {/* Tier 1 Unified Intelligence Ticker — consolidates company-wide
@@ -312,6 +367,79 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
           </div>
         </div>
       )}
+
+      {/* Sprint 13 — composable board filter bar. Every select narrows
+          `projectScoped` (itself derived from selectVisibleTasks()) via
+          applyFilters() — it can only ever shrink the authorized corpus. */}
+      <div className="flex flex-wrap items-center gap-2 mb-3">
+        <select
+          value={filters.status ?? 'ALL'}
+          onChange={e => setFilters(f => ({ ...f, status: e.target.value === 'ALL' ? null : e.target.value as TaskStatus }))}
+          className={`rounded-full border px-3 py-1.5 text-xs font-medium outline-none cursor-pointer ${t.input}`}
+        >
+          <option value="ALL">All Statuses</option>
+          {STATUSES.map(s => <option key={s.key} value={s.key}>{s.label}</option>)}
+        </select>
+
+        {/* Assignee dimension hidden for Tier 3: their visibleTasks corpus
+            is already single-assignee (themselves) by definition, same
+            rationale as the Department exclusion below. */}
+        {!currentUser.tier.includes('Tier 3') && (
+          <select
+            value={filters.assigneeId ?? 'ALL'}
+            onChange={e => setFilters(f => ({ ...f, assigneeId: e.target.value === 'ALL' ? null : e.target.value }))}
+            className={`rounded-full border px-3 py-1.5 text-xs font-medium outline-none cursor-pointer ${t.input}`}
+          >
+            <option value="ALL">All Assignees</option>
+            {assigneeOptions.map(u => <option key={u.id} value={u.id}>{u.name}</option>)}
+          </select>
+        )}
+
+        {/* L1 DOM Exclusion: this control is structurally absent for Tier 2/3
+            — not merely hidden via CSS — since lower tiers already have a
+            single-department corpus by definition. */}
+        {exec && (
+          <select
+            value={filters.department ?? 'ALL'}
+            onChange={e => setFilters(f => ({ ...f, department: e.target.value === 'ALL' ? null : e.target.value }))}
+            className={`rounded-full border px-3 py-1.5 text-xs font-medium outline-none cursor-pointer ${t.input}`}
+          >
+            <option value="ALL">All Departments</option>
+            {SWITCHABLE_DEPARTMENTS.map(d => <option key={d} value={d}>{d}</option>)}
+          </select>
+        )}
+
+        {filters.status && (
+          <FilterChip
+            label={`STATUS: ${STATUSES.find(s => s.key === filters.status)?.label ?? filters.status}`}
+            onRemove={() => setFilters(f => ({ ...f, status: null }))}
+            dark={dark}
+          />
+        )}
+        {filters.assigneeId && (
+          <FilterChip
+            label={`ASSIGNEE: ${USERS.find(u => u.id === filters.assigneeId)?.name ?? filters.assigneeId}`}
+            onRemove={() => setFilters(f => ({ ...f, assigneeId: null }))}
+            dark={dark}
+          />
+        )}
+        {filters.department && (
+          <FilterChip
+            label={`DEPT: ${filters.department}`}
+            onRemove={() => setFilters(f => ({ ...f, department: null }))}
+            dark={dark}
+          />
+        )}
+        {(filters.status || filters.assigneeId || filters.department) && (
+          <button
+            type="button"
+            onClick={() => setFilters(EMPTY_TASK_FILTERS)}
+            className={`text-[10px] font-mono uppercase tracking-tight transition-colors duration-150 ${t.sub} hover:text-white`}
+          >
+            Clear All
+          </button>
+        )}
+      </div>
 
       {/* Kanban */}
       <div className="flex gap-3 flex-1 overflow-x-auto pb-3">

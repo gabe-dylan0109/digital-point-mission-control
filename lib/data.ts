@@ -1,4 +1,4 @@
-import type { User, Task, Project, ArmoryAsset, ClientDeal, Department, DMMessage, DMThread } from './types';
+import type { User, Task, TaskStatus, Project, ArmoryAsset, ClientDeal, Department, DMMessage, DMThread } from './types';
 
 /**
  * Closed department taxonomy (Sprint 1). Maps the canonical Department
@@ -190,6 +190,53 @@ export function selectVisibleTasks(currentUser: User, tasks: Task[]): Task[] {
     if (taskDeptSlug === 'unassigned') return false;
     return taskDeptSlug === userDeptSlug;
   });
+}
+
+export interface TaskFilterState {
+  assigneeId: string | null;
+  department: string | null;
+  status: TaskStatus | null;
+}
+
+export const EMPTY_TASK_FILTERS: TaskFilterState = {
+  assigneeId: null,
+  department: null,
+  status: null,
+};
+
+/**
+ * applyFilters() — Sprint 13 composable filter pipeline.
+ *
+ * SECURITY CRITICAL: callers must only ever pass the output of
+ * selectVisibleTasks() (or a further-scoped subset of it, e.g. the active
+ * project). This is a pure narrowing predicate over whatever array it's
+ * handed — it has no knowledge of the raw task store and can never widen
+ * the corpus it's given. Never call this against raw task state.
+ */
+export function applyFilters(visibleTasks: Task[], filters: TaskFilterState): Task[] {
+  return visibleTasks.filter(task => {
+    if (filters.assigneeId && task.assigneeId !== filters.assigneeId) return false;
+    if (filters.department && task.department !== filters.department) return false;
+    if (filters.status && task.status !== filters.status) return false;
+    return true;
+  });
+}
+
+/**
+ * searchVisibleTasks() — Sprint 13 fenced global search.
+ *
+ * SECURITY CRITICAL: identical contract to applyFilters() — the caller
+ * must pass the output of selectVisibleTasks(), never raw task state.
+ * Case-insensitive match over id, title, and description.
+ */
+export function searchVisibleTasks(visibleTasks: Task[], query: string): Task[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return [];
+  return visibleTasks.filter(task =>
+    task.id.toLowerCase().includes(q) ||
+    task.title.toLowerCase().includes(q) ||
+    (task.description ?? '').toLowerCase().includes(q)
+  );
 }
 
 /* RLS: WITH CHECK (is_tier1(auth.uid()) OR new.department = actor_department()) */
