@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import type { User } from '../lib/types';
-import { USERS, selectDirectory } from '../lib/data';
+import { selectDirectory } from '../lib/data';
 import { X } from 'lucide-react';
 
 interface ProfileModalProps {

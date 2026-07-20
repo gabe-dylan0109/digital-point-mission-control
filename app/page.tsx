@@ -43,9 +43,6 @@ export default function App() {
     setShowProfile(false);
   };
 
-  const activeTasks = tasks.filter(t => t.assigneeId === currentUser.id && t.status !== 'deployed').length;
-  const deployedTasks = tasks.filter(t => t.assigneeId === currentUser.id && t.status === 'deployed').length;
-
   if (!loggedIn) {
     return (
       <LoginPage

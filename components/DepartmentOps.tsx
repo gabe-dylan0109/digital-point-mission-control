@@ -1,7 +1,7 @@
 'use client';
 
-import React, { useState, useMemo } from 'react';
-import type { Task, User } from '../lib/types';
+import { useState, useMemo } from 'react';
+import type { Task, TaskStatus, User } from '../lib/types';
 import {
   USERS,
   isExecutive,
@@ -9,18 +9,9 @@ import {
   deriveDepartmentMetrics,
 } from '../lib/data';
 import {
-  CircleDashed, Timer, Eye, CheckCircle2, X,
+  CircleDashed, Timer, Eye,
   AlertTriangle, TrendingUp, Layers, CalendarClock, Trash2,
 } from 'lucide-react';
-
-// ─── Status config ────────────────────────────────────────────────────────────
-
-const STATUSES: { key: string; label: string; icon: React.ElementType }[] = [
-  { key: 'backlog',     label: 'Backlog',     icon: CircleDashed },
-  { key: 'in_progress', label: 'In Progress', icon: Timer },
-  { key: 'review',      label: 'Review',      icon: Eye },
-  { key: 'deployed',    label: 'Deployed',    icon: CheckCircle2 },
-];
 
 // ─── Sub-components ───────────────────────────────────────────────────────────
 
@@ -138,12 +129,6 @@ export default function DepartmentOps({ currentUser, tasks, dark, onAddTask, onU
     [visibleTasks]
   );
 
-  // Users belonging to the currently-viewed department (from the closed USERS roster)
-  const deptUsers = useMemo(
-    () => USERS.filter(u => u.department === activeDepartment),
-    [activeDepartment]
-  );
-
   // Parent epics / independent top-level tasks in this department
   const parentMissions = useMemo(
     () => deptTasks.filter(t => !t.parentTaskId),
@@ -153,44 +138,6 @@ export default function DepartmentOps({ currentUser, tasks, dark, onAddTask, onU
 
   // ── Derived metrics (Sprint 9 pure function) ──────────────────────────────
   const metrics = useMemo(() => deriveDepartmentMetrics(deptTasks), [deptTasks]);
-
-  // ── Selected parent task ──────────────────────────────────────────────────
-  const selectedTask = useMemo(
-    () => parentMissions.find(t => t.id === selectedTaskId) ?? null,
-    [parentMissions, selectedTaskId]
-  );
-
-  // Sub-tasks of the selected parent
-  const subTasks = useMemo(
-    () => selectedTask ? deptTasks.filter(t => t.parentTaskId === selectedTask.id) : [],
-    [deptTasks, selectedTask]
-  );
-
-  // ── Sub-task inline submit ────────────────────────────────────────────────
-  const handleAddSubTask = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!subTaskTitle.trim() || !subTaskAssigneeId || !selectedTask) return;
-
-    const prefixes: Record<string, string> = {
-      'Software': 'SW', 'Design': 'DS', 'Data': 'DT',
-      'Comms & PR': 'PR', 'Executive Ops': 'EX',
-    };
-    const prefix = prefixes[activeDepartment] ?? 'DP';
-
-    const newTask: Task = {
-      id: `${prefix}-${Math.floor(100 + Math.random() * 900)}`,
-      parentTaskId: selectedTask.id,
-      projectId: selectedTask.projectId,           // inherit parent's project context
-      department: activeDepartment,
-      title: subTaskTitle,
-      assigneeId: subTaskAssigneeId,
-      status: 'backlog',
-    };
-
-    onAddTask(newTask);
-    setSubTaskTitle('');
-    setSubTaskAssigneeId('');
-  };
 
   // ── Theme tokens ──────────────────────────────────────────────────────────
   const t = {
@@ -396,7 +343,7 @@ export default function DepartmentOps({ currentUser, tasks, dark, onAddTask, onU
                                         status={child.status}
                                         dark={dark}
                                         onChange={newStatus => {
-                                          onUpdateTask?.({ ...child, status: newStatus as any });
+                                          onUpdateTask?.({ ...child, status: newStatus as TaskStatus });
                                         }}
                                       />
                                   }

@@ -6,7 +6,7 @@ import { USERS, PROJECTS, DEPARTMENTS, fmtDate, isExecutive, selectVisibleTasks,
 import TaskPanel from './TaskPanel';
 import ExecutiveMetricBar from './ExecutiveMetricBar';
 import {
-  CircleDashed, Timer, Eye, CheckCircle2, Search, ChevronDown, X
+  CircleDashed, Timer, Eye, CheckCircle2, Search, ChevronDown
 } from 'lucide-react';
 
 const SWITCHABLE_DEPARTMENTS = DEPARTMENTS.filter(d => d !== 'COMPANY-WIDE');
@@ -32,7 +32,7 @@ function DepartmentSwitcher({ value, onChange, dark }: { value: string; onChange
           key={dept}
           type="button"
           onClick={() => onChange(dept)}
-          className={`px-3 py-1.5 rounded-full text-xs font-semibold uppercase tracking-wide transition-colors ${value === dept ? active : base}`}
+          className={`px-2.5 py-1 rounded-full text-xs font-semibold uppercase tracking-tight transition-colors ${value === dept ? active : base}`}
         >
           {dept}
         </button>
@@ -97,7 +97,6 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark }: Mis
     bg: dark ? 'bg-[#0a0a0a] text-zinc-300' : 'bg-zinc-50 text-zinc-600',
     card: dark ? 'bg-[#121212] border-zinc-800' : 'bg-white border-zinc-200 shadow-sm hover:shadow-md',
     input: dark ? 'bg-[#121212] border-zinc-800 text-white' : 'bg-white border-zinc-200 text-zinc-900',
-    banner: dark ? 'bg-[#121212] border-zinc-800' : 'bg-white border-zinc-200',
     text: dark ? 'text-white' : 'text-zinc-900',
     sub: dark ? 'text-zinc-500' : 'text-zinc-400',
   };
@@ -220,9 +219,9 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark }: Mis
   };
 
   return (
-    <div className={`flex-1 overflow-auto flex flex-col p-4 ${t.bg}`}>
+    <div className={`flex-1 overflow-auto flex flex-col p-3 ${t.bg}`}>
       {/* Header */}
-      <div className="flex items-center justify-between mb-4 gap-4">
+      <div className="flex items-center justify-between mb-3 gap-3">
         <div>
           <h1 className={`text-base font-bold ${t.text} tracking-tight`}>
             {currentUser.tier.includes('Tier 3') ? `My Desk | ${currentUser.name.split(' ')[0].toUpperCase()}'S ASSIGNMENTS` : 'Mission Board | GLOBAL OPERATIONS'}
@@ -232,7 +231,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark }: Mis
           <select
             value={activeProject.id}
             onChange={e => setActiveProject(PROJECTS.find(p => p.id === e.target.value) || PROJECTS[0])}
-            className={`appearance-none rounded-full border pl-4 pr-10 py-2 text-sm font-medium outline-none cursor-pointer ${t.input}`}
+            className={`appearance-none rounded-full border pl-4 pr-10 py-1.5 text-sm font-medium outline-none cursor-pointer ${t.input}`}
           >
             {PROJECTS.map(p => (
               <option key={p.id} value={p.id}>{p.tag} {p.label}</option>
@@ -246,11 +245,11 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark }: Mis
             value={search}
             onChange={e => setSearch(e.target.value)}
             placeholder="Search tasks or IDs..."
-            className={`w-full rounded-full border pl-9 pr-4 py-1.5 text-sm outline-none ${t.input}`}
+            className={`w-full rounded-full border pl-9 pr-4 py-1 text-sm outline-none ${t.input}`}
           />
         </div>
         {/* Velocity Counters */}
-        <div className="flex items-center gap-4 text-xs font-semibold">
+        <div className="flex items-center gap-3 text-xs font-semibold">
           <div className="flex items-center gap-1.5">
             <span className={t.sub}>ACTIVE:</span>
             <span className={`font-mono ${t.text}`}>{velocityCounters.active}</span>
@@ -267,14 +266,18 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark }: Mis
         )}
       </div>
 
-      {/* Tier 1 Executive Intelligence Strip */}
+      {/* Tier 1 Unified Intelligence Ticker — consolidates company-wide
+          audit stats, project-scoped executive metrics, department
+          distribution, and the review-bottleneck count into a single
+          low-profile row. L1 RBAC Exclusion: structurally absent for
+          Tier 2 sessions, never conditionally hidden via CSS. */}
       {exec && (
-        <div className={`flex gap-4 items-center px-4 py-1.5 text-[10px] uppercase tracking-tight ${dark ? 'bg-zinc-950/40 border border-zinc-800/80 text-zinc-400' : 'bg-zinc-100/50 border border-zinc-200 text-zinc-500'} shrink-0 mb-2 rounded-lg`}>
+        <div className={`flex flex-wrap gap-x-3 gap-y-1 items-center px-3 py-1.5 text-[10px] uppercase tracking-tight ${dark ? 'bg-zinc-950/40 border border-zinc-800/80 text-zinc-400' : 'bg-zinc-100/50 border border-zinc-200 text-zinc-500'} shrink-0 mb-2 rounded-lg`}>
           <div className="flex items-center gap-1.5">
             <span className="font-semibold text-indigo-400">Intelligence ·</span>
           </div>
           <div className="flex items-center gap-1.5">
-            <span>Overdue:</span>
+            <span>Overdue (All):</span>
             <span className="font-mono font-bold text-red-400">{overdueCount}</span>
           </div>
           <div className="h-3 w-px bg-zinc-800/40" />
@@ -287,30 +290,24 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark }: Mis
             <span>Access Denied (7d):</span>
             <span className="font-mono font-bold text-indigo-400">{accessDeniedCount7d}</span>
           </div>
-        </div>
-      )}
-
-      {/* Executive Metric Bar — L1 RBAC Exclusion: structurally absent
-          for Tier 2 sessions, never conditionally hidden via CSS. */}
-      {exec && executiveMetrics && (
-        <ExecutiveMetricBar metrics={executiveMetrics} dark={dark} />
-      )}
-
-      {/* Review Bottleneck (executives only) */}
-      {exec && (
-        <div className={`rounded-xl border p-3 mb-3 ${t.banner}`}>
-          <p className={`text-[10px] font-bold tracking-tight uppercase mb-0.5 ${t.sub}`}>Review Bottleneck</p>
-          <p className={`text-xl font-bold tracking-tight ${t.text}`}>{reviewCount} {reviewCount === 1 ? 'Task' : 'Tasks'} Pending</p>
+          {executiveMetrics && <ExecutiveMetricBar metrics={executiveMetrics} dark={dark} />}
+          <div className="h-3 w-px bg-zinc-800/40" />
+          <div className="flex items-center gap-1.5">
+            <span>Review Pending:</span>
+            <span className={`inline-flex items-center rounded px-1.5 py-0.5 font-mono font-bold normal-case ${dark ? 'bg-amber-500/10 text-amber-400' : 'bg-amber-100 text-amber-600'}`}>
+              {reviewCount} {reviewCount === 1 ? 'Task' : 'Tasks'}
+            </span>
+          </div>
         </div>
       )}
 
       {/* Kanban */}
-      <div className="flex gap-4 flex-1 overflow-x-auto pb-4">
+      <div className="flex gap-3 flex-1 overflow-x-auto pb-3">
         {STATUSES.map(col => {
           const columnTasks = filtered.filter(tk => tk.status === col.key);
           return (
             <section key={col.key} className="flex-1 min-w-[220px] flex flex-col">
-              <header className="flex items-center justify-between mb-3 px-1">
+              <header className="flex items-center justify-between mb-2 px-1">
                 <div className="flex items-center gap-2">
                   <col.icon size={14} className={t.sub} />
                   <h3 className={`text-sm font-semibold ${dark ? 'text-zinc-300' : 'text-zinc-700'}`}>

@@ -2,7 +2,7 @@
 
 import { useState, useMemo } from 'react';
 import type { Task, User } from '../lib/types';
-import { USERS, getUserById, selectVisibleTasks } from '../lib/data';
+import { getUserById, selectVisibleTasks } from '../lib/data';
 import TaskPanel from './TaskPanel';
 
 interface TimelineCalendarProps {

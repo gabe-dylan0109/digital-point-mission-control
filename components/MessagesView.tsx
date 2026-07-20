@@ -43,11 +43,9 @@ function fmtTime(iso: string): string {
 function AvatarOrImg({
   user,
   size = 'md',
-  dark,
 }: {
   user: User;
   size?: 'sm' | 'md' | 'lg';
-  dark: boolean;
 }) {
   const [imgError, setImgError] = useState(false);
   const dim = size === 'sm' ? 'w-10 h-10 text-sm' : size === 'lg' ? 'w-12 h-12 text-base' : 'w-11 h-11 text-sm';
@@ -248,7 +246,7 @@ export default function MessagesView({ user, dmThreads, setDmThreads, dark, task
                 className={`flex items-center gap-4 px-5 py-3.5 cursor-pointer border-b ${t.borderL} ${t.bgHover} transition-colors`}
               >
                 <div className="relative shrink-0">
-                  <AvatarOrImg user={member} size="sm" dark={dark} />
+                  <AvatarOrImg user={member} size="sm" />
                   <div className={`absolute bottom-0 right-0 w-3 h-3 rounded-full border-2 ${dark ? 'border-[#121212]' : 'border-[#fcfcfc]'} ${STATUS_DOT[PRESENCE[member.id] ?? 'offline']}`} />
                 </div>
                 <div>
@@ -337,7 +335,7 @@ export default function MessagesView({ user, dmThreads, setDmThreads, dark, task
                     >
                       {/* Avatar + presence dot */}
                       <div className="relative shrink-0 mt-0.5">
-                        <AvatarOrImg user={partner} size="md" dark={dark} />
+                        <AvatarOrImg user={partner} size="md" />
                         <div className={`absolute bottom-0 right-0 w-3.5 h-3.5 rounded-full border-2 ${dark ? 'border-[#121212]' : 'border-[#fcfcfc]'} ${STATUS_DOT[presence]}`} />
                       </div>
 
@@ -386,7 +384,7 @@ export default function MessagesView({ user, dmThreads, setDmThreads, dark, task
                   aria-label="Toggle user card"
                 >
                   <div className="relative shrink-0">
-                    <AvatarOrImg user={otherUser} size="sm" dark={dark} />
+                    <AvatarOrImg user={otherUser} size="sm" />
                     <div className={`absolute bottom-0 right-0 w-3 h-3 rounded-full border-2 ${dark ? 'border-[#0f0f11]' : 'border-white'} ${STATUS_DOT[PRESENCE[otherUser.id] ?? 'offline']}`} />
                   </div>
                   <div>

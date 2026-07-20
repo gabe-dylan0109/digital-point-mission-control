@@ -2,7 +2,7 @@
 
 import { useState, useMemo } from 'react';
 import type { Task, TaskStatus } from '../lib/types';
-import { PROJECTS, REVENUE_SHARES, GLOBAL_WAR_CHEST, CLIENT_DEALS, USERS, INITIAL_TASKS, fmtDate, ghs } from '../lib/data';
+import { PROJECTS, GLOBAL_WAR_CHEST, CLIENT_DEALS, USERS, INITIAL_TASKS, fmtDate, ghs } from '../lib/data';
 import TaskPanel from './TaskPanel';
 import type { User } from '../lib/types';
 import {
