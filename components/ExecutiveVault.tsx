@@ -115,6 +115,7 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [] }: Exe
     lastContacted: string;
     nextAction: string;
     stage: ClientStage;
+    ownerId: string;
   }
 
   interface AccessRecord {
@@ -151,6 +152,7 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [] }: Exe
     lastContacted: deal.lastContacted,
     nextAction: deal.nextAction,
     stage: deal.stage as ClientStage,
+    ownerId: deal.ownerId,
   }));
 
   const initialAccessRecords: AccessRecord[] = USERS.map(user => ({
@@ -252,7 +254,7 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [] }: Exe
   const addClientDeal = () => {
     setClientDeals(prev => [
       ...prev,
-      { id: `d-${Date.now()}`, client: '', deal: '', lastContacted: '', nextAction: '', stage: 'NEGOTIATION' },
+      { id: `d-${Date.now()}`, client: '', deal: '', lastContacted: '', nextAction: '', stage: 'NEGOTIATION', ownerId: currentUser.id },
     ]);
   };
 
@@ -396,11 +398,13 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [] }: Exe
 
       {tab === 'clients' && (
         <div className={`rounded-xl border overflow-hidden ${t.card}`}>
-          <div className={`grid grid-cols-[1.3fr_1fr_1fr_1fr_1fr] gap-4 px-6 py-3 text-[10px] font-bold tracking-widest uppercase ${t.sub} border-b ${t.row}`}>
-            <span>Client</span><span>Deal</span><span>Last Contacted</span><span>Next Action</span><span>Stage</span>
+          <div className={`grid grid-cols-[1.1fr_1fr_1fr_1fr_0.8fr_0.9fr] gap-4 px-6 py-3 text-[10px] font-bold tracking-widest uppercase ${t.sub} border-b ${t.row}`}>
+            <span>Client</span><span>Deal</span><span>Last Contacted</span><span>Next Action</span><span>Stage</span><span>Owner</span>
           </div>
-          {clientDeals.map(record => (
-            <div key={record.id} className={`grid grid-cols-[1.3fr_1fr_1fr_1fr_1fr] gap-4 px-6 py-4 items-center border-b last:border-0 ${t.row}`}> 
+          {clientDeals.map(record => {
+            const owner = USERS.find(u => u.id === record.ownerId);
+            return (
+            <div key={record.id} className={`grid grid-cols-[1.1fr_1fr_1fr_1fr_0.8fr_0.9fr] gap-4 px-6 py-4 items-center border-b last:border-0 ${t.row}`}>
               <input
                 value={record.client}
                 onChange={e => updateClientDeal(record.id, 'client', e.target.value)}
@@ -443,8 +447,21 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [] }: Exe
                   <X size={18} />
                 </button>
               </div>
+              <div className="flex items-center gap-2">
+                <Avatar user={owner} />
+                <select
+                  value={record.ownerId}
+                  onChange={e => updateClientDeal(record.id, 'ownerId', e.target.value)}
+                  className={`w-full rounded-xl border px-3.5 py-2 text-sm outline-none ${t.input}`}
+                >
+                  {USERS.map(user => (
+                    <option key={user.id} value={user.id}>{user.name}</option>
+                  ))}
+                </select>
+              </div>
             </div>
-          ))}
+            );
+          })}
           <div className="px-6 py-4">
             <button
               type="button"

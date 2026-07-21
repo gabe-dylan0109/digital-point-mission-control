@@ -29,7 +29,7 @@ export const USERS: User[] = [
   { id: 'u-dylan',   name: 'Dylan',   role: 'Executive Director',       initials: 'DY', department: 'Executive Ops', tier: 'Tier 1 — Executive', color: 'bg-indigo-500', email: 'dylan@digitalpoint.com',   emergencyContact: '+233 20 000 0001', profitShare: 20, avatarUrl: '/headshots/Dylan.png'   },
   { id: 'u-duke',    name: 'Duke',    role: 'Executive Director',       initials: 'DK', department: 'Executive Ops', tier: 'Tier 1 — Executive', color: 'bg-blue-500',   email: 'duke@digitalpoint.com',    emergencyContact: '+233 20 000 0002', profitShare: 20, avatarUrl: '/headshots/Duke.png'    },
   { id: 'u-rodney',  name: 'Rodney',  role: 'Lead Software Engineer',   initials: 'RD', department: 'Software',      tier: 'Tier 2 — Department Head', color: 'bg-cyan-400',   email: 'rodney@digitalpoint.com',  isDeptHead: true, emergencyContact: '+233 20 000 0003', profitShare: 10, avatarUrl: '/headshots/Rodney.png'  },
-  { id: 'u-nadia',   name: 'Nadia',   role: 'PR Lead',                  initials: 'NA', department: 'Comms & PR',   tier: 'Tier 2 — Comms',    color: 'bg-rose-400',   email: 'nadia@digitalpoint.com',   isDeptHead: true, emergencyContact: '+233 20 000 0006', profitShare: 10, avatarUrl: '/headshots/Nadia.jpeg'  },
+  { id: 'u-nadia',   name: 'Nadia',   role: 'PR Lead',                  initials: 'NA', department: 'Comms & PR',   tier: 'Tier 2 — Department Head', color: 'bg-rose-400',   email: 'nadia@digitalpoint.com',   isDeptHead: true, emergencyContact: '+233 20 000 0006', profitShare: 10, avatarUrl: '/headshots/Nadia.jpeg'  },
   { id: 'u-kenneth', name: 'Kenneth', role: 'Lead UI/UX Architect',     initials: 'KN', department: 'Design',        tier: 'Tier 2 — Department Head', color: 'bg-purple-400', email: 'kenneth@digitalpoint.com', emergencyContact: '+233 20 000 0004', profitShare: 10 },
   { id: 'u-kelvin',  name: 'Kelvin',  role: 'Data Analytics',           initials: 'KV', department: 'Data',          tier: 'Tier 2 — Department Head', color: 'bg-emerald-400',email: 'kelvin@digitalpoint.com',  emergencyContact: '+233 20 000 0005', profitShare: 10 },
   { id: 'u-kwame',   name: 'Kwame',   role: 'Frontend Developer',       initials: 'KW', department: 'Software',      tier: 'Tier 3 — Employee', color: 'bg-cyan-600',   email: 'kwame@digitalpoint.com',   emergencyContact: '+233 20 000 0007', avatarUrl: '/headshots/Kwame.png' },
@@ -80,10 +80,13 @@ export const ARMORY_ASSETS: ArmoryAsset[] = [
   { id: 'a4', title: 'Supabase Schema Reference', subtitle: 'ERD + RLS policy map', icon: 'database', department: 'Software' },
 ];
 
-export const CLIENT_DEALS: ClientDeal[] = [
-  { id: 'c1', client: "Laryea's Dairy", deal: 'Yogurt App — Phase 2', lastContacted: 'Jul 08, 2026', nextAction: 'Send revised SOW by Jul', stage: 'NEGOTIATION' },
-  { id: 'c2', client: 'KPMG Advisory', deal: 'Fintech Dashboard Audit', lastContacted: 'Jul 03, 2026', nextAction: 'Follow-up call — partner', stage: 'PENDING' },
-  { id: 'c3', client: 'Ministry of Communicat...', deal: 'Gov AI Tender', lastContacted: 'Jun 26, 2026', nextAction: 'Await evaluation commit', stage: 'PENDING' },
+// ownerId is an intersection here rather than a ClientDeal field (lib/types.ts
+// is not in this task's file scope) — it references USERS ids for the
+// Client Intelligence "Owner" column added in ExecutiveVault.tsx.
+export const CLIENT_DEALS: (ClientDeal & { ownerId: string })[] = [
+  { id: 'c1', client: "Laryea's Dairy", deal: 'Yogurt App — Phase 2', lastContacted: 'Jul 08, 2026', nextAction: 'Send revised SOW by Jul', stage: 'NEGOTIATION', ownerId: 'u-rodney' },
+  { id: 'c2', client: 'KPMG Advisory', deal: 'Fintech Dashboard Audit', lastContacted: 'Jul 03, 2026', nextAction: 'Follow-up call — partner', stage: 'PENDING', ownerId: 'u-kelvin' },
+  { id: 'c3', client: 'Ministry of Communicat...', deal: 'Gov AI Tender', lastContacted: 'Jun 26, 2026', nextAction: 'Await evaluation commit', stage: 'PENDING', ownerId: 'u-nadia' },
 ];
 
 export const REVENUE_SHARES = [
