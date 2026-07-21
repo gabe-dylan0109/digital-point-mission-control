@@ -129,13 +129,13 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [] }: Exe
 
   const STATUS_OPTIONS: ComplianceStatus[] = ['UPCOMING', 'DUE SOON', 'COMPLIANT', 'OVERDUE'];
   const STAGE_OPTIONS: ClientStage[] = ['NEGOTIATION', 'PENDING', 'CLOSED'];
-  // 'Tier 2 — Department Head' consolidates the old per-department Tier 2
-  // labels (Software/Design/Data) per Task 4's tier correction — Rodney,
-  // Kenneth, and Kelvin's actual USERS.tier values now use this string, so
-  // this dropdown needs a matching option or their Access Control row would
-  // silently mismatch (React falls back to the first <option> visually
-  // while the underlying state still holds the correct-but-unlisted value).
-  const CLEARANCE_OPTIONS = ['Tier 1 — Executive', 'Tier 2 — Department Head', 'Tier 2 — Comms & PR'];
+  // Every USERS.tier string that can actually appear needs a matching entry
+  // here — accessRecords covers all USERS, Tier 3 included, and a <select>
+  // whose value has no matching <option> silently mismatches (React shows
+  // the first option visually while the state keeps the correct-but-unlisted
+  // value). 'Tier 3 — Employee' was missing, breaking Kwame/Abena/Kofi/Yeboa's
+  // rows in the Access Control table.
+  const CLEARANCE_OPTIONS = ['Tier 1 — Executive', 'Tier 2 — Department Head', 'Tier 2 — Comms & PR', 'Tier 3 — Employee'];
   const VAULT_ACCESS_OPTIONS: VaultAccessStatus[] = ['GRANTED', 'DENIED'];
 
   const initialComplianceRecords: ComplianceRecord[] = [
