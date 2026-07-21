@@ -4,12 +4,13 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Task, TaskComment, TaskStatus, User } from '../lib/types';
 import {
   USERS, DEPARTMENT_LABELS, normalizeTask, selectAssignableUsers, isExecutive,
-  resolveTaskAttachments, type AuditLogEntry,
+  resolveTaskAttachments, selectLinkedSOPs, SOP_DOCUMENTS, type AuditLogEntry,
 } from '../lib/data';
 import {
   CircleDashed, Timer, Eye, CheckCircle2, X, AlertTriangle,
-  Package, MessageSquare, Lock, Pin, Key, Database, ExternalLink,
+  Package, MessageSquare, Lock, Pin, Key, Database, ExternalLink, BookOpen,
 } from 'lucide-react';
+import { SOPContent } from './KnowledgeVault';
 
 const ALL_STATUSES: { key: TaskStatus; label: string; tier3Label?: string; icon: React.ElementType }[] = [
   { key: 'backlog',     label: 'Backlog',     icon: CircleDashed },
@@ -130,6 +131,16 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
     () => resolveTaskAttachments(currentUser, draftTask),
     [currentUser, draftTask]
   );
+
+  // Linked SOPs — Knowledge Vault docs relevant to this task's department,
+  // already clearance-filtered by selectLinkedSOPs() (never surfaces a doc
+  // above the viewer's tier just because it matches the department).
+  const linkedSops = useMemo(
+    () => selectLinkedSOPs(currentUser, SOP_DOCUMENTS, draftTask.department),
+    [currentUser, draftTask.department]
+  );
+  const [previewSopId, setPreviewSopId] = useState<string | null>(null);
+  const previewSop = linkedSops.find(d => d.id === previewSopId) ?? null;
 
   const assignee = USERS.find(u => u.id === draftTask.assigneeId);
 
@@ -430,6 +441,7 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
           )}
 
           {activeTab === 'files' && (
+            <>
             <div className="space-y-2">
               {resolvedAttachments.length === 0 ? (
                 <p className={`text-xs ${label}`}>No linked Armory assets.</p>
@@ -482,6 +494,28 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
                 })
               )}
             </div>
+
+            <div className="mt-6">
+              <p className={`text-xs font-semibold uppercase tracking-wide mb-2 ${label}`}>Linked SOPs</p>
+              {linkedSops.length === 0 ? (
+                <p className={`text-xs ${label}`}>No Knowledge Vault SOPs linked to this department.</p>
+              ) : (
+                <div className="flex flex-wrap gap-2">
+                  {linkedSops.map(doc => (
+                    <button
+                      key={doc.id}
+                      type="button"
+                      onClick={() => setPreviewSopId(doc.id)}
+                      className={`flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors duration-150 ${dark ? 'border-zinc-800 hover:border-zinc-600 text-zinc-200' : 'border-zinc-400 hover:border-zinc-600 text-zinc-800'}`}
+                    >
+                      <BookOpen size={12} className={label} />
+                      {doc.title}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+            </>
           )}
 
           {activeTab === 'comments' && (
@@ -588,6 +622,38 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
                 </div>
               </div>
             </>
+          )}
+
+          {/* Linked SOP Preview — reviewed in-place, no navigation away from the task */}
+          {previewSop && (
+            <div
+              className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4"
+              onClick={() => setPreviewSopId(null)}
+            >
+              <div
+                className={`rounded-2xl border p-6 w-full max-w-lg max-h-[80vh] overflow-y-auto ${panel}`}
+                onClick={e => e.stopPropagation()}
+              >
+                <div className="flex items-start justify-between gap-4 mb-3">
+                  <h2 className={`text-lg font-bold ${dark ? 'text-white' : 'text-zinc-900'}`}>{previewSop.title}</h2>
+                  <button onClick={() => setPreviewSopId(null)} className={`${label} hover:text-white transition-colors`}>
+                    <X size={18} />
+                  </button>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 mb-5">
+                  <span className={`rounded-full border px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide ${dark ? 'border-zinc-800' : 'border-zinc-400'} ${label}`}>
+                    Author: {USERS.find(u => u.id === previewSop.author)?.name ?? 'Unknown'}
+                  </span>
+                  <span className={`rounded-full border px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide ${dark ? 'border-zinc-800' : 'border-zinc-400'} ${label}`}>
+                    Updated: {previewSop.lastUpdated}
+                  </span>
+                  <span className={`rounded-full border px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide ${dark ? 'border-zinc-800' : 'border-zinc-400'} ${label}`}>
+                    {previewSop.clearanceTier} Clearance
+                  </span>
+                </div>
+                <SOPContent text={previewSop.content} dark={dark} />
+              </div>
+            </div>
           )}
         </div>
       </div>

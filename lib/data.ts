@@ -307,6 +307,200 @@ export function ghs(amount: number): string {
   return `₵${Number(amount || 0).toLocaleString('en-GH', { maximumFractionDigits: 0 })}`;
 }
 
+// ─── Knowledge Vault / SOP Wiki ─────────────────────────────────────────────
+
+export interface SOPDocument {
+  id: string;
+  title: string;
+  category: 'Engineering' | 'Security' | 'Operations';
+  /** Title-Case, mirrors ArmoryAsset.department — used for Task-drawer relevance matching only, not a hard visibility gate (clearanceTier is). */
+  department?: string;
+  /** Minimum clearance required to view — Tier 1 is the MOST restrictive (executive-only), Tier 3 the least (visible to everyone). */
+  clearanceTier: 'Tier 1' | 'Tier 2' | 'Tier 3';
+  author: string; // USERS id
+  lastUpdated: string;
+  /** Markdown-lite: blank-line paragraphs, "- " list items, ```fenced``` code blocks, **bold** inline. */
+  content: string;
+}
+
+export const SOP_DOCUMENTS: SOPDocument[] = [
+  {
+    id: 'sop-1',
+    title: 'Next.js Deployment Runbook',
+    category: 'Engineering',
+    department: 'Software',
+    clearanceTier: 'Tier 3',
+    author: 'u-rodney',
+    lastUpdated: 'Jul 14, 2026',
+    content:
+`Standard steps for shipping a build to production. Follow in order — do not skip the type-check step.
+
+**Pre-flight checklist**
+- Confirm \`main\` is green in CI
+- Run \`npx tsc --noEmit\` locally with zero errors
+- Confirm no pending Supabase migrations
+
+Build and verify:
+
+\`\`\`
+npx next build
+npx next start
+\`\`\`
+
+If the build succeeds, tag the release and notify #eng-releases. **Never deploy on a Friday after 3pm** without Duke or Dylan's sign-off.`,
+  },
+  {
+    id: 'sop-2',
+    title: 'Database Migration & RLS Protocol',
+    category: 'Engineering',
+    department: 'Software',
+    clearanceTier: 'Tier 2',
+    author: 'u-rodney',
+    lastUpdated: 'Jun 30, 2026',
+    content:
+`All schema changes go through a reviewed migration file — never a manual edit against production.
+
+**Required steps**
+- Write the migration locally and test against a staging copy
+- Confirm Row Level Security (RLS) policies cover every new table
+- Get a second engineer to review the policy, not just the schema
+
+\`\`\`
+supabase migration new add_table_name
+supabase db push
+\`\`\`
+
+RLS gaps are treated as **security incidents**, not bugs — escalate immediately per the Incident Response Playbook.`,
+  },
+  {
+    id: 'sop-3',
+    title: 'Credential Rotation & Secrets Policy',
+    category: 'Security',
+    department: 'Executive Ops',
+    clearanceTier: 'Tier 1',
+    author: 'u-dylan',
+    lastUpdated: 'Jul 01, 2026',
+    content:
+`Executive-only. Rotation cadence and handling rules for all shared credentials (Armory sealed assets, API keys, admin logins).
+
+**Rotation cadence**
+- Admin/root credentials — every 90 days
+- Third-party API keys — every 180 days or immediately on staff offboarding
+
+Never share a live credential over Messages or email — use a sealed Armory asset with clearance restricted to the relevant department. **Any suspected leak triggers immediate rotation**, no exceptions, regardless of how minor it seems.`,
+  },
+  {
+    id: 'sop-4',
+    title: 'Incident Response Playbook',
+    category: 'Security',
+    department: 'Executive Ops',
+    clearanceTier: 'Tier 2',
+    author: 'u-duke',
+    lastUpdated: 'Jun 18, 2026',
+    content:
+`How department heads triage and escalate a suspected security or data incident.
+
+**First 15 minutes**
+- Contain — revoke the affected credential or access path
+- Document what you observed, with timestamps
+- Escalate to an executive (Tier 1) immediately — do not wait for a full write-up
+
+\`\`\`
+Severity: LOW | MEDIUM | HIGH | CRITICAL
+Escalation: CRITICAL and HIGH page an executive within 15 minutes
+\`\`\`
+
+**Never attempt to quietly patch and move on** — every incident gets logged in the audit trail regardless of outcome.`,
+  },
+  {
+    id: 'sop-5',
+    title: 'Client Onboarding Checklist',
+    category: 'Operations',
+    department: 'Comms & PR',
+    clearanceTier: 'Tier 3',
+    author: 'u-nadia',
+    lastUpdated: 'Jul 08, 2026',
+    content:
+`Steps for bringing a new client into Client Intelligence and getting the first deal recorded correctly.
+
+**Checklist**
+- Confirm signed SOW on file before creating the deal record
+- Log the client + deal in Client Intelligence with an assigned Owner
+- Schedule the first check-in within 5 business days
+
+Keep **Last Contacted** and **Next Action** current after every call — a stale deal record is treated as an unowned deal at the weekly review.`,
+  },
+  {
+    id: 'sop-6',
+    title: 'Design Handoff & QA Process',
+    category: 'Operations',
+    department: 'Design',
+    clearanceTier: 'Tier 3',
+    author: 'u-kenneth',
+    lastUpdated: 'Jul 05, 2026',
+    content:
+`How a design moves from Figma into an engineering-ready task.
+
+**Handoff steps**
+- Attach the final Figma link as an Armory asset before marking the task "Review"
+- Confirm spacing/typography tokens match the design system — no ad-hoc values
+- Get one Software engineer to confirm feasibility before sign-off
+
+A design is only "Deployed" once **both** the designer and the implementing engineer have confirmed the live result matches spec.`,
+  },
+  {
+    id: 'sop-7',
+    title: 'Analytics Event Naming Convention',
+    category: 'Engineering',
+    department: 'Data',
+    clearanceTier: 'Tier 3',
+    author: 'u-kelvin',
+    lastUpdated: 'Jun 22, 2026',
+    content:
+`Naming rules for every tracked event, so dashboards stay comparable across projects.
+
+**Format**
+- \`snake_case\`, verb first: \`viewed_page\`, not \`page_view\`
+- Never reuse an event name across two different meanings
+
+\`\`\`
+viewed_page
+submitted_form
+completed_task
+\`\`\`
+
+Propose new event names in #data-analytics before shipping — **retroactive renames break historical dashboards**.`,
+  },
+];
+
+/**
+ * selectVisibleSOPDocuments() — clearance is a ceiling model, the inverse of
+ * selectVisibleArmoryAssets()'s department silo: Tier 1 is the MOST
+ * privileged and sees every doc; Tier 2 sees Tier 2 + Tier 3 docs; Tier 3
+ * sees only Tier 3 docs. A missing currentUser (e.g. a host component that
+ * hasn't wired the prop through yet) falls back to the least-privileged
+ * view rather than leaking restricted docs.
+ */
+export function selectVisibleSOPDocuments(currentUser: User | undefined, docs: SOPDocument[]): SOPDocument[] {
+  if (!currentUser) return docs.filter(d => d.clearanceTier === 'Tier 3');
+  if (currentUser.tier.includes('Tier 1')) return docs;
+  if (currentUser.tier.includes('Tier 2')) return docs.filter(d => d.clearanceTier !== 'Tier 1');
+  return docs.filter(d => d.clearanceTier === 'Tier 3');
+}
+
+/**
+ * selectLinkedSOPs() — composes selectVisibleSOPDocuments() (clearance) with
+ * a department-relevance match against the given task department, for the
+ * Task Drawer's "Linked SOPs" section. Always clearance-filters first, so a
+ * caller can never accidentally surface a restricted doc just because it
+ * matches the task's department.
+ */
+export function selectLinkedSOPs(currentUser: User | undefined, docs: SOPDocument[], taskDepartment: string): SOPDocument[] {
+  const visible = selectVisibleSOPDocuments(currentUser, docs);
+  const slug = toDepartmentSlug(taskDepartment);
+  return visible.filter(d => d.department && toDepartmentSlug(d.department) === slug);
+}
+
 /* RLS: column-level grant — profit_share visible only via tier1 view */
 export function selectPublicUser(user: User): User {
   const copy = { ...user };

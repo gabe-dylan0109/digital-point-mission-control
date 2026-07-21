@@ -1,12 +1,24 @@
 'use client';
 
 import { ARMORY_ASSETS } from '../lib/data';
-import { Package, Pin, Key, Database, ExternalLink, X } from 'lucide-react';
+import type { User } from '../lib/types';
+import { Package, Pin, Key, Database, ExternalLink, X, BookOpen } from 'lucide-react';
 import { useState } from 'react';
+import KnowledgeVault from './KnowledgeVault';
 
 interface ArmoryProps {
   dark: boolean;
+  /**
+   * Optional — app/page.tsx's <Armory dark={dark} /> call doesn't currently
+   * pass this through (out of this task's file scope to add). Until it
+   * does, Knowledge Vault clearance filtering falls back to its safe
+   * least-privileged default (Tier 3 docs only) rather than leaking
+   * restricted SOPs — see selectVisibleSOPDocuments() in lib/data.ts.
+   */
+  currentUser?: User;
 }
+
+type ArmoryTab = 'assets' | 'vault';
 
 const ICON_MAP = {
   pin: Pin,
@@ -15,7 +27,8 @@ const ICON_MAP = {
   external: ExternalLink,
 };
 
-export default function Armory({ dark }: ArmoryProps) {
+export default function Armory({ dark, currentUser }: ArmoryProps) {
+  const [armoryTab, setArmoryTab] = useState<ArmoryTab>('assets');
   const [showNewAsset, setShowNewAsset] = useState(false);
   const [assetLabel, setAssetLabel] = useState('');
   const [assetMetadata, setAssetMetadata] = useState('');
@@ -28,9 +41,39 @@ export default function Armory({ dark }: ArmoryProps) {
   };
 
   return (
-    <div className={`flex-1 overflow-y-auto p-8 ${t.bg}`}>
-      <h1 className={`text-3xl font-bold tracking-tight mb-8 ${t.text}`}>The Armory</h1>
+    <div className={`flex-1 overflow-y-auto p-8 flex flex-col ${t.bg}`}>
+      <h1 className={`text-3xl font-bold tracking-tight mb-6 ${t.text}`}>The Armory</h1>
 
+      {/* Sub-tab navigation — Shared Assets vs Knowledge Vault */}
+      <div className={`flex items-center gap-1 mb-6 border-b ${dark ? 'border-zinc-800' : 'border-zinc-400'}`}>
+        <button
+          type="button"
+          onClick={() => setArmoryTab('assets')}
+          className={`flex items-center gap-1.5 px-3 py-2 text-xs font-semibold uppercase tracking-wide border-b-2 -mb-px transition-colors duration-150 ${
+            armoryTab === 'assets'
+              ? (dark ? 'border-white text-white' : 'border-zinc-900 text-zinc-900')
+              : `border-transparent ${t.sub} ${dark ? 'hover:text-zinc-300' : 'hover:text-zinc-900'}`
+          }`}
+        >
+          <Package size={13} /> Shared Assets
+        </button>
+        <button
+          type="button"
+          onClick={() => setArmoryTab('vault')}
+          className={`flex items-center gap-1.5 px-3 py-2 text-xs font-semibold uppercase tracking-wide border-b-2 -mb-px transition-colors duration-150 ${
+            armoryTab === 'vault'
+              ? (dark ? 'border-white text-white' : 'border-zinc-900 text-zinc-900')
+              : `border-transparent ${t.sub} ${dark ? 'hover:text-zinc-300' : 'hover:text-zinc-900'}`
+          }`}
+        >
+          <BookOpen size={13} /> Knowledge Vault
+        </button>
+      </div>
+
+      {armoryTab === 'vault' ? (
+        <KnowledgeVault currentUser={currentUser} dark={dark} />
+      ) : (
+      <>
       <div className="flex items-center justify-between mb-6">
         <div className="flex items-center gap-3">
           <Package size={20} className={t.sub} />
@@ -132,6 +175,8 @@ export default function Armory({ dark }: ArmoryProps) {
             </div>
           </div>
         </div>
+      )}
+      </>
       )}
     </div>
   );
