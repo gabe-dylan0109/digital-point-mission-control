@@ -208,7 +208,11 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], onAdd
       assigneeId: draftExecAssignee,
       parentTaskId: null,
       dueDate: draftExecDueDate,
-      projectId: PROJECTS[1].id,
+      // Must match the project currently being viewed (execProject), not a
+      // hardcoded project — the Kanban board below filters strictly by
+      // `t.projectId === execProject`, so a task minted under any other
+      // project id would save correctly but render in zero visible columns.
+      projectId: execProject,
     };
     // Dual-write: execTasks drives this tab's own Kanban board (instant
     // local feedback), onAddTask lifts the same task into app/page.tsx's
