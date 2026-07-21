@@ -122,7 +122,14 @@ export default function App() {
             tasks={tasks}
           />
         )}
-        {currentView === 'vault' && <ExecutiveVault currentUser={currentUser} dark={dark} auditLog={auditLog} />}
+        {currentView === 'vault' && (
+          <ExecutiveVault
+            currentUser={currentUser}
+            dark={dark}
+            auditLog={auditLog}
+            onAddTask={newTask => setTasks(prev => [...prev, newTask])}
+          />
+        )}
       </main>
 
       {showProfile && (

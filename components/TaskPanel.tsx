@@ -99,18 +99,20 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
   const [mentionStartIndex, setMentionStartIndex] = useState<number | null>(null);
 
-  // Task 5 — silo-scoped mention candidate pool: filtered by the current
-  // user's own department (not the task's), so the rule reads directly as
-  // "staff only see colleagues in their own department" rather than relying
-  // on the (currently-always-true, but indirect) invariant that a non-exec
-  // user's visible tasks always belong to their own department anyway.
-  // Executives still get every user, since selectAssignableUsers() already
-  // returns the full roster for Tier 1 regardless of which department is
-  // passed in. The ONLY source for both the popover list and what counts
-  // as a real mention on submit — never widened client-side.
+  // Mention candidate pool scoped to the task's own department
+  // (user.department === draftTask.department), not currentUser.department —
+  // for a Tier 2/3 user these are always identical (selectVisibleTasks
+  // already confines their visible tasks to their own department), but
+  // scoping by the task itself is what actually generalizes correctly if an
+  // executive ever opens a task belonging to a department other than their
+  // own. Executives still get every user regardless, since
+  // selectAssignableUsers() returns the full roster for Tier 1 no matter
+  // which department is passed in. The ONLY source for both the popover
+  // list and what counts as a real mention on submit — never widened
+  // client-side.
   const assignableUsers = useMemo(
-    () => selectAssignableUsers(currentUser, currentUser.department).filter(u => u.id !== currentUser.id),
-    [currentUser]
+    () => selectAssignableUsers(currentUser, draftTask.department).filter(u => u.id !== currentUser.id),
+    [currentUser, draftTask.department]
   );
 
   const mentionCandidates = useMemo(() => {
@@ -350,7 +352,23 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
                   {isExecutive(currentUser) ? (
                     <select
                       value={draftTask.department}
-                      onChange={e => updateDraft({ department: e.target.value, unmapped: false })}
+                      onChange={e => {
+                        const newDept = e.target.value;
+                        // selectAssignableUsers() returns the full roster for
+                        // executives regardless of department (by design —
+                        // Tier 1 may cross-assign), so it can't detect
+                        // staleness here. Check real department membership
+                        // directly instead, and re-map to the new
+                        // department's first member rather than leaving a
+                        // now-mismatched assignee in place.
+                        const deptUsers = USERS.filter(u => u.department === newDept);
+                        const assigneeStillValid = deptUsers.some(u => u.id === draftTask.assigneeId);
+                        updateDraft({
+                          department: newDept,
+                          unmapped: false,
+                          assigneeId: assigneeStillValid ? draftTask.assigneeId : (deptUsers[0]?.id ?? draftTask.assigneeId),
+                        });
+                      }}
                       className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none cursor-pointer ${input}`}
                     >
                       {draftTask.unmapped && (

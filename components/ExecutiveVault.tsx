@@ -65,18 +65,20 @@ const STATUSES: { key: TaskStatus; label: string; icon: React.ElementType }[] = 
 interface ExecutiveVaultProps {
   currentUser: User;
   dark: boolean;
-  /**
-   * Optional and defaulted to `[]`: app/page.tsx does not currently pass its
-   * `auditLog` state through to this component (this task's file scope is
-   * ExecutiveVault.tsx + ActivityMatrix.tsx only, not page.tsx). Until a
-   * one-line `auditLog={auditLog}` is added to page.tsx's <ExecutiveVault />
-   * call, the Activity Matrix mounts and animates but never sees a real,
-   * growing log — it has nothing to ripple in response to.
-   */
   auditLog?: AuditLogEntry[];
+  /**
+   * Global task-state mutator, lifted from app/page.tsx's `tasks` — the
+   * Executive Ops Kanban tab otherwise only ever writes to its own local
+   * `execTasks` copy, so a task created in the Vault would never appear
+   * anywhere else in the app (Mission Board, Department Ops) that reads
+   * from the shared `tasks` state. Wired through the same
+   * `onAddTask={newTask => setTasks(prev => [...prev, newTask])}` pattern
+   * DepartmentOps.tsx already uses.
+   */
+  onAddTask: (t: Task) => void;
 }
 
-export default function ExecutiveVault({ currentUser, dark, auditLog = [] }: ExecutiveVaultProps) {
+export default function ExecutiveVault({ currentUser, dark, auditLog = [], onAddTask }: ExecutiveVaultProps) {
   const [tab, setTab] = useState<VaultTab>('treasury');
 
   // OBS-02 — Vault sub-tab performance governance. Flips true the instant a
@@ -208,7 +210,11 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [] }: Exe
       dueDate: draftExecDueDate,
       projectId: PROJECTS[1].id,
     };
+    // Dual-write: execTasks drives this tab's own Kanban board (instant
+    // local feedback), onAddTask lifts the same task into app/page.tsx's
+    // global `tasks` so Mission Board / Department Ops don't lose it.
     setExecTasks(prev => [...prev, newTask]);
+    onAddTask(newTask);
     setDraftExecTitle('');
     setDraftExecDueDate('');
     setDraftExecAssignee('u-dylan');
