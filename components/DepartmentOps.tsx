@@ -8,6 +8,7 @@ import {
   selectVisibleTasks,
   deriveDepartmentMetrics,
 } from '../lib/data';
+import { mintSubTaskId } from '../utils/taskUtils';
 import {
   CircleDashed, Timer, Eye,
   AlertTriangle, TrendingUp, Layers, CalendarClock, Trash2,
@@ -377,15 +378,12 @@ export default function DepartmentOps({ currentUser, tasks, dark, onAddTask, onU
                             e.preventDefault();
                             if (!subTaskTitle.trim() || !subTaskAssigneeId) return;
 
-                            const prefixes: Record<string, string> = {
-                              'Software': 'SW', 'Design': 'DS', 'Data': 'DT',
-                              'Comms & PR': 'PR', 'Executive Ops': 'EX',
-                            };
-                            const prefix = prefixes[activeDepartment] ?? 'DP';
-                            const parentNum = parent.id.split('-')[1] || parent.id;
-
                             const newTask: Task = {
-                              id: `${prefix}-${parentNum}.${children.length + 1}`,
+                              // DP-BUG-03: a delegated sub-task inherits the
+                              // parent's own ID as its namespace (DP-004 ->
+                              // DP-004.1) — it must never mint a fresh
+                              // department-based prefix of its own.
+                              id: mintSubTaskId(tasks, parent.id),
                               parentTaskId: parent.id,
                               department: activeDepartment,
                               title: subTaskTitle,

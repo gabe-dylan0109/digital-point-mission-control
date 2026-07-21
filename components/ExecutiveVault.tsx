@@ -6,6 +6,7 @@ import type { Task, TaskStatus } from '../lib/types';
 import { PROJECTS, GLOBAL_WAR_CHEST, CLIENT_DEALS, USERS, INITIAL_TASKS, fmtDate, ghs, isExecutive, type AuditLogEntry } from '../lib/data';
 import TaskPanel from './TaskPanel';
 import type { User } from '../lib/types';
+import { mintTaskId } from '../utils/taskUtils';
 
 // ExecutiveVault itself is a plain static import in app/page.tsx (unlike
 // MissionBoard's TopologyGraph, which is already lazy-loaded there) — a
@@ -198,7 +199,7 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [] }: Exe
     e.preventDefault();
     if (!draftExecTitle.trim() || !draftExecDueDate.trim()) return;
     const newTask: Task = {
-      id: `EX-${Math.floor(100 + Math.random() * 900)}`,
+      id: mintTaskId(execTasks, 'Executive Ops'),
       title: draftExecTitle,
       status: 'backlog',
       department: 'Executive Ops',

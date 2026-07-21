@@ -9,6 +9,7 @@ import {
 } from '../lib/data';
 import TaskPanel from './TaskPanel';
 import ExecutiveMetricBar from './ExecutiveMetricBar';
+import { mintTaskId } from '../utils/taskUtils';
 import {
   CircleDashed, Timer, Eye, CheckCircle2, Search, ChevronDown, X, LayoutGrid, Boxes, SlidersHorizontal
 } from 'lucide-react';
@@ -106,6 +107,13 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
   const [draftDueDate, setDraftDueDate] = useState('');
   const [draftDepartment, setDraftDepartment] = useState(currentUser.department);
   const [newTaskEntered, setNewTaskEntered] = useState(false);
+
+  // Draft New Task modal — assignee options are strictly re-derived from
+  // the selected department (DP-BUG-01), never the full USERS roster.
+  const draftDeptUsers = useMemo(
+    () => USERS.filter(u => u.department === draftDepartment),
+    [draftDepartment]
+  );
 
   useEffect(() => {
     if (!showNewTask) {
@@ -289,10 +297,8 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
     }
     if (!draftTitle.trim()) return;
     if (!draftDueDate.trim()) return;
-    const prefixes: Record<string, string> = { Software: 'DP', Design: 'DP', Data: 'DP', 'Comms & PR': 'DP', 'Executive Ops': 'EX' };
-    const prefix = prefixes[draftDepartment] || 'DP';
     const newTask: Task = {
-      id: `${prefix}-${Math.floor(100 + Math.random() * 900)}`,
+      id: mintTaskId(tasks, draftDepartment),
       title: draftTitle,
       status: 'backlog',
       department: draftDepartment,
@@ -772,14 +778,19 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
                 <select
                   value={draftAssignee}
                   onChange={e => setDraftAssignee(e.target.value)}
-                  className={`w-full rounded-2xl border px-4 py-3 text-sm outline-none ${t.input}`}
+                  // draftDepartment always holds a valid value in this form
+                  // (defaults to currentUser.department, no blank option), so
+                  // this never actually disables in practice — kept explicit
+                  // per DP-BUG-01 rather than relying on that invariant.
+                  disabled={!draftDepartment}
+                  className={`w-full rounded-2xl border px-4 py-3 text-sm outline-none ${t.input} disabled:opacity-50 disabled:cursor-not-allowed`}
                 >
                   {/* Cross-referenced against the department chosen below
                       (draftDepartment), not currentUser.department — this
                       form is exec-only, so the old `exec ||` bypass meant
                       the assignee list never actually narrowed to the
                       selected department at all. */}
-                  {USERS.filter(u => u.department === draftDepartment).map(u => (
+                  {draftDeptUsers.map(u => (
                     <option key={u.id} value={u.id}>{u.name} — {u.role}</option>
                   ))}
                 </select>
