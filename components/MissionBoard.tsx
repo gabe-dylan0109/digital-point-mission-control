@@ -652,13 +652,6 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
                 )}
               </header>
               <div className="grid gap-2">
-                {columnTasks.length === 0 && (
-                  <div className="flex items-center justify-center py-10">
-                    <span className="text-zinc-500 text-xs font-mono tracking-[0.2em] text-center">
-                      NO OPERATIONS — LANE CLEAR
-                    </span>
-                  </div>
-                )}
                 {columnTasks.map(task => {
                   const assignee   = USERS.find(u => u.id === task.assigneeId);
                   const subTasks   = tasks.filter(t => t.parentTaskId === task.id);
