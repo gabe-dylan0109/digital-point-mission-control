@@ -3,7 +3,7 @@
 import { useState, useMemo, useEffect } from 'react';
 import dynamic from 'next/dynamic';
 import type { Task, TaskStatus } from '../lib/types';
-import { PROJECTS, GLOBAL_WAR_CHEST, CLIENT_DEALS, USERS, INITIAL_TASKS, fmtDate, ghs, isExecutive, type AuditLogEntry } from '../lib/data';
+import { PROJECTS, GLOBAL_WAR_CHEST, CLIENT_DEALS, USERS, fmtDate, ghs, isExecutive, type AuditLogEntry } from '../lib/data';
 import TaskPanel from './TaskPanel';
 import type { User } from '../lib/types';
 import { mintTaskId } from '../utils/taskUtils';
@@ -67,18 +67,20 @@ interface ExecutiveVaultProps {
   dark: boolean;
   auditLog?: AuditLogEntry[];
   /**
-   * Global task-state mutator, lifted from app/page.tsx's `tasks` — the
-   * Executive Ops Kanban tab otherwise only ever writes to its own local
-   * `execTasks` copy, so a task created in the Vault would never appear
-   * anywhere else in the app (Mission Board, Department Ops) that reads
-   * from the shared `tasks` state. Wired through the same
-   * `onAddTask={newTask => setTasks(prev => [...prev, newTask])}` pattern
-   * DepartmentOps.tsx already uses.
+   * Global task state, lifted from app/page.tsx — the single source of
+   * truth for every task in the app. The Executive Ops Kanban tab used to
+   * keep its own local `execTasks` shadow copy, which silently diverged
+   * from this array on every status change or edit; that local state has
+   * been eradicated, and the Kanban board below now derives directly from
+   * this prop instead.
    */
+  tasks: Task[];
   onAddTask: (t: Task) => void;
+  onUpdateTask: (t: Task) => void;
+  onDeleteTask: (id: string) => void;
 }
 
-export default function ExecutiveVault({ currentUser, dark, auditLog = [], onAddTask }: ExecutiveVaultProps) {
+export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks, onAddTask, onUpdateTask, onDeleteTask }: ExecutiveVaultProps) {
   const [tab, setTab] = useState<VaultTab>('treasury');
 
   // OBS-02 — Vault sub-tab performance governance. Flips true the instant a
@@ -173,8 +175,6 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], onAdd
 
   // Executive Ops state
   const executiveUsers = ['u-dylan', 'u-duke'];
-  const initialExecTasks: Task[] = INITIAL_TASKS.filter(t => t.department === 'Executive Ops');
-  const [execTasks, setExecTasks] = useState<Task[]>(initialExecTasks);
   const [execProject, setExecProject] = useState(PROJECTS[0].id);
   const [execSearch, setExecSearch] = useState('');
   const [selectedExecTask, setSelectedExecTask] = useState<Task | null>(null);
@@ -185,13 +185,18 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], onAdd
   const [draggedExecTaskId, setDraggedExecTaskId] = useState<string | null>(null);
   const [dragOverExecCol, setDragOverExecCol] = useState<TaskStatus | null>(null);
 
-  // Task 1 — same optimistic drag-and-drop pattern as MissionBoard.tsx:
-  // setExecTasks is this app's only source of truth for these tasks (no
-  // network round-trip to reconcile with), so writing the new status here
-  // directly is already the instant, zero-lag update.
+  // Kanban board derives strictly from the global `tasks` prop — no local
+  // shadow copy. Executive Ops tasks scoped to the currently viewed project,
+  // same rule the old execTasks state applied.
+  const visibleExecTasks = useMemo(
+    () => tasks.filter(t => t.department === 'Executive Ops' && t.projectId === execProject),
+    [tasks, execProject]
+  );
+
   const handleDropOnExecColumn = (newStatus: TaskStatus) => {
     if (draggedExecTaskId) {
-      setExecTasks(prev => prev.map(tk => tk.id === draggedExecTaskId ? { ...tk, status: newStatus } : tk));
+      const dragged = tasks.find(t => t.id === draggedExecTaskId);
+      if (dragged) onUpdateTask({ ...dragged, status: newStatus });
     }
     setDraggedExecTaskId(null);
     setDragOverExecCol(null);
@@ -201,7 +206,7 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], onAdd
     e.preventDefault();
     if (!draftExecTitle.trim() || !draftExecDueDate.trim()) return;
     const newTask: Task = {
-      id: mintTaskId(execTasks, 'Executive Ops'),
+      id: mintTaskId(tasks, 'Executive Ops'),
       title: draftExecTitle,
       status: 'backlog',
       department: 'Executive Ops',
@@ -214,10 +219,6 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], onAdd
       // project id would save correctly but render in zero visible columns.
       projectId: execProject,
     };
-    // Dual-write: execTasks drives this tab's own Kanban board (instant
-    // local feedback), onAddTask lifts the same task into app/page.tsx's
-    // global `tasks` so Mission Board / Department Ops don't lose it.
-    setExecTasks(prev => [...prev, newTask]);
     onAddTask(newTask);
     setDraftExecTitle('');
     setDraftExecDueDate('');
@@ -226,23 +227,23 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], onAdd
   };
 
   const handleUpdateExecTask = (updated: Task) => {
-    setExecTasks(prev => prev.map(t => t.id === updated.id ? updated : t));
+    onUpdateTask(updated);
     setSelectedExecTask(updated);
   };
 
   const handleDeleteExecTask = (id: string) => {
-    setExecTasks(prev => prev.filter(t => t.id !== id));
+    onDeleteTask(id);
     setSelectedExecTask(null);
   };
 
   const filteredExecTasks = useMemo(() => {
-    let list = execTasks.filter(t => t.projectId === execProject && executiveUsers.includes(t.assigneeId));
+    let list = visibleExecTasks.filter(t => executiveUsers.includes(t.assigneeId));
     if (execSearch.trim()) {
       const q = execSearch.toLowerCase();
       list = list.filter(tk => tk.title.toLowerCase().includes(q) || tk.id.toLowerCase().includes(q));
     }
     return list;
-  }, [execTasks, execProject, execSearch]);
+  }, [visibleExecTasks, execSearch]);
 
   const reviewExecCount = useMemo(() => filteredExecTasks.filter(tk => tk.status === 'review').length, [filteredExecTasks]);
 

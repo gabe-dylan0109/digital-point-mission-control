@@ -127,7 +127,10 @@ export default function App() {
             currentUser={currentUser}
             dark={dark}
             auditLog={auditLog}
+            tasks={tasks}
             onAddTask={newTask => setTasks(prev => [...prev, newTask])}
+            onUpdateTask={updatedTask => setTasks(prev => prev.map(t => t.id === updatedTask.id ? updatedTask : t))}
+            onDeleteTask={taskId => setTasks(prev => prev.filter(t => t.id !== taskId))}
           />
         )}
       </main>
