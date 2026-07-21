@@ -29,7 +29,7 @@ const config: Config = {
         bgDropzone: '#111111',   // Armory drag-and-drop well
         bgLoginCard: '#161618',  // login card background
         bgLoginInput: '#09090b', // login input background
-        bgOffWhite: '#fcfcfc',   // light-mode near-white surface
+        bgOffWhite: '#E4E4E2',   // light-mode industrial-concrete surface (was #fcfcfc near-white)
       },
     },
   },

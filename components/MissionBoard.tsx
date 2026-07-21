@@ -135,9 +135,11 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
 
   const exec = isExecutive(currentUser);
   const t = {
-    bg: dark ? 'bg-bgApp text-zinc-300' : 'bg-zinc-50 text-zinc-600',
-    card: dark ? 'bg-bgPanel border-zinc-800 shadow-sm' : 'bg-white border-zinc-200 shadow-sm',
-    input: dark ? 'bg-bgPanel border-zinc-800 text-white' : 'bg-white border-zinc-200 text-zinc-900',
+    bg: dark ? 'bg-bgApp text-zinc-300' : 'bg-bgOffWhite text-zinc-600',
+    // Zero soft shadows (industrial-concrete doctrine) — cards separate from
+    // the page via a sharp border only, no shadow-sm.
+    card: dark ? 'bg-bgPanel border-zinc-800' : 'bg-bgOffWhite border-zinc-400',
+    input: dark ? 'bg-bgPanel border-zinc-800 text-white' : 'bg-zinc-300 border-zinc-400 text-zinc-900',
     text: dark ? 'text-white' : 'text-zinc-900',
     sub: dark ? 'text-zinc-500' : 'text-zinc-600',
   };
@@ -347,8 +349,8 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
           />
           {searchOpen && (
             <div
-              className={`absolute left-0 right-0 top-full mt-1 z-30 max-h-72 overflow-y-auto rounded-xl border shadow-lg ${
-                dark ? 'bg-zinc-950 border-zinc-800' : 'bg-white border-zinc-200'
+              className={`absolute left-0 right-0 top-full mt-1 z-30 max-h-72 overflow-y-auto rounded-xl border ${
+                dark ? 'bg-zinc-950 border-zinc-800' : 'bg-bgOffWhite border-zinc-400'
               }`}
             >
               {searchResults.map(result => (
@@ -361,7 +363,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
                     setSearch('');
                     searchInputRef.current?.blur();
                   }}
-                  className={`flex w-full items-center gap-3 px-3 py-2 text-left transition-colors duration-150 ${dark ? 'hover:bg-zinc-900' : 'hover:bg-zinc-100'}`}
+                  className={`flex w-full items-center gap-3 px-3 py-2 text-left transition-colors duration-150 ${dark ? 'hover:bg-zinc-900' : 'hover:bg-zinc-300'}`}
                 >
                   <span className={`font-mono text-[11px] shrink-0 ${t.sub}`}>{result.id}</span>
                   <span className={`text-xs truncate ${t.text}`}>{result.title}</span>
@@ -389,7 +391,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
           low-profile row. L1 RBAC Exclusion: structurally absent for
           Tier 2 sessions, never conditionally hidden via CSS. */}
       {exec && (
-        <div className={`flex flex-wrap gap-x-3 gap-y-1 items-center px-3 py-1.5 text-[10px] uppercase tracking-tight ${dark ? 'bg-zinc-950/40 border border-zinc-800/80 text-zinc-400' : 'bg-zinc-100/50 border border-zinc-200 text-zinc-600'} shrink-0 mb-2 rounded-lg`}>
+        <div className={`flex flex-wrap gap-x-3 gap-y-1 items-center px-3 py-1.5 text-[10px] uppercase tracking-tight ${dark ? 'bg-zinc-950/40 border border-zinc-800/80 text-zinc-400' : 'bg-zinc-300/50 border border-zinc-400 text-zinc-700'} shrink-0 mb-2 rounded-lg`}>
           <div className="flex items-center gap-1.5">
             <span className="font-semibold text-indigo-400">Intelligence ·</span>
           </div>
@@ -437,7 +439,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
       {showMobileFilters && (
         <div className="fixed inset-0 z-50 md:hidden">
           <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={() => setShowMobileFilters(false)} />
-          <div className={`absolute bottom-0 left-0 right-0 max-h-[80vh] overflow-y-auto rounded-t-2xl border-t p-5 space-y-3 ${dark ? 'bg-bgPanel border-zinc-800' : 'bg-white border-zinc-200'}`}>
+          <div className={`absolute bottom-0 left-0 right-0 max-h-[80vh] overflow-y-auto rounded-t-2xl border-t p-5 space-y-3 ${dark ? 'bg-bgPanel border-zinc-800' : 'bg-bgOffWhite border-zinc-400'}`}>
             <div className="flex items-center justify-between mb-1">
               <h2 className={`text-sm font-bold uppercase tracking-wide ${t.text}`}>Filters</h2>
               <button type="button" onClick={() => setShowMobileFilters(false)} className={t.sub} aria-label="Close filters">
@@ -580,7 +582,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
           <button
             type="button"
             onClick={() => setFilters(EMPTY_TASK_FILTERS)}
-            className={`text-[10px] font-mono uppercase tracking-tight transition-colors duration-150 ${t.sub} hover:text-white`}
+            className={`text-[10px] font-mono uppercase tracking-tight transition-colors duration-150 ${t.sub} ${dark ? 'hover:text-white' : 'hover:text-zinc-900'}`}
           >
             Clear All
           </button>
@@ -590,7 +592,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
             filter bar. Switches the main view area only; RBAC filtering
             above (visibleTasks -> projectScoped -> applyFilters) is
             unaffected by which view renders it. */}
-        <div className={`ml-auto inline-flex items-center gap-1 rounded-full border p-1 ${dark ? 'bg-bgPanel border-zinc-800' : 'bg-white border-zinc-200'}`}>
+        <div className={`ml-auto inline-flex items-center gap-1 rounded-full border p-1 ${dark ? 'bg-bgPanel border-zinc-800' : 'bg-bgOffWhite border-zinc-400'}`}>
           <button
             type="button"
             onClick={() => setViewMode('kanban')}
@@ -617,7 +619,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
       </div>
 
       {viewMode === 'topology' ? (
-        <div className={`flex-1 rounded-xl border overflow-hidden ${dark ? 'border-zinc-800' : 'border-zinc-200'}`}>
+        <div className={`flex-1 rounded-xl border overflow-hidden ${dark ? 'border-zinc-800' : 'border-zinc-400'}`}>
           <TopologyGraph tasks={filtered} dark={dark} onSelectTask={setSelectedTask} />
         </div>
       ) : (
@@ -673,7 +675,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
                         setDragOverCol(null);
                       }}
                       onClick={() => setSelectedTask(task)}
-                      className={`w-full text-left rounded-xl border p-3 cursor-pointer hover:border-zinc-600 transition-all duration-200 hover:translate-x-[2px] hover:translate-y-[2px] hover:shadow-none motion-reduce:transition-none motion-reduce:hover:translate-x-0 motion-reduce:hover:translate-y-0 ${t.card} ${
+                      className={`w-full text-left rounded-xl border p-3 cursor-pointer hover:border-zinc-600 transition-colors duration-200 ${t.card} ${
                         subAllDone
                           ? dark ? 'border-emerald-800/60' : 'border-emerald-300/70'
                           : ''
@@ -696,9 +698,9 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
 
                       {/* ── Sub-task Roll-Up Indicator ──────────────────── */}
                       {subTotal > 0 && (
-                        <div className={`mt-2.5 pt-2 border-t ${dark ? 'border-zinc-800/60' : 'border-zinc-100'}`}>
+                        <div className={`mt-2.5 pt-2 border-t ${dark ? 'border-zinc-800/60' : 'border-zinc-300'}`}>
                           {/* Progress bar track */}
-                          <div className={`w-full h-1 rounded-full mb-1.5 ${dark ? 'bg-zinc-800' : 'bg-zinc-100'}`}>
+                          <div className={`w-full h-1 rounded-full mb-1.5 ${dark ? 'bg-zinc-800' : 'bg-zinc-300'}`}>
                             <div
                               className={`h-full rounded-full transition-all duration-500 ${subAllDone ? 'bg-emerald-500' : 'bg-indigo-500/70'}`}
                               style={{ width: `${subPct}%` }}
@@ -741,7 +743,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
 
       {showNewTask && (
         <div className={`fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 transition-opacity duration-150 ${newTaskEntered ? 'opacity-100' : 'opacity-0'}`}>
-          <div className={`w-full max-w-md rounded-2xl border p-6 ${dark ? 'bg-bgPanel border-zinc-800' : 'bg-white border-zinc-200'}`}>
+          <div className={`w-full max-w-md rounded-2xl border p-6 ${dark ? 'bg-bgPanel border-zinc-800' : 'bg-bgOffWhite border-zinc-400'}`}>
             <div className="mb-5">
               <h2 className={`text-xl font-bold ${t.text}`}>Draft New Task</h2>
             </div>

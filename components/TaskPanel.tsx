@@ -63,8 +63,8 @@ function deriveMentionedUserIds(body: string, candidates: User[]): string[] {
 }
 
 export default function TaskPanel({ task, currentUser, dark, showDelete, onClose, onUpdate, onDelete, onAddAuditEntry }: TaskPanelProps) {
-  const panel = dark ? 'bg-bgPanel border-zinc-800' : 'bg-white border-zinc-200';
-  const input = dark ? 'bg-bgInput border-zinc-800 text-white' : 'bg-zinc-50 border-zinc-200 text-zinc-900';
+  const panel = dark ? 'bg-bgPanel border-zinc-800' : 'bg-bgOffWhite border-zinc-400';
+  const input = dark ? 'bg-bgInput border-zinc-800 text-white' : 'bg-zinc-300 border-zinc-400 text-zinc-900';
   const label = dark ? 'text-zinc-400' : 'text-zinc-600';
 
   // normalizeTask() guarantees a crash-proof default: any task with a
@@ -99,11 +99,18 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
   const [mentionStartIndex, setMentionStartIndex] = useState<number | null>(null);
 
-  // Silo-scoped candidate pool — the ONLY source for both the popover list
-  // and what counts as a real mention on submit. Never widened client-side.
+  // Task 5 — silo-scoped mention candidate pool: filtered by the current
+  // user's own department (not the task's), so the rule reads directly as
+  // "staff only see colleagues in their own department" rather than relying
+  // on the (currently-always-true, but indirect) invariant that a non-exec
+  // user's visible tasks always belong to their own department anyway.
+  // Executives still get every user, since selectAssignableUsers() already
+  // returns the full roster for Tier 1 regardless of which department is
+  // passed in. The ONLY source for both the popover list and what counts
+  // as a real mention on submit — never widened client-side.
   const assignableUsers = useMemo(
-    () => selectAssignableUsers(currentUser, draftTask.department).filter(u => u.id !== currentUser.id),
-    [currentUser, draftTask.department]
+    () => selectAssignableUsers(currentUser, currentUser.department).filter(u => u.id !== currentUser.id),
+    [currentUser]
   );
 
   const mentionCandidates = useMemo(() => {
@@ -264,7 +271,7 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
           />
 
           {/* ── Tab strip ──────────────────────────────────────────────────── */}
-          <div className={`flex items-center gap-1 mb-5 border-b ${dark ? 'border-zinc-800' : 'border-zinc-200'}`}>
+          <div className={`flex items-center gap-1 mb-5 border-b ${dark ? 'border-zinc-800' : 'border-zinc-400'}`}>
             {TABS.map(tabDef => (
               <button
                 key={tabDef.key}
@@ -272,7 +279,7 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
                 onClick={() => setActiveTab(tabDef.key)}
                 className={`flex items-center gap-1.5 px-3 py-2 text-xs font-semibold uppercase tracking-wide border-b-2 -mb-px transition-colors duration-150 ${
                   activeTab === tabDef.key
-                    ? `border-white ${dark ? 'text-white' : 'text-zinc-900'}`
+                    ? `${dark ? 'border-white text-white' : 'border-zinc-900 text-zinc-900'}`
                     : `border-transparent ${label} ${dark ? 'hover:text-zinc-300' : 'hover:text-zinc-900'}`
                 }`}
               >
@@ -296,8 +303,8 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
                           onClick={() => updateDraft({ status: s.key })}
                           className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold transition-colors duration-150 ${
                             draftTask.status === s.key
-                              ? 'bg-white text-black'
-                              : dark ? 'bg-zinc-800 text-zinc-400 hover:text-zinc-200' : 'bg-zinc-100 text-zinc-600'
+                              ? (dark ? 'bg-white text-black' : 'bg-zinc-900 text-white')
+                              : dark ? 'bg-zinc-800 text-zinc-400 hover:text-zinc-200' : 'bg-zinc-300 text-zinc-700'
                           }`}
                         >
                           <s.icon size={12} />
@@ -395,7 +402,9 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
 
               <button
                 onClick={handleSave}
-                className="mt-8 w-full rounded-xl bg-white text-black font-bold py-2.5 text-sm hover:bg-zinc-200 transition-colors duration-150 uppercase tracking-wide"
+                className={`mt-8 w-full rounded-xl font-bold py-2.5 text-sm transition-colors duration-150 uppercase tracking-wide ${
+                  dark ? 'bg-white text-black hover:bg-zinc-200' : 'bg-zinc-900 text-white hover:bg-zinc-800'
+                }`}
               >
                 Save Changes
               </button>
@@ -416,7 +425,7 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
                         href={att.asset.url || '#'}
                         target={att.asset.url ? '_blank' : undefined}
                         rel={att.asset.url ? 'noopener noreferrer' : undefined}
-                        className={`flex items-center gap-3 rounded-xl border p-3 transition-colors duration-150 ${dark ? 'border-zinc-800 hover:border-zinc-600' : 'border-zinc-200 hover:border-zinc-400'}`}
+                        className={`flex items-center gap-3 rounded-xl border p-3 transition-colors duration-150 ${dark ? 'border-zinc-800 hover:border-zinc-600' : 'border-zinc-400 hover:border-zinc-600'}`}
                       >
                         <Icon size={16} className={label} />
                         <div className="min-w-0 flex-1">
@@ -466,7 +475,7 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
                   [...(draftTask.comments ?? [])].reverse().map(c => {
                     const author = USERS.find(u => u.id === c.authorId);
                     return (
-                      <div key={c.id} className={`rounded-xl border p-3 ${dark ? 'border-zinc-800 bg-bgSurface' : 'border-zinc-200 bg-zinc-50'}`}>
+                      <div key={c.id} className={`rounded-xl border p-3 ${dark ? 'border-zinc-800 bg-bgSurface' : 'border-zinc-400 bg-zinc-300'}`}>
                         <div className="flex items-center justify-between mb-1 gap-2">
                           <span className={`text-xs font-semibold truncate ${dark ? 'text-white' : 'text-zinc-900'}`}>{author?.name ?? 'Unknown'}</span>
                           <span className={`text-[10px] font-mono shrink-0 ${label}`}>
@@ -497,8 +506,8 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
                 />
 
                 <div
-                  className={`absolute z-10 bottom-full mb-1 w-56 overflow-hidden border shadow-lg transition-all duration-200 ease-in-out ${
-                    dark ? 'bg-zinc-950 border-zinc-800' : 'bg-white border-zinc-200'
+                  className={`absolute z-10 bottom-full mb-1 w-56 overflow-hidden border transition-all duration-200 ease-in-out ${
+                    dark ? 'bg-zinc-950 border-zinc-800' : 'bg-bgOffWhite border-zinc-400'
                   } ${mentionOpen ? 'max-h-40 opacity-100 pointer-events-auto' : 'max-h-0 opacity-0 pointer-events-none border-transparent'}`}
                 >
                   {mentionCandidates.map(u => (
@@ -507,7 +516,7 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
                       type="button"
                       onMouseDown={e => e.preventDefault()}
                       onClick={() => selectMention(u)}
-                      className={`flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs transition-colors duration-150 ${dark ? 'hover:bg-zinc-900 text-zinc-200' : 'hover:bg-zinc-100 text-zinc-800'}`}
+                      className={`flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs transition-colors duration-150 ${dark ? 'hover:bg-zinc-900 text-zinc-200' : 'hover:bg-zinc-300 text-zinc-800'}`}
                     >
                       <span className="font-semibold">{u.name}</span>
                       <span className={`text-[10px] ${label}`}>{u.role}</span>
@@ -518,7 +527,9 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
                 <button
                   type="submit"
                   disabled={!commentDraft.trim()}
-                  className="mt-2 w-full rounded-xl bg-white text-black font-bold py-2 text-sm hover:bg-zinc-200 transition-colors duration-150 uppercase tracking-wide disabled:opacity-40 disabled:cursor-not-allowed"
+                  className={`mt-2 w-full rounded-xl font-bold py-2 text-sm transition-colors duration-150 uppercase tracking-wide disabled:opacity-40 disabled:cursor-not-allowed ${
+                    dark ? 'bg-white text-black hover:bg-zinc-200' : 'bg-zinc-900 text-white hover:bg-zinc-800'
+                  }`}
                 >
                   Post Comment
                 </button>

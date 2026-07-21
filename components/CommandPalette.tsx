@@ -100,10 +100,10 @@ export default function CommandPalette({ currentUser, dark, onNavigate }: Comman
   // consistent with), so unlike prior tasks that asked for this same
   // brutalist doctrine as a retroactive reskin of already-soft components,
   // there's no established look here to contradict — implemented literally.
-  const panelBg = dark ? 'bg-black border-zinc-500' : 'bg-white border-zinc-900';
+  const panelBg = dark ? 'bg-black border-zinc-500' : 'bg-bgOffWhite border-zinc-900';
   const textColor = dark ? 'text-white' : 'text-zinc-900';
   const subColor = 'text-zinc-500';
-  const rowHover = dark ? 'hover:bg-zinc-900' : 'hover:bg-zinc-100';
+  const rowHover = dark ? 'hover:bg-zinc-900' : 'hover:bg-zinc-300';
   const rowBorder = dark ? 'border-zinc-800' : 'border-zinc-300';
 
   return (

@@ -88,12 +88,16 @@ export default function Sidebar({
   );
 
   const t = {
-    bg: dark ? 'bg-bgSidebar border-zinc-800' : 'bg-bgOffWhite border-zinc-200',
+    bg: dark ? 'bg-bgSidebar border-zinc-800' : 'bg-bgOffWhite border-zinc-400',
     text: dark ? 'text-zinc-300' : 'text-zinc-600',
-    active: dark ? 'bg-zinc-800 text-white' : 'bg-zinc-200 text-zinc-900',
-    hover: dark ? 'hover:bg-zinc-800/60' : 'hover:bg-zinc-100',
+    // Industrial concrete swap: bg-zinc-200 sat almost flush against the old
+    // near-white bgOffWhite, but now that bgOffWhite IS a zinc-200-family
+    // concrete tone, the active nav item needs a darker fill (zinc-400) to
+    // stay visible against its own sidebar background.
+    active: dark ? 'bg-zinc-800 text-white' : 'bg-zinc-400 text-zinc-900',
+    hover: dark ? 'hover:bg-zinc-800/60' : 'hover:bg-zinc-300',
     sub: dark ? 'text-zinc-500' : 'text-zinc-600',
-    profile: dark ? 'border-zinc-800' : 'border-zinc-200',
+    profile: dark ? 'border-zinc-800' : 'border-zinc-400',
   };
 
   return (

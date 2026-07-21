@@ -128,7 +128,13 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [] }: Exe
 
   const STATUS_OPTIONS: ComplianceStatus[] = ['UPCOMING', 'DUE SOON', 'COMPLIANT', 'OVERDUE'];
   const STAGE_OPTIONS: ClientStage[] = ['NEGOTIATION', 'PENDING', 'CLOSED'];
-  const CLEARANCE_OPTIONS = ['Tier 1 — Executive', 'Tier 2 — Software', 'Tier 2 — Design', 'Tier 2 — Data', 'Tier 2 — Comms & PR'];
+  // 'Tier 2 — Department Head' consolidates the old per-department Tier 2
+  // labels (Software/Design/Data) per Task 4's tier correction — Rodney,
+  // Kenneth, and Kelvin's actual USERS.tier values now use this string, so
+  // this dropdown needs a matching option or their Access Control row would
+  // silently mismatch (React falls back to the first <option> visually
+  // while the underlying state still holds the correct-but-unlisted value).
+  const CLEARANCE_OPTIONS = ['Tier 1 — Executive', 'Tier 2 — Department Head', 'Tier 2 — Comms & PR'];
   const VAULT_ACCESS_OPTIONS: VaultAccessStatus[] = ['GRANTED', 'DENIED'];
 
   const initialComplianceRecords: ComplianceRecord[] = [
@@ -171,6 +177,20 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [] }: Exe
   const [draftExecTitle, setDraftExecTitle] = useState('');
   const [draftExecDueDate, setDraftExecDueDate] = useState('');
   const [draftExecAssignee, setDraftExecAssignee] = useState('u-dylan');
+  const [draggedExecTaskId, setDraggedExecTaskId] = useState<string | null>(null);
+  const [dragOverExecCol, setDragOverExecCol] = useState<TaskStatus | null>(null);
+
+  // Task 1 — same optimistic drag-and-drop pattern as MissionBoard.tsx:
+  // setExecTasks is this app's only source of truth for these tasks (no
+  // network round-trip to reconcile with), so writing the new status here
+  // directly is already the instant, zero-lag update.
+  const handleDropOnExecColumn = (newStatus: TaskStatus) => {
+    if (draggedExecTaskId) {
+      setExecTasks(prev => prev.map(tk => tk.id === draggedExecTaskId ? { ...tk, status: newStatus } : tk));
+    }
+    setDraggedExecTaskId(null);
+    setDragOverExecCol(null);
+  };
 
   const handleNewExecTask = (e: React.FormEvent) => {
     e.preventDefault();
@@ -249,17 +269,17 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [] }: Exe
   };
 
   const t = {
-    bg: dark ? 'bg-bgApp text-zinc-300' : 'bg-zinc-50 text-zinc-600',
-    card: dark ? 'bg-bgPanel border-zinc-800' : 'bg-white border-zinc-200',
+    bg: dark ? 'bg-bgApp text-zinc-300' : 'bg-bgOffWhite text-zinc-600',
+    card: dark ? 'bg-bgPanel border-zinc-800' : 'bg-bgOffWhite border-zinc-400',
     text: dark ? 'text-white' : 'text-zinc-900',
     sub: dark ? 'text-zinc-500' : 'text-zinc-400',
-    input: dark ? 'bg-bgInput border-zinc-800 text-white' : 'bg-zinc-50 border-zinc-200 text-zinc-900',
-    row: dark ? 'border-zinc-800' : 'border-zinc-200',
+    input: dark ? 'bg-bgInput border-zinc-800 text-white' : 'bg-zinc-300 border-zinc-400 text-zinc-900',
+    row: dark ? 'border-zinc-800' : 'border-zinc-400',
     tab: dark ? 'text-zinc-500 hover:text-zinc-300' : 'text-zinc-400 hover:text-zinc-700',
     tabActive: dark ? 'text-white border-white' : 'text-zinc-900 border-zinc-900',
     badge: dark ? 'border-zinc-700 text-zinc-500' : 'border-zinc-300 text-zinc-500',
     badgeActive: dark ? 'bg-white text-black' : 'bg-zinc-900 text-white',
-    banner: dark ? 'bg-bgPanel border-zinc-800' : 'bg-white border-zinc-200',
+    banner: dark ? 'bg-bgPanel border-zinc-800' : 'bg-bgOffWhite border-zinc-400',
   };
 
   // L1 RBAC Enforcement — placed after every hook above has run
@@ -585,7 +605,15 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [] }: Exe
             {STATUSES.map(col => {
               const columnTasks = filteredExecTasks.filter(tk => tk.status === col.key);
               return (
-                <section key={col.key} className="flex-1 min-w-[220px] flex flex-col">
+                <section
+                  key={col.key}
+                  onDragOver={e => { e.preventDefault(); setDragOverExecCol(col.key); }}
+                  onDragLeave={() => setDragOverExecCol(prev => (prev === col.key ? null : prev))}
+                  onDrop={e => { e.preventDefault(); handleDropOnExecColumn(col.key); }}
+                  className={`flex-1 min-w-[220px] flex flex-col rounded-xl transition-colors duration-150 ${
+                    dragOverExecCol === col.key ? (dark ? 'bg-zinc-900/40' : 'bg-zinc-100/70') : ''
+                  }`}
+                >
                   <header className="flex items-center justify-between mb-3 px-1">
                     <div className="flex items-center gap-2">
                       <col.icon size={14} className={t.sub} />
@@ -604,11 +632,23 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [] }: Exe
                   <div className="grid gap-2">
                     {columnTasks.map(task => {
                       const assignee = USERS.find(u => u.id === task.assigneeId);
+                      const isDragging = draggedExecTaskId === task.id;
                       return (
                         <button
                           key={task.id}
+                          draggable
+                          onDragStart={e => {
+                            e.dataTransfer.effectAllowed = 'move';
+                            setDraggedExecTaskId(task.id);
+                          }}
+                          onDragEnd={() => {
+                            setDraggedExecTaskId(null);
+                            setDragOverExecCol(null);
+                          }}
                           onClick={() => setSelectedExecTask(task)}
-                          className={`w-full text-left rounded-xl border p-3 shadow-sm transition-all hover:shadow-md cursor-pointer hover:border-zinc-600 ${t.card}`}
+                          className={`w-full text-left rounded-xl border p-3 transition-colors cursor-pointer hover:border-zinc-600 ${t.card} ${
+                            isDragging ? 'opacity-50 border-dashed border-2 border-zinc-500' : ''
+                          }`}
                         >
                           <div className="flex items-center justify-between mb-2">
                             <span className={`font-mono text-[11px] ${t.sub}`}>{task.id}</span>
@@ -645,7 +685,7 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [] }: Exe
       {/* Executive Ops New Task Modal */}
       {showNewExecTask && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className={`w-full max-w-md rounded-2xl border p-6 ${dark ? 'bg-bgPanel border-zinc-800' : 'bg-white border-zinc-200'}`}>
+          <div className={`w-full max-w-md rounded-2xl border p-6 ${dark ? 'bg-bgPanel border-zinc-800' : 'bg-bgOffWhite border-zinc-400'}`}>
             <div className="mb-5">
               <h2 className={`text-xl font-bold ${t.text}`}>New Executive Task</h2>
               <p className={`text-xs ${t.sub}`}>Duke and Dylan only</p>
@@ -691,7 +731,7 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [] }: Exe
                     setDraftExecDueDate('');
                     setDraftExecAssignee('u-dylan');
                   }}
-                  className={`rounded-2xl border px-5 py-3 text-sm transition-colors ${dark ? 'border-zinc-600 text-zinc-300 hover:bg-zinc-800/80' : 'border-zinc-300 text-zinc-700 hover:bg-zinc-100'}`}
+                  className={`rounded-2xl border px-5 py-3 text-sm transition-colors ${dark ? 'border-zinc-600 text-zinc-300 hover:bg-zinc-800/80' : 'border-zinc-400 text-zinc-700 hover:bg-zinc-300'}`}
                 >
                   Cancel
                 </button>

@@ -161,6 +161,12 @@ export default function DepartmentOps({ currentUser, tasks, dark, onAddTask, onU
   // Keep track of which parent tasks are expanded
   const [expandedParentIds, setExpandedParentIds] = useState<Record<string, boolean>>({});
 
+  // Task 3 — custom delete confirmation, replacing window.confirm. There is
+  // no shared <DeleteModal /> component anywhere in this codebase (checked
+  // before writing this); TaskPanel.tsx's own inline "Delete Task?" modal
+  // is the real existing pattern, replicated here for visual consistency.
+  const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
+
   const toggleParentExpand = (parentId: string) => {
     setExpandedParentIds(prev => ({
       ...prev,
@@ -350,11 +356,7 @@ export default function DepartmentOps({ currentUser, tasks, dark, onAddTask, onU
                                   {!exec && currentUser.tier.includes('Tier 2') && (
                                     <button
                                       type="button"
-                                      onClick={() => {
-                                        if (window.confirm("Are you sure you want to delete this sub-task?")) {
-                                          onDeleteTask?.(child.id);
-                                        }
-                                      }}
+                                      onClick={() => setPendingDeleteId(child.id)}
                                       className="text-zinc-500 hover:text-red-400 p-0.5 rounded transition-colors hidden group-hover:block"
                                       aria-label="Delete sub-task"
                                     >
@@ -469,6 +471,44 @@ export default function DepartmentOps({ currentUser, tasks, dark, onAddTask, onU
           )}
         </div>
       </div>
+
+      {/* Custom delete confirmation — replaces window.confirm (Task 3),
+          styled to match TaskPanel.tsx's existing "Delete Task?" modal. */}
+      {pendingDeleteId && (
+        <div
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setPendingDeleteId(null)}
+        >
+          <div
+            className={`rounded-2xl border p-6 w-full max-w-sm ${dark ? 'bg-[#121212] border-zinc-800' : 'bg-white border-zinc-200'}`}
+            onClick={e => e.stopPropagation()}
+          >
+            <h2 className={`text-lg font-bold mb-2 ${dark ? 'text-white' : 'text-zinc-900'}`}>Delete Sub-Task?</h2>
+            <p className={`text-sm mb-6 ${t.textSub}`}>
+              Are you sure you want to delete this sub-task? This action cannot be undone.
+            </p>
+            <div className="flex gap-3 justify-end">
+              <button
+                onClick={() => setPendingDeleteId(null)}
+                className={`rounded-xl px-4 py-2.5 text-sm font-semibold transition-colors ${
+                  dark ? 'bg-zinc-800 text-white hover:bg-zinc-700' : 'bg-zinc-100 text-black hover:bg-zinc-200'
+                }`}
+              >
+                Cancel
+              </button>
+              <button
+                onClick={() => {
+                  onDeleteTask?.(pendingDeleteId);
+                  setPendingDeleteId(null);
+                }}
+                className="rounded-xl px-4 py-2.5 text-sm font-semibold bg-red-500 text-white hover:bg-red-600 transition-colors"
+              >
+                Delete
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
