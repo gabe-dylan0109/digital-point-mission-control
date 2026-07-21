@@ -100,20 +100,21 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
   const [mentionStartIndex, setMentionStartIndex] = useState<number | null>(null);
 
-  // Mention candidate pool scoped to the task's own department
-  // (user.department === draftTask.department), not currentUser.department —
-  // for a Tier 2/3 user these are always identical (selectVisibleTasks
-  // already confines their visible tasks to their own department), but
-  // scoping by the task itself is what actually generalizes correctly if an
-  // executive ever opens a task belonging to a department other than their
-  // own. Executives still get every user regardless, since
-  // selectAssignableUsers() returns the full roster for Tier 1 no matter
-  // which department is passed in. The ONLY source for both the popover
-  // list and what counts as a real mention on submit — never widened
+  // Mention candidate pool — strict department silo, no Tier 1 bypass.
+  // This intentionally does NOT call selectAssignableUsers(): that helper
+  // returns the full USERS roster for executives (correct for reassigning a
+  // task, where Tier 1 legitimately needs cross-department reach), but
+  // comment mentions are a stricter, department-only channel — an
+  // executive commenting on a Software task must only ever see Software
+  // personnel, never the whole company directory. Department match is
+  // against draftTask.department (the live-edited value), not the original
+  // task prop, so the pool updates immediately if the department field is
+  // changed before commenting. The ONLY source for both the popover list
+  // and what counts as a real mention on submit — never widened
   // client-side.
   const assignableUsers = useMemo(
-    () => selectAssignableUsers(currentUser, draftTask.department).filter(u => u.id !== currentUser.id),
-    [currentUser, draftTask.department]
+    () => USERS.filter(u => u.department === draftTask.department && u.id !== currentUser.id),
+    [draftTask.department, currentUser.id]
   );
 
   const mentionCandidates = useMemo(() => {
