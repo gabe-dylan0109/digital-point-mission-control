@@ -71,9 +71,9 @@ export default function Sidebar({
   // MissionBoard listens for once it's mounted/visible — MissionBoard is a
   // sibling of Sidebar under app/page.tsx, with no direct prop path between
   // them for this.
-  const handleOpenTaskNotification = (taskId: string) => {
+  const handleOpenTaskNotification = (taskId: string, initialTab?: 'details' | 'files' | 'comments') => {
     setCurrentView('board');
-    window.dispatchEvent(new CustomEvent('dp:open-task', { detail: taskId }));
+    window.dispatchEvent(new CustomEvent('dp:open-task', { detail: { taskId, initialTab } }));
   };
 
   const isTier3 = currentUser.tier.includes('Tier 3');

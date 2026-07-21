@@ -9,8 +9,8 @@ interface NotificationsPanelProps {
   readIds: string[];
   onMarkAsRead: (id: string) => void;
   onMarkAllAsRead: () => void;
-  /** Task 4 — deep-link a task-related notification to the Mission Board + Task Drawer. */
-  onOpenTask: (taskId: string) => void;
+  /** Deep-link a task-related notification to the Mission Board + Task Drawer, optionally landing on a specific tab (e.g. Comments for a mention). */
+  onOpenTask: (taskId: string, initialTab?: 'details' | 'files' | 'comments') => void;
   dark: boolean;
   onClose: () => void;
 }
@@ -69,12 +69,16 @@ export default function NotificationsPanel({
                 key={item.id}
                 onClick={() => {
                   if (!isRead) onMarkAsRead(item.id);
-                  // Task 4 — deep-link only entries that actually reference a
-                  // task (security/ACCESS_DENIED entries never carry a
-                  // taskId, so they naturally keep the old mark-as-read-only
-                  // behavior below).
+                  // Deep-link any entry that carries a taskId. MENTION and
+                  // COMMENT_ADDED land straight on the Comments tab — the
+                  // whole point of clicking one is to read/reply to the
+                  // comment, not re-find it after landing on Details.
+                  // ACCESS_DENIED (and everything else) opens on the
+                  // default Details tab for a quick inspection of the task
+                  // that was the target of the breach.
                   if (item.taskId) {
-                    onOpenTask(item.taskId);
+                    const initialTab = (item.type === 'MENTION' || item.type === 'COMMENT_ADDED') ? 'comments' : undefined;
+                    onOpenTask(item.taskId, initialTab);
                     onClose();
                   }
                 }}

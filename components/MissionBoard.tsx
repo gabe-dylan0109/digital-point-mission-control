@@ -96,6 +96,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
   const [searchFocused, setSearchFocused] = useState(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const [selectedTask, setSelectedTask] = useState<Task | null>(null);
+  const [selectedTaskInitialTab, setSelectedTaskInitialTab] = useState<'details' | 'files' | 'comments' | undefined>(undefined);
   const [filters, setFilters] = useState<TaskFilterState>(EMPTY_TASK_FILTERS);
   const [showMobileFilters, setShowMobileFilters] = useState(false);
   const [draggedTaskId, setDraggedTaskId] = useState<string | null>(null);
@@ -177,9 +178,12 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
   // sub-task id will find nothing and silently no-op for those tiers.
   useEffect(() => {
     function handleOpenTask(e: Event) {
-      const taskId = (e as CustomEvent<string>).detail;
+      const { taskId, initialTab } = (e as CustomEvent<{ taskId: string; initialTab?: 'details' | 'files' | 'comments' }>).detail;
       const target = visibleTasks.find(tk => tk.id === taskId);
-      if (target) setSelectedTask(target);
+      if (target) {
+        setSelectedTask(target);
+        setSelectedTaskInitialTab(initialTab);
+      }
     }
     window.addEventListener('dp:open-task', handleOpenTask);
     return () => window.removeEventListener('dp:open-task', handleOpenTask);
@@ -366,6 +370,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
                   onMouseDown={e => e.preventDefault()}
                   onClick={() => {
                     setSelectedTask(result);
+                    setSelectedTaskInitialTab(undefined);
                     setSearch('');
                     searchInputRef.current?.blur();
                   }}
@@ -680,7 +685,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
                         setDraggedTaskId(null);
                         setDragOverCol(null);
                       }}
-                      onClick={() => setSelectedTask(task)}
+                      onClick={() => { setSelectedTask(task); setSelectedTaskInitialTab(undefined); }}
                       className={`w-full text-left rounded-xl border p-3 cursor-pointer hover:border-zinc-600 transition-colors duration-200 ${t.card} ${
                         subAllDone
                           ? dark ? 'border-emerald-800/60' : 'border-emerald-300/70'
@@ -736,10 +741,16 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
 
       {selectedTask && (
         <TaskPanel
+          // Forces a clean remount per task id, so initialTab (and the
+          // drawer's other per-task local state) never bleeds over from
+          // whatever task was previously open — needed for notification
+          // deep-links to reliably land on the requested tab.
+          key={selectedTask.id}
           task={selectedTask}
           currentUser={currentUser}
           dark={dark}
           showDelete={exec}
+          initialTab={selectedTaskInitialTab}
           onClose={() => setSelectedTask(null)}
           onUpdate={handleUpdate}
           onDelete={handleDelete}

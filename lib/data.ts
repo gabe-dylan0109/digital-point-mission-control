@@ -769,18 +769,21 @@ export const AUDIT_LOG: AuditLogEntry[] = [
   {
     id: 'log-2',
     type: 'ACCESS_DENIED',
+    taskId: 'EX-001',
     message: 'Unauthorized mutation attempt on task EX-001 by Rodney (Tier 2)',
     timestamp: '2026-07-17T14:32:00Z', // within 7 days
   },
   {
     id: 'log-3',
     type: 'ACCESS_DENIED',
+    taskId: 'EX-002',
     message: 'Unauthorized deletion attempt on task EX-002 by Nadia (Tier 2)',
     timestamp: '2026-07-18T09:15:00Z', // within 7 days
   },
   {
     id: 'log-4',
     type: 'ACCESS_DENIED',
+    taskId: 'DP-005',
     message: 'Attempted department edit on task DP-005 by Kenneth (Tier 2)',
     timestamp: '2026-07-10T11:00:00Z', // older than 7 days
   },

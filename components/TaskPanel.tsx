@@ -41,6 +41,8 @@ interface TaskPanelProps {
   onDelete?: (id: string) => void;
   /** Optional — only the Mission Board wires this up. Other TaskPanel hosts (Executive Vault, Timeline) still work; mentions there just won't reach the notification feed. */
   onAddAuditEntry?: (entry: AuditLogEntry) => void;
+  /** Optional deep-link target tab, e.g. a MENTION/COMMENT_ADDED notification opening straight to Comments. Defaults to 'details' when omitted. */
+  initialTab?: 'details' | 'files' | 'comments';
 }
 
 /** Escapes regex metacharacters so a user's display name can be used safely inside a RegExp. */
@@ -63,7 +65,7 @@ function deriveMentionedUserIds(body: string, candidates: User[]): string[] {
   return found;
 }
 
-export default function TaskPanel({ task, currentUser, dark, showDelete, onClose, onUpdate, onDelete, onAddAuditEntry }: TaskPanelProps) {
+export default function TaskPanel({ task, currentUser, dark, showDelete, onClose, onUpdate, onDelete, onAddAuditEntry, initialTab }: TaskPanelProps) {
   const panel = dark ? 'bg-bgPanel border-zinc-800' : 'bg-bgOffWhite border-zinc-400';
   const input = dark ? 'bg-bgInput border-zinc-800 text-white' : 'bg-zinc-300 border-zinc-400 text-zinc-900';
   const label = dark ? 'text-zinc-400' : 'text-zinc-600';
@@ -72,7 +74,7 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
   // missing/unknown department is coerced to 'Unassigned' + unmapped: true.
   const [draftTask, setDraftTask] = useState<Task>(() => normalizeTask(task));
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
-  const [activeTab, setActiveTab] = useState<'details' | 'files' | 'comments'>('details');
+  const [activeTab, setActiveTab] = useState<'details' | 'files' | 'comments'>(initialTab ?? 'details');
 
   // Drawer slide-in / backdrop fade-in — starts in the "hidden" position on
   // mount, then flips to "entered" one frame later so the Tailwind
