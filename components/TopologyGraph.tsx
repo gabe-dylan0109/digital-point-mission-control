@@ -307,17 +307,26 @@ export default function TopologyGraph({ tasks, onSelectTask }: TopologyGraphProp
   };
 
   return (
-    <Canvas camera={{ position: [0, 3, 9], fov: 50 }}>
-      {/* Pitch-black cosmic void */}
-      <color attach="background" args={['#000000']} />
+    // TopologyGraph previously returned <Canvas> as its own root with no
+    // wrapper — the directive assumed one already existed. This outer div
+    // is `relative` so the absolutely-positioned gradient layer below
+    // resolves against IT, not whatever positioned ancestor happens to sit
+    // further up the tree (MissionBoard's own wrapper around this
+    // component has no `position` set, and that file is out of scope here).
+    <div className="relative w-full h-full">
+      <div className="absolute inset-0 w-full h-full bg-[radial-gradient(circle_at_center,_var(--tw-gradient-stops))] from-slate-900 via-[#050505] to-black" />
+      {/* gl alpha:true — required for the transparent scene (background
+          <color> removed below) to actually clear to transparent instead of
+          an opaque default, so the CSS gradient above shows through. */}
+      <Canvas className="absolute inset-0" camera={{ position: [0, 3, 9], fov: 50 }} gl={{ alpha: true }}>
       {/* Environmental fog for holographic depth. <Canvas> itself has no
           `fog` prop — declaring it as a scene child (attach="fog") is the
-          idiomatic R3F way to set scene.fog, same pattern as the `<color
-          attach="background">` above. Tuned to this scene's actual scale
-          (department ring radius 4, cluster radius 1.2, camera ~9-10 units
-          out) rather than the far larger 10-50 range that fits a bigger
-          scene: near=8 keeps close nodes fully clear, far=32 fades the
-          furthest ones into the black background without erasing them. */}
+          idiomatic R3F way to set scene.fog. Tuned to this scene's actual
+          scale (department ring radius 4, cluster radius 1.2, camera ~9-10
+          units out) rather than the far larger 10-50 range that fits a
+          bigger scene: near=8 keeps close nodes fully clear, far=32 fades
+          the furthest ones toward the gradient background without
+          erasing them. */}
       <fog attach="fog" args={['#050505', 8, 32]} />
       {/* Subtle procedural starfield for atmospheric depth — drei's built-in
           Stars, not a hand-rolled shader, to stay dependency-free. */}
@@ -346,6 +355,7 @@ export default function TopologyGraph({ tasks, onSelectTask }: TopologyGraphProp
       <EffectComposer>
         <Bloom luminanceThreshold={0.15} luminanceSmoothing={0.9} intensity={1.4} mipmapBlur />
       </EffectComposer>
-    </Canvas>
+      </Canvas>
+    </div>
   );
 }
