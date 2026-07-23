@@ -6,6 +6,18 @@ import { OrbitControls, Text, Line, Stars } from '@react-three/drei';
 import { EffectComposer, Bloom } from '@react-three/postprocessing';
 import * as THREE from 'three';
 import type { Task, TaskStatus } from '../lib/types';
+import { OrbPoints, type OrbState } from './DynamicOrb';
+
+// Maps each task's lifecycle status to a DynamicOrb visual state. 'solving'
+// (the highest-energy state) has no task-status equivalent here — reserved
+// for other, non-task callers of DynamicOrb — so only 4 of its 5 states are
+// exercised by this mapping.
+const STATUS_TO_ORB_STATE: Record<TaskStatus, OrbState> = {
+  backlog: 'idle',
+  in_progress: 'working',
+  review: 'thinking',
+  deployed: 'listening',
+};
 
 // Verified live from Google Fonts' CSS2 API (JetBrains Mono, weight 400) —
 // drei's <Text> renders glyphs from an actual font file (troika-three-text),
@@ -28,7 +40,8 @@ type Vec3 = [number, number, number];
 /** task.id -> unix-seconds timestamp the node/edge should keep flashing until. */
 type FlashMap = Map<string, number>;
 
-// Status -> star color mapping.
+// Status -> label text color mapping (unrelated to the orb's own particle
+// color below, which is now data-driven by department instead of status).
 const STATUS_COLOR: Record<TaskStatus, string> = {
   in_progress: '#22d3ee',
   review: '#c026d3',
@@ -36,16 +49,19 @@ const STATUS_COLOR: Record<TaskStatus, string> = {
   backlog: '#93c5fd',
 };
 
-/**
- * `Bloom` reacts to actual rendered luminance, not just a "bright-looking"
- * hex color capped at 1.0 per channel — pushing RGB components above 1 (an
- * HDR-style boost) combined with `toneMapped={false}` on the material is
- * what makes a node read as a blown-out, brilliant star instead of a flat
- * colored ball once the EffectComposer's threshold clips it.
- */
-function hotColor(hex: string, intensity: number): THREE.Color {
-  return new THREE.Color(hex).multiplyScalar(intensity);
-}
+// Department -> orb particle base color. Mirrors the hue families already
+// used per-department elsewhere in the app (USERS' avatar colors: Software
+// cyan, Design purple, Data emerald, Comms & PR rose, Executive Ops indigo)
+// so the constellation stays visually consistent with the rest of the UI.
+// 'unassigned' (normalizeTask()'s crash-proof fallback) gets a neutral grey.
+const DEPARTMENT_COLOR: Record<string, string> = {
+  'Software': '#22d3ee',
+  'Design': '#c084fc',
+  'Data': '#34d399',
+  'Comms & PR': '#fb7185',
+  'Executive Ops': '#818cf8',
+};
+const DEFAULT_DEPARTMENT_COLOR = '#a1a1aa';
 
 /**
  * Deterministic, non-physics layout: cluster tasks by department around a
@@ -81,34 +97,39 @@ function useNodeLayout(tasks: Task[]): Map<string, Vec3> {
 }
 
 /**
- * Stellar node: an unlit, tone-mapping-exempt, HDR-boosted sphere so the
- * EffectComposer's <Bloom> pass reads it as a brilliant star with a glowing
- * halo rather than a flat colored ball. Brightens further on hover and on a
- * recent status-change flash (wall-clock timed, see the diff effect below).
+ * Stellar node: now a DynamicOrb particle sphere (state driven by the
+ * task's own status) instead of a solid bloom-lit mesh. The old status
+ * color mapping (STATUS_COLOR) is superseded by DynamicOrb's own
+ * monochrome/teal state palette, so it's no longer passed in here.
+ *
+ * <points> geometry is a poor raycast target for reliable click/hover (the
+ * hit threshold against a sparse point cloud is finicky), so an invisible
+ * mesh sized to the same radius still carries onClick/onPointerOver/Out —
+ * the orb itself is purely visual. boostRef combines hover + a recent
+ * status-change flash into a single transient intensity value that
+ * DynamicOrb's own useFrame reads each frame; two independent useFrame
+ * loops (this one and OrbPoints') communicating via a plain ref, the same
+ * pattern StarStreak below already uses for flashUntilRef.
  * useFrame lives here, inside a component actually rendered as a <Canvas>
  * child — not in the outer TopologyGraph component itself.
  */
 function Star({
-  task, position, color, flashUntilRef, onSelectTask,
+  task, position, flashUntilRef, onSelectTask,
 }: {
-  task: Task; position: Vec3; color: string; flashUntilRef: React.MutableRefObject<FlashMap>; onSelectTask: (task: Task, position: Vec3) => void;
+  task: Task; position: Vec3; flashUntilRef: React.MutableRefObject<FlashMap>; onSelectTask: (task: Task, position: Vec3) => void;
 }) {
-  const materialRef = useRef<THREE.MeshBasicMaterial>(null);
+  const boostRef = useRef(0);
   const hoverBoost = useRef(0);
-  const phase = useMemo(() => Math.random() * Math.PI * 2, []);
-  const baseColor = useMemo(() => new THREE.Color(color), [color]);
+  const orbState = STATUS_TO_ORB_STATE[task.status];
+  const labelColor = STATUS_COLOR[task.status];
+  const orbColor = DEPARTMENT_COLOR[task.department] ?? DEFAULT_DEPARTMENT_COLOR;
 
-  useFrame(({ clock }) => {
-    const t = clock.getElapsedTime();
+  useFrame(() => {
     const now = performance.now() / 1000;
-
     const flashUntil = flashUntilRef.current.get(task.id) ?? 0;
     const flashRemaining = Math.max(0, flashUntil - now);
-    const flashBoost = flashRemaining > 0 ? (flashRemaining / 1.2) * 2.2 : 0;
-    const twinkle = 1 + Math.sin(t * 1.6 + phase) * 0.06;
-
-    const intensity = 2.2 + flashBoost + hoverBoost.current * 2.5;
-    materialRef.current?.color.copy(baseColor).multiplyScalar(intensity * twinkle);
+    const flashBoost = flashRemaining > 0 ? flashRemaining / 1.2 : 0;
+    boostRef.current = flashBoost + hoverBoost.current;
   });
 
   const handleClick = (e: ThreeEvent<MouseEvent>) => {
@@ -123,16 +144,14 @@ function Star({
         onPointerOver={() => { document.body.style.cursor = 'pointer'; hoverBoost.current = 0.4; }}
         onPointerOut={() => { document.body.style.cursor = 'auto'; hoverBoost.current = 0; }}
       >
-        <sphereGeometry args={[0.34, 24, 24]} />
-        {/* toneMapped=false: this material's output bypasses the renderer's
-            tone-mapping curve entirely, so its HDR (>1) color values reach
-            the Bloom pass at full brilliance instead of being clamped. */}
-        <meshBasicMaterial ref={materialRef} color={hotColor(color, 2.2)} toneMapped={false} />
+        <sphereGeometry args={[0.42, 12, 12]} />
+        <meshBasicMaterial transparent opacity={0} depthWrite={false} />
       </mesh>
+      <OrbPoints state={orbState} baseColor={orbColor} radius={0.34} pointCount={600} boostRef={boostRef} />
       <Text
         position={[0, 0.7, 0]}
         fontSize={0.34}
-        color={color}
+        color={labelColor}
         font={MONO_FONT_URL}
         anchorX="center"
         anchorY="bottom"
@@ -291,6 +310,15 @@ export default function TopologyGraph({ tasks, onSelectTask }: TopologyGraphProp
     <Canvas camera={{ position: [0, 3, 9], fov: 50 }}>
       {/* Pitch-black cosmic void */}
       <color attach="background" args={['#000000']} />
+      {/* Environmental fog for holographic depth. <Canvas> itself has no
+          `fog` prop — declaring it as a scene child (attach="fog") is the
+          idiomatic R3F way to set scene.fog, same pattern as the `<color
+          attach="background">` above. Tuned to this scene's actual scale
+          (department ring radius 4, cluster radius 1.2, camera ~9-10 units
+          out) rather than the far larger 10-50 range that fits a bigger
+          scene: near=8 keeps close nodes fully clear, far=32 fades the
+          furthest ones into the black background without erasing them. */}
+      <fog attach="fog" args={['#050505', 8, 32]} />
       {/* Subtle procedural starfield for atmospheric depth — drei's built-in
           Stars, not a hand-rolled shader, to stay dependency-free. */}
       <Stars radius={80} depth={40} count={2500} factor={3} saturation={0} fade speed={0.4} />
@@ -307,7 +335,6 @@ export default function TopologyGraph({ tasks, onSelectTask }: TopologyGraphProp
             key={task.id}
             task={task}
             position={position}
-            color={STATUS_COLOR[task.status]}
             flashUntilRef={flashUntilRef}
             onSelectTask={handleSelect}
           />
