@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef } from 'react';
 import { Canvas, useFrame, type ThreeEvent } from '@react-three/fiber';
-import { OrbitControls, Text, Line, Stars } from '@react-three/drei';
+import { OrbitControls, Text, Line } from '@react-three/drei';
 import { EffectComposer, Bloom } from '@react-three/postprocessing';
 import * as THREE from 'three';
 import type { Task, TaskStatus } from '../lib/types';
@@ -40,15 +40,6 @@ type Vec3 = [number, number, number];
 /** task.id -> unix-seconds timestamp the node/edge should keep flashing until. */
 type FlashMap = Map<string, number>;
 
-// Status -> label text color mapping (unrelated to the orb's own particle
-// color below, which is now data-driven by department instead of status).
-const STATUS_COLOR: Record<TaskStatus, string> = {
-  in_progress: '#22d3ee',
-  review: '#c026d3',
-  deployed: '#ffd700',
-  backlog: '#93c5fd',
-};
-
 // Department -> orb particle base color. Mirrors the hue families already
 // used per-department elsewhere in the app (USERS' avatar colors: Software
 // cyan, Design purple, Data emerald, Comms & PR rose, Executive Ops indigo)
@@ -63,33 +54,50 @@ const DEPARTMENT_COLOR: Record<string, string> = {
 };
 const DEFAULT_DEPARTMENT_COLOR = '#a1a1aa';
 
+// Orb visual size: parent tasks render at 100% of this; sub-tasks at 50%,
+// so they read as "moons" against their parent's "planet". Purely a visual
+// scale distinction now — positioning below no longer keys off parent/
+// sub-task hierarchy at all, only department.
+const BASE_ORB_RADIUS = 0.34;
+const SUB_TASK_ORB_SCALE = 0.5;
+
+// Strict status -> Z-depth mapping. Depth along the pipeline is dictated
+// exclusively by lifecycle status now — not department, not task/sub-task
+// relationship. Camera sits further along +Z (see the Canvas below), so
+// larger z = closer to camera ("Deployed"), more negative z = deeper into
+// the fog ("Backlog").
+const STATUS_Z: Record<TaskStatus, number> = {
+  backlog: -30,
+  in_progress: -15,
+  review: 0,
+  deployed: 15,
+};
+
+// Bounding box each status's tasks scatter within on X/Y, to prevent
+// overlap without imposing any positional meaning on X/Y themselves —
+// only Z carries pipeline semantics here.
+const SCATTER_X_RANGE = 15; // -> X in [-15, 15]
+const SCATTER_Y_RANGE = 10; // -> Y in [-10, 10]
+
 /**
- * Deterministic, non-physics layout: cluster tasks by department around a
- * ring, then spread each department's tasks in a small circle within its
- * cluster. No force-simulation library is introduced.
+ * "Timeline Flow" layout: every task's Z coordinate is its status's fixed
+ * pipeline depth — a strict, one-dimensional timeline, not a ring or an
+ * orbital hierarchy. X/Y are a bounded random scatter purely to prevent
+ * tasks sharing a status from overlapping; they carry no positional
+ * meaning of their own. Randomized (not a deterministic hash of task id)
+ * per the same literal "scatter" instruction as the prior department-rings
+ * sprint's Y-stagger — re-running this layout (e.g. after the `tasks`
+ * array reference changes) reshuffles X/Y rather than preserving it.
  */
 function useNodeLayout(tasks: Task[]): Map<string, Vec3> {
   return useMemo(() => {
     const positions = new Map<string, Vec3>();
-    const departments = Array.from(new Set(tasks.map(t => t.department)));
-    const deptRadius = 4;
-    const clusterRadius = 1.2;
-    const deptAngleStep = (Math.PI * 2) / Math.max(departments.length, 1);
 
-    departments.forEach((dept, deptIndex) => {
-      const deptTasks = tasks.filter(t => t.department === dept);
-      const deptAngle = deptIndex * deptAngleStep;
-      const cx = Math.cos(deptAngle) * deptRadius;
-      const cz = Math.sin(deptAngle) * deptRadius;
-      const angleStep = (Math.PI * 2) / Math.max(deptTasks.length, 1);
-
-      deptTasks.forEach((task, i) => {
-        const a = i * angleStep;
-        const x = cx + Math.cos(a) * clusterRadius;
-        const z = cz + Math.sin(a) * clusterRadius;
-        const y = ((i % 3) - 1) * 0.6;
-        positions.set(task.id, [x, y, z]);
-      });
+    tasks.forEach(task => {
+      const z = STATUS_Z[task.status];
+      const x = Math.random() * (SCATTER_X_RANGE * 2) - SCATTER_X_RANGE;
+      const y = Math.random() * (SCATTER_Y_RANGE * 2) - SCATTER_Y_RANGE;
+      positions.set(task.id, [x, y, z]);
     });
 
     return positions;
@@ -97,10 +105,11 @@ function useNodeLayout(tasks: Task[]): Map<string, Vec3> {
 }
 
 /**
- * Stellar node: now a DynamicOrb particle sphere (state driven by the
- * task's own status) instead of a solid bloom-lit mesh. The old status
- * color mapping (STATUS_COLOR) is superseded by DynamicOrb's own
- * monochrome/teal state palette, so it's no longer passed in here.
+ * Stellar node: a DynamicOrb particle sphere (state driven by the task's
+ * own status, particle color driven by department) instead of a solid
+ * bloom-lit mesh. The task-id label next to it is a strict neutral
+ * brutalist telemetry tag, deliberately undyed by either status or
+ * department.
  *
  * <points> geometry is a poor raycast target for reliable click/hover (the
  * hit threshold against a sparse point cloud is finicky), so an invisible
@@ -121,8 +130,11 @@ function Star({
   const boostRef = useRef(0);
   const hoverBoost = useRef(0);
   const orbState = STATUS_TO_ORB_STATE[task.status];
-  const labelColor = STATUS_COLOR[task.status];
   const orbColor = DEPARTMENT_COLOR[task.department] ?? DEFAULT_DEPARTMENT_COLOR;
+  // Sub-tasks (moons) render at half the scale of parent tasks (planets) —
+  // same real parentTaskId relationship useNodeLayout() keys its orbits off.
+  const isSubTask = !!task.parentTaskId;
+  const orbRadius = isSubTask ? BASE_ORB_RADIUS * SUB_TASK_ORB_SCALE : BASE_ORB_RADIUS;
 
   useFrame(() => {
     const now = performance.now() / 1000;
@@ -144,14 +156,18 @@ function Star({
         onPointerOver={() => { document.body.style.cursor = 'pointer'; hoverBoost.current = 0.4; }}
         onPointerOut={() => { document.body.style.cursor = 'auto'; hoverBoost.current = 0; }}
       >
-        <sphereGeometry args={[0.42, 12, 12]} />
+        <sphereGeometry args={[0.42 * (orbRadius / BASE_ORB_RADIUS), 12, 12]} />
         <meshBasicMaterial transparent opacity={0} depthWrite={false} />
       </mesh>
-      <OrbPoints state={orbState} baseColor={orbColor} radius={0.34} pointCount={600} boostRef={boostRef} />
+      <OrbPoints state={orbState} baseColor={orbColor} radius={orbRadius} pointCount={isSubTask ? 500 : 600} boostRef={boostRef} />
+      {/* Brutalist telemetry label — strict neutral tone, never a
+          status/department color. Clinical UI overlay, not a glowing
+          indicator. Offset scales down with the orb so it stays
+          proportionate on smaller sub-task "moons". */}
       <Text
-        position={[0, 0.7, 0]}
-        fontSize={0.34}
-        color={labelColor}
+        position={[0, 0.7 * (orbRadius / BASE_ORB_RADIUS), 0]}
+        fontSize={0.26}
+        color="#e5e5e5"
         font={MONO_FONT_URL}
         anchorX="center"
         anchorY="bottom"
@@ -237,6 +253,16 @@ function StarStreak({
  * glide into orbit around whichever star was last clicked, rather than an
  * instant snap-cut. This component is rendered as a direct child of
  * <Canvas> below — never called from the outer TopologyGraph component.
+ *
+ * Navigation-trap fix: focusRef.current previously never cleared itself,
+ * so this useFrame loop fought the user's own OrbitControls input forever
+ * — every frame it kept re-lerping camera.position AND the orbit target
+ * back toward the clicked star, even long after the glide had visually
+ * settled, permanently damping manual zoom/pan. It now releases the lock
+ * itself once the camera arrives (distance-to-target below a small
+ * epsilon), handing full manual control back automatically. Clicking empty
+ * canvas space (onPointerMissed, below) also clears it immediately, so a
+ * user is never stuck waiting out an animation to regain control.
  */
 function CameraRig({ focusRef }: { focusRef: React.MutableRefObject<Vec3 | null> }) {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -256,9 +282,31 @@ function CameraRig({ focusRef }: { focusRef: React.MutableRefObject<Vec3 | null>
       controlsRef.current.target.lerp(desiredTarget, 0.06);
       controlsRef.current.update();
     }
+
+    if (camera.position.distanceTo(desiredCamPos) < 0.05) {
+      focusRef.current = null;
+    }
   });
 
-  return <OrbitControls ref={controlsRef} makeDefault />;
+  return (
+    <OrbitControls
+      ref={controlsRef}
+      makeDefault
+      // Default orbit target is the pipeline's own depth midpoint
+      // (halfway between Backlog's z=-30 and Deployed's z=15), not the
+      // world origin — CameraRig's focus-lock logic above still overrides
+      // this target on click, this only governs the initial unfocused view.
+      target={[0, 0, -7.5]}
+      // minDistance is deliberately well below the click-to-focus fly-to
+      // distance (~4.1 units, from the fixed [2.2, 1.3, 3.2] offset in
+      // handleSelect below) — OrbitControls clamps spherical.radius to
+      // this range on every update() call, including the ones CameraRig
+      // fires every frame during an active focus-lock, so a minDistance at
+      // or above that fly-to distance would fight the zoom-in itself.
+      minDistance={2}
+      maxDistance={120}
+    />
+  );
 }
 
 export default function TopologyGraph({ tasks, onSelectTask }: TopologyGraphProps) {
@@ -318,19 +366,37 @@ export default function TopologyGraph({ tasks, onSelectTask }: TopologyGraphProp
       {/* gl alpha:true — required for the transparent scene (background
           <color> removed below) to actually clear to transparent instead of
           an opaque default, so the CSS gradient above shows through. */}
-      <Canvas className="absolute inset-0" camera={{ position: [0, 3, 9], fov: 50 }} gl={{ alpha: true }}>
-      {/* Environmental fog for holographic depth. <Canvas> itself has no
-          `fog` prop — declaring it as a scene child (attach="fog") is the
-          idiomatic R3F way to set scene.fog. Tuned to this scene's actual
-          scale (department ring radius 4, cluster radius 1.2, camera ~9-10
-          units out) rather than the far larger 10-50 range that fits a
-          bigger scene: near=8 keeps close nodes fully clear, far=32 fades
-          the furthest ones toward the gradient background without
-          erasing them. */}
-      <fog attach="fog" args={['#050505', 8, 32]} />
-      {/* Subtle procedural starfield for atmospheric depth — drei's built-in
-          Stars, not a hand-rolled shader, to stay dependency-free. */}
-      <Stars radius={80} depth={40} count={2500} factor={3} saturation={0} fade speed={0.4} />
+      <Canvas
+        className="absolute inset-0"
+        // Positioned along +Z, beyond Deployed's z=15, so the closest
+        // pipeline stage sits comfortably in front of the camera rather
+        // than behind/inside it. Elevated (y=6) for a 3/4 pipeline-flow
+        // view rather than a flat head-on one. fov widened from 50 to 65
+        // to frame the +/-15 X-scatter at Deployed's relatively close
+        // distance (15 units) without needing to zoom out immediately.
+        camera={{ position: [0, 6, 34], fov: 65 }}
+        gl={{ alpha: true }}
+        // Clicking empty space (no object hit) immediately releases any
+        // active camera-focus lock, so a user never has to wait out the
+        // fly-to animation to regain manual zoom/pan control.
+        onPointerMissed={() => { focusRef.current = null; }}
+      >
+      {/* Environmental fog for the timeline pipeline. <Canvas> itself has
+          no `fog` prop — declaring it as a scene child (attach="fog") is
+          the idiomatic R3F way to set scene.fog. Fog distance is FROM THE
+          CAMERA (at z=34), not raw world Z, so status Z depths translate
+          to: Deployed z=15 -> 19 units away (below near=22, fully clear/
+          sharp), Review z=0 -> 34 away (~30% fogged, mid-ground), In
+          Progress z=-15 -> 49 away (~68% fogged — heavy envelopment
+          beginning, per the directive), Backlog z=-30 -> 64 away (at/
+          beyond far=62, essentially fully obscured — "deep in the fog"). */}
+      <fog attach="fog" args={['#050505', 22, 62]} />
+      {/* No starfield, no ambient dust particles — the background stays a
+          totally empty void so the CSS radial gradient + fog behind the
+          Canvas do all the spatial-depth work, per the brutalist doctrine
+          that this scene contain nothing but the primary task orbs and
+          their real parent/sub-task edge connections (StarStreak below —
+          functional graph data, not decorative clutter). */}
       <ambientLight intensity={0.08} />
 
       {edges.map(seg => (
