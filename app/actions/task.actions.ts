@@ -84,6 +84,36 @@ export async function createTask(
   return { success: true, task: data };
 }
 
+export async function updateTaskStatus(
+  displayId: string,
+  newStatus: string
+): Promise<{ success: true } | { error: string }> {
+  const supabase = getSupabaseServerClient();
+
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) {
+    throw new Error('Unauthorized');
+  }
+
+  // Matched on display_id (the human-readable id the UI is built around,
+  // e.g. "DP-001"), not the DB uuid — the frontend's Task.id already *is*
+  // display_id per lib/data.ts's mapTaskRowToTask, so callers pass that
+  // straight through. RLS on public.tasks is the sole enforcement point
+  // for whether this particular user is allowed to update this particular
+  // row — no manual ownership/department check is added here.
+  const { error } = await supabase
+    .from('tasks')
+    .update({ status: newStatus })
+    .eq('display_id', displayId);
+
+  if (error) {
+    return { error: error.message };
+  }
+
+  revalidatePath('/');
+  return { success: true };
+}
+
 export async function fetchTasks(): Promise<TaskRow[] | { error: string }> {
   const supabase = getSupabaseServerClient();
 

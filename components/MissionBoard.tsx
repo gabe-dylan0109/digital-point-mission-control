@@ -9,7 +9,7 @@ import {
 } from '../lib/data';
 import TaskPanel from './TaskPanel';
 import ExecutiveMetricBar from './ExecutiveMetricBar';
-import { createTask } from '../app/actions/task.actions';
+import { createTask, updateTaskStatus } from '../app/actions/task.actions';
 import {
   CircleDashed, Timer, Eye, CheckCircle2, Search, ChevronDown, X, LayoutGrid, Boxes, SlidersHorizontal
 } from 'lucide-react';
@@ -280,16 +280,47 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
     setSelectedTask(null);
   };
 
-  // Optimistic drag-and-drop: setTasks is this app's only source of truth
-  // (no network round-trip to reconcile with), so updating it directly on
-  // drop already IS the instant, zero-lag update — the same status change
-  // a user could already make by opening the card and clicking a status
-  // pill in TaskPanel, just via drag instead of a form. No new authority
-  // is introduced: Tier 3's board is already scoped to only their own
-  // tasks via the existing visibleTasks/filtered pipeline above.
+  // Reverse of lib/data.ts's TASK_ROW_STATUS_MAP (which maps the real
+  // public.tasks status column, e.g. 'OPEN', into this app's lowercase
+  // TaskStatus on read). Writing the frontend's own status string straight
+  // into that column — as this task's literal directive would have done —
+  // would silently corrupt it, since the two vocabularies don't overlap at
+  // all. 'deployed' has no single unambiguous inverse (TASK_ROW_STATUS_MAP
+  // folds both DONE and CLOSED into it on the way in); DONE is deployed's
+  // canonical write-back value here — a drag-and-drop completion is a
+  // normal "done", never the CLOSED/cancelled case.
+  const STATUS_TO_ROW_STATUS: Record<TaskStatus, string> = {
+    backlog: 'OPEN',
+    in_progress: 'IN_PROGRESS',
+    review: 'REVIEW',
+    deployed: 'DONE',
+  };
+
+  // Optimistic drag-and-drop: local state updates instantly on drop (same
+  // status change a user could already make via TaskPanel's status pills,
+  // just by dragging instead). updateTaskStatus() then runs in the
+  // background per the Optimistic UI doctrine — it's never awaited here,
+  // and a failure only logs to the console rather than reverting the UI or
+  // blocking the user, since this app has no toast/notification context to
+  // surface it through (same reasoning as TimelineCalendar.tsx's RBAC
+  // rejection banner, which — unlike this — is a hard block the user
+  // needs to see immediately; a background sync failure is not). No new
+  // authority is introduced: Tier 3's board is already scoped to only
+  // their own tasks via the existing visibleTasks/filtered pipeline above,
+  // and RLS is the real enforcement point for the write itself regardless.
   const handleDropOnColumn = (newStatus: TaskStatus) => {
     if (draggedTaskId) {
-      setTasks(prev => prev.map(tk => tk.id === draggedTaskId ? { ...tk, status: newStatus } : tk));
+      const taskId = draggedTaskId;
+      setTasks(prev => prev.map(tk => tk.id === taskId ? { ...tk, status: newStatus } : tk));
+      updateTaskStatus(taskId, STATUS_TO_ROW_STATUS[newStatus])
+        .then(result => {
+          if ('error' in result) {
+            console.error(`Failed to persist status change for ${taskId}:`, result.error);
+          }
+        })
+        .catch(err => {
+          console.error(`Failed to persist status change for ${taskId}:`, err);
+        });
     }
     setDraggedTaskId(null);
     setDragOverCol(null);
