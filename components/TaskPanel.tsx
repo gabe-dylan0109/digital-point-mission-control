@@ -147,6 +147,25 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
 
   const assignee = USERS.find(u => u.id === draftTask.assigneeId);
 
+  // Accountability Doctrine, reconciled with TimelineCalendar.tsx's drag-
+  // and-drop reschedule gate: Tier 1 may edit any due date. Tier 2 may edit
+  // their team's due dates but never their own — checked against
+  // draftTask.assigneeId (this file's established convention for reading
+  // the task's current state, e.g. selectAssignableUsers(currentUser,
+  // draftTask.department) below), not the original `task` prop, though the
+  // two are equivalent here since only Tier 1 can ever change assigneeId
+  // and Tier 1 is unconditionally allowed regardless. Tier 3 may never
+  // edit. currentUser.tier is a string like 'Tier 1 — Executive', not a
+  // numeric 1/2/3 — checked via the same substring convention as
+  // isExecutive() and every other tier check in this codebase. Plain `===`
+  // comparisons here can't throw on an undefined/null assigneeId or
+  // currentUser — both are non-optional on the Task/User types, and even
+  // if either were absent at runtime, equality against undefined just
+  // evaluates to false rather than crashing.
+  const isTier1 = currentUser.tier.includes('Tier 1');
+  const isTier2 = currentUser.tier.includes('Tier 2');
+  const canEditDueDate = isTier1 || (isTier2 && draftTask.assigneeId !== currentUser.id);
+
   const updateDraft = (patch: Partial<Task>) => {
     setDraftTask(prev => ({ ...prev, ...patch }));
   };
@@ -405,8 +424,8 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
                     type="date"
                     defaultValue={task.dueDate}
                     onChange={e => updateDraft({ dueDate: e.target.value })}
-                    disabled={!isExecutive(currentUser)}
-                    className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none ${isExecutive(currentUser) ? 'cursor-pointer' : 'cursor-not-allowed opacity-60'} ${input}`}
+                    disabled={!canEditDueDate}
+                    className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none ${canEditDueDate ? 'cursor-pointer' : 'cursor-not-allowed opacity-60'} ${input}`}
                   />
                 </div>
 
