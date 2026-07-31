@@ -3,7 +3,7 @@
 import { useState, useEffect, useMemo } from 'react';
 import { createBrowserClient } from '@supabase/ssr';
 import type { User, Task, DMThread, ViewId } from '../lib/types';
-import { INITIAL_TASKS, INITIAL_DM_THREADS, AUDIT_LOG, type AuditLogEntry } from '../lib/data';
+import { INITIAL_DM_THREADS, AUDIT_LOG, type AuditLogEntry } from '../lib/data';
 
 import Sidebar from './Sidebar';
 import MissionBoard from './MissionBoard';
@@ -25,22 +25,34 @@ interface DashboardShellProps {
    * sync with lib/types.ts by hand.
    */
   currentUser: User;
+  /**
+   * Live rows from public.tasks, already mapped to this app's Task shape
+   * (see lib/data.ts's mapTaskRowToTask — several fields on the mapped
+   * Task are best-effort approximations, not real data yet: assigneeId,
+   * parentTaskId, dueDate, projectId). Only task CREATION goes through the
+   * real backend so far (createTask + revalidatePath, wired in
+   * MissionBoard.tsx); status changes, edits, and sub-task delegation
+   * still only mutate the local copy below, since no updateTask/deleteTask
+   * Server Action exists yet — those changes will not survive a refresh.
+   */
+  tasks: Task[];
 }
 
 /**
  * Everything that used to live directly in app/page.tsx before the auth
  * refactor, minus the mock `loggedIn`/`handleLogin`/<LoginPage /> gate —
  * that's gone entirely. app/page.tsx (now a Server Component) has already
- * enforced a real Supabase session and resolved `currentUser` from the
- * `profiles` table before this ever mounts; this component owns only the
- * interactive UI/local client state (theme, current view, tasks, DMs,
- * audit log — none of that has a backend yet outside auth, so it's still
- * seeded from lib/data.ts's mock constants exactly as before).
+ * enforced a real Supabase session, resolved `currentUser` from the
+ * `profiles` table, and fetched live `tasks` before this ever mounts; this
+ * component owns only the interactive UI/local client state (theme,
+ * current view, DMs, audit log — none of that has a backend yet outside
+ * auth+tasks, so those two are still seeded from lib/data.ts's mock
+ * constants exactly as before).
  */
-export default function DashboardShell({ currentUser: initialUser }: DashboardShellProps) {
+export default function DashboardShell({ currentUser: initialUser, tasks: initialTasks }: DashboardShellProps) {
   const [currentUser, setCurrentUser] = useState<User>(initialUser);
   const [currentView, setCurrentView] = useState<ViewId>('board');
-  const [tasks, setTasks] = useState<Task[]>(INITIAL_TASKS);
+  const [tasks, setTasks] = useState<Task[]>(initialTasks);
   const [dmThreads, setDmThreads] = useState<DMThread[]>(INITIAL_DM_THREADS);
   const [auditLog, setAuditLog] = useState<AuditLogEntry[]>(AUDIT_LOG);
   const [dark, setDark] = useState(true);
@@ -61,6 +73,20 @@ export default function DashboardShell({ currentUser: initialUser }: DashboardSh
   useEffect(() => {
     document.documentElement.classList.toggle('dark', dark);
   }, [dark]);
+
+  // useState(initialTasks) only reads its initializer on first mount — a
+  // parent re-render with a new `tasks` prop (exactly what happens after
+  // createTask()'s revalidatePath('/') causes app/page.tsx to re-fetch and
+  // hand down a fresh array) would otherwise be silently ignored, and a
+  // just-created task would never actually appear without a hard refresh.
+  // This re-syncs local state whenever the server-fetched prop changes.
+  // Tradeoff: any not-yet-persisted local-only change (drag-and-drop
+  // status, edits, sub-tasks — none of which have a Server Action yet)
+  // gets overwritten the next time this fires, e.g. if someone else's
+  // createTask() triggers a revalidation while such a change is pending.
+  useEffect(() => {
+    setTasks(initialTasks);
+  }, [initialTasks]);
 
   // Route-change dismount for the Profile modal. This app has no Next.js
   // routing for its views (single-page, client-state views under the one

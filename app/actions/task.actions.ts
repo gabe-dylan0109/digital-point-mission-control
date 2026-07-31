@@ -45,7 +45,7 @@ interface CreateTaskInput {
  * this codebase alone (no schema/migration files exist in this repo, and
  * this session has no database introspection access).
  */
-interface TaskRow {
+export interface TaskRow {
   id: string;
   display_id: string;
   title: string;

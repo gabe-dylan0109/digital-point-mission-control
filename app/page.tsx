@@ -1,7 +1,9 @@
 import { cookies } from 'next/headers';
 import { createServerClient } from '@supabase/ssr';
 import { redirect } from 'next/navigation';
-import type { User } from '../lib/types';
+import type { User, Task } from '../lib/types';
+import { mapTaskRowToTask } from '../lib/data';
+import { fetchTasks } from './actions/task.actions';
 import DashboardShell from '../components/DashboardShell';
 
 /**
@@ -90,5 +92,15 @@ export default async function Page() {
     avatarUrl: profile.avatar_url ?? undefined,
   };
 
-  return <DashboardShell currentUser={currentUser} />;
+  // fetchTasks() throws only on missing auth (already handled above via the
+  // redirects); a query-level failure comes back as { error } rather than a
+  // thrown exception. Treated as "no tasks" rather than crashing the whole
+  // dashboard — surfacing a query error to the user isn't this task's
+  // concern, and DashboardShell has no error-display path for it yet.
+  const tasksResult = await fetchTasks();
+  const tasks: Task[] = Array.isArray(tasksResult)
+    ? tasksResult.map(mapTaskRowToTask)
+    : [];
+
+  return <DashboardShell currentUser={currentUser} tasks={tasks} />;
 }

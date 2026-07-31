@@ -43,22 +43,6 @@ export const PROJECTS: Project[] = [
   { id: 'gov-ai', label: 'Gov AI Tender', tag: 'GOV' },
 ];
 
-export const INITIAL_TASKS: Task[] = [
-  { id: 'DP-001', title: 'Low-fidelity wireframes — marketing site', status: 'deployed', department: 'Design', assigneeId: 'u-kenneth', parentTaskId: null, dueDate: '2026-07-15', projectId: 'web-redesign' },
-  { id: 'DP-002', title: 'High-fidelity Figma prototype', status: 'review', department: 'Design', assigneeId: 'u-kenneth', parentTaskId: null, dueDate: '2026-07-12', projectId: 'web-redesign', attachmentIds: ['a1', 'a3', 'a99'] },
-  { id: 'DP-003', title: 'Next.js 14 App Router scaffold', status: 'review', department: 'Software', assigneeId: 'u-rodney', parentTaskId: null, dueDate: '2026-07-05', projectId: 'web-redesign', attachmentIds: ['a3', 'a4'] },
-  { id: 'DP-003.1', title: 'Create scaffold folders', status: 'backlog', department: 'Software', assigneeId: 'u-kwame', parentTaskId: 'DP-003', dueDate: '2026-07-20', projectId: 'web-redesign' },
-  { id: 'DP-004', title: 'Supabase Auth + RLS integration', status: 'backlog', department: 'Software', assigneeId: 'u-rodney', parentTaskId: null, dueDate: '2026-07-29', projectId: 'web-redesign' },
-  { id: 'DP-005', title: 'Analytics & event tracking plan', status: 'in_progress', department: 'Data', assigneeId: 'u-kelvin', parentTaskId: null, dueDate: '2026-07-22', projectId: 'web-redesign' },
-  { id: 'DP-006', title: 'Executive review & launch sign-off', status: 'backlog', department: 'Executive Ops', assigneeId: 'u-dylan', parentTaskId: null, dueDate: '2026-07-25', projectId: 'web-redesign' },
-  { id: 'DP-007', title: 'Stakeholder comms — launch brief', status: 'in_progress', department: 'Executive Ops', assigneeId: 'u-duke', parentTaskId: null, dueDate: '2026-07-18', projectId: 'web-redesign' },
-  { id: 'DP-008', title: 'Launch comms — press kit & social', status: 'in_progress', department: 'Comms & PR', assigneeId: 'u-nadia', parentTaskId: null, dueDate: '2026-07-10', projectId: 'web-redesign' },
-  { id: 'DP-009', title: 'Discovery workshop — ordering flows', status: 'in_progress', department: 'Design', assigneeId: 'u-kenneth', parentTaskId: null, dueDate: '2026-07-08', projectId: 'web-redesign' },
-  { id: 'DP-010', title: 'Tender technical response — architecture annex', status: 'backlog', department: 'Software', assigneeId: 'u-rodney', parentTaskId: null, dueDate: '2026-07-28', projectId: 'gov-ai' },
-  { id: 'EX-001', title: 'File Q3 Corporate Taxes', status: 'backlog', department: 'Executive Ops', assigneeId: 'u-dylan', parentTaskId: null, dueDate: '2026-07-30', projectId: 'gov-ai' },
-  { id: 'EX-002', title: 'Board resolution — tender submission', status: 'in_progress', department: 'Executive Ops', assigneeId: 'u-duke', parentTaskId: null, dueDate: '2026-07-20', projectId: 'gov-ai' },
-];
-
 export const ARMORY_ASSETS: ArmoryAsset[] = [
   { id: 'a1', title: 'Figma Component Library', subtitle: 'DP-DS v2.4 • 214 components', icon: 'pin', pinned: true, department: 'Design' },
   { id: 'a2', title: 'Brand Guidelines', subtitle: 'Monochrome mandate • PDF 8.2 MB', icon: 'external', url: 'https://example.com/brand-guidelines.pdf', department: 'Comms & PR' },
@@ -150,6 +134,50 @@ export function normalizeTask(task: Task): Task {
     ...task,
     department: DEPARTMENT_LABELS.unassigned,
     unmapped: true,
+  };
+}
+
+// Real public.tasks rows (see app/actions/task.actions.ts's TaskRow) don't
+// yet carry a status matching this app's TaskStatus vocabulary. Best-effort
+// lookup; anything unrecognized (including future backend values not yet
+// listed here) falls back to 'backlog' rather than crashing.
+const TASK_ROW_STATUS_MAP: Record<string, TaskStatus> = {
+  OPEN: 'backlog',
+  IN_PROGRESS: 'in_progress',
+  REVIEW: 'review',
+  DONE: 'deployed',
+  CLOSED: 'deployed',
+};
+
+/**
+ * Best-effort adapter from a live public.tasks row to this app's Task
+ * shape. public.tasks (as built in Sprint 03) has no assignee, sub-task
+ * relationship, due date, or project association — none of that is
+ * modeled in the schema yet, so those fields are approximated or left
+ * empty below rather than fabricated as if they were real:
+ *   - id: uses display_id (the human-readable id the UI is built around,
+ *     e.g. "DP-001") over the raw DB uuid, which the rest of the app never
+ *     displays or keys off of.
+ *   - assigneeId: approximated as the task's creator (created_by) so a
+ *     user at least sees tasks they made in Tier 3's "assigned to me"
+ *     filtering — this is NOT real assignment data.
+ *   - parentTaskId/dueDate/projectId: no backend equivalent yet; left
+ *     null/undefined. Sub-task rollups, due-date sorting, and
+ *     project-scoped views will not reflect anything real against live
+ *     data until the schema grows these columns.
+ *   - priority (on the row) has no destination field on Task at all yet
+ *     and is dropped here.
+ */
+export function mapTaskRowToTask(row: { id: string; display_id: string; title: string; department: string; status: string; created_by: string }): Task {
+  return {
+    id: row.display_id || row.id,
+    title: row.title,
+    status: TASK_ROW_STATUS_MAP[row.status] ?? 'backlog',
+    department: row.department,
+    assigneeId: row.created_by,
+    parentTaskId: null,
+    dueDate: undefined,
+    projectId: undefined,
   };
 }
 

@@ -9,7 +9,7 @@ import {
 } from '../lib/data';
 import TaskPanel from './TaskPanel';
 import ExecutiveMetricBar from './ExecutiveMetricBar';
-import { mintTaskId } from '../utils/taskUtils';
+import { createTask } from '../app/actions/task.actions';
 import {
   CircleDashed, Timer, Eye, CheckCircle2, Search, ChevronDown, X, LayoutGrid, Boxes, SlidersHorizontal
 } from 'lucide-react';
@@ -107,6 +107,8 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
   const [draftAssignee, setDraftAssignee] = useState(currentUser.id);
   const [draftDueDate, setDraftDueDate] = useState('');
   const [draftDepartment, setDraftDepartment] = useState(currentUser.department);
+  const [isCreatingTask, setIsCreatingTask] = useState(false);
+  const [newTaskError, setNewTaskError] = useState<string | null>(null);
   const [newTaskEntered, setNewTaskEntered] = useState(false);
 
   // Draft New Task modal — assignee options are strictly re-derived from
@@ -293,7 +295,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
     setDragOverCol(null);
   };
 
-  const handleNewTask = (e: React.FormEvent) => {
+  const handleNewTask = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!exec) {
       console.error('ACCESS_DENIED: Task creation requires Tier 1 clearance.');
@@ -301,17 +303,28 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
     }
     if (!draftTitle.trim()) return;
     if (!draftDueDate.trim()) return;
-    const newTask: Task = {
-      id: mintTaskId(tasks, draftDepartment),
+
+    setNewTaskError(null);
+    setIsCreatingTask(true);
+    // createTask() only persists title/department/priority — public.tasks
+    // has no assignee, due date, or project columns yet (see lib/data.ts's
+    // mapTaskRowToTask). draftAssignee/draftDueDate/activeProject are still
+    // collected above for UI continuity but aren't sent anywhere right now.
+    // No local setTasks append here by design: createTask()'s
+    // revalidatePath('/') is solely responsible for the new task becoming
+    // visible, via DashboardShell's tasks-prop sync effect.
+    const result = await createTask({
       title: draftTitle,
-      status: 'backlog',
       department: draftDepartment,
-      assigneeId: draftAssignee,
-      parentTaskId: null,
-      dueDate: draftDueDate,
-      projectId: activeProject.id,
-    };
-    setTasks(prev => [...prev, newTask]);
+      priority: 'MEDIUM',
+    });
+    setIsCreatingTask(false);
+
+    if ('error' in result) {
+      setNewTaskError(result.error);
+      return;
+    }
+
     setDraftTitle('');
     setDraftDueDate('');
     setDraftDepartment(currentUser.department);
@@ -764,6 +777,11 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
             <div className="mb-5">
               <h2 className={`text-xl font-bold ${t.text}`}>Draft New Task</h2>
             </div>
+            {newTaskError && (
+              <div className={`mb-4 rounded-xl border px-3.5 py-2.5 text-sm ${dark ? 'border-red-900 bg-red-950/40 text-red-400' : 'border-red-300 bg-red-50 text-red-600'}`}>
+                {newTaskError}
+              </div>
+            )}
             <form onSubmit={handleNewTask} className="space-y-4">
               <div>
                 <label className={`block text-xs font-bold mb-2 ${t.sub}`}>Task Title</label>
@@ -846,9 +864,10 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
                 </button>
                 <button
                   type="submit"
-                  className={`rounded-2xl px-5 py-3 text-sm font-semibold transition-colors duration-150 ${dark ? 'bg-zinc-900 text-white hover:bg-zinc-800' : 'bg-zinc-100 text-black hover:bg-zinc-200'}`}
+                  disabled={isCreatingTask}
+                  className={`rounded-2xl px-5 py-3 text-sm font-semibold transition-colors duration-150 disabled:opacity-60 disabled:cursor-not-allowed ${dark ? 'bg-zinc-900 text-white hover:bg-zinc-800' : 'bg-zinc-100 text-black hover:bg-zinc-200'}`}
                 >
-                  Deploy Task
+                  {isCreatingTask ? 'Deploying…' : 'Deploy Task'}
                 </button>
               </div>
             </form>
