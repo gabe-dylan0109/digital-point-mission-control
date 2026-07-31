@@ -1,13 +1,111 @@
 'use server';
 
-// Scaffold only — no real Task CRUD is wired to Supabase yet. Every mutation
-// in the current app (setTasks/onAddTask/onUpdateTask/onDeleteTask in
-// app/page.tsx, and lib/data.ts's mock arrays) still runs entirely in
-// client state. This file exists so the upcoming Task Sprint has a real
-// 'use server' module to add exported async actions to, per the Server
-// Logic doctrine (all server-side data mutations isolated in Server
-// Actions). A 'use server' file may only export async functions, so a
-// placeholder is provided rather than leaving the file with zero exports.
-export async function placeholderTaskAction(): Promise<never> {
-  throw new Error('Not implemented — scaffolded ahead of the Supabase Task Sprint.');
+import { createServerClient } from '@supabase/ssr';
+import { cookies } from 'next/headers';
+import { revalidatePath } from 'next/cache';
+
+// Not exported — a 'use server' file may only export async functions, and
+// this is just shared setup, not an action of its own. Mirrors the exact
+// client-construction pattern already used in middleware.ts and
+// app/actions/auth.actions.ts (cookies() is synchronous in this project's
+// pinned Next.js 14, so no `await` on it).
+function getSupabaseServerClient() {
+  const cookieStore = cookies();
+  return createServerClient(
+    process.env.NEXT_PUBLIC_SUPABASE_URL!,
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
+    {
+      cookies: {
+        getAll() {
+          return cookieStore.getAll();
+        },
+        setAll(cookiesToSet) {
+          cookiesToSet.forEach(({ name, value, options }) => cookieStore.set(name, value, options));
+        },
+      },
+    }
+  );
+}
+
+interface CreateTaskInput {
+  title: string;
+  department: string;
+  priority: string;
+}
+
+/**
+ * Row shape returned from public.tasks. Declared locally (no generated
+ * Supabase Database type exists in this project) so query results are
+ * explicitly typed instead of `.select('*')`'s implicit `any` — this
+ * project's constitution forbids implicit `any`. Column names/defaults
+ * (display_id auto-generated, status defaulting to 'OPEN') are taken
+ * directly from this task's own directives; none of this — including
+ * whether public.tasks, its RLS policies, or these exact columns actually
+ * exist yet — could be verified against the real Supabase project from
+ * this codebase alone (no schema/migration files exist in this repo, and
+ * this session has no database introspection access).
+ */
+interface TaskRow {
+  id: string;
+  display_id: string;
+  title: string;
+  department: string;
+  priority: string;
+  status: string;
+  created_by: string;
+  created_at: string;
+}
+
+export async function createTask(
+  data: CreateTaskInput
+): Promise<{ success: true; task: CreateTaskInput } | { error: string }> {
+  const supabase = getSupabaseServerClient();
+
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) {
+    throw new Error('Unauthorized');
+  }
+
+  // display_id and status are intentionally omitted — per this task's own
+  // directive, the database auto-generates/defaults them; assigning them
+  // here would fight whatever trigger/default currently owns those columns.
+  const { error } = await supabase.from('tasks').insert({
+    title: data.title,
+    department: data.department,
+    priority: data.priority,
+    created_by: user.id,
+  });
+
+  if (error) {
+    return { error: error.message };
+  }
+
+  revalidatePath('/');
+  return { success: true, task: data };
+}
+
+export async function fetchTasks(): Promise<TaskRow[] | { error: string }> {
+  const supabase = getSupabaseServerClient();
+
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) {
+    throw new Error('Unauthorized');
+  }
+
+  // CRITICAL: no .eq('department', ...) / tier-based filtering here — RLS
+  // policies on public.tasks are the sole enforcement point for row
+  // visibility. Adding application-tier filtering on top would be
+  // redundant at best and a silent bypass risk at worst (masking a
+  // misconfigured policy instead of surfacing it).
+  const { data, error } = await supabase
+    .from('tasks')
+    .select('*')
+    .order('created_at', { ascending: false })
+    .returns<TaskRow[]>();
+
+  if (error) {
+    return { error: error.message };
+  }
+
+  return data;
 }
