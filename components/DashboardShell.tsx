@@ -1,0 +1,169 @@
+'use client';
+
+import { useState, useEffect, useMemo } from 'react';
+import { createBrowserClient } from '@supabase/ssr';
+import type { User, Task, DMThread, ViewId } from '../lib/types';
+import { INITIAL_TASKS, INITIAL_DM_THREADS, AUDIT_LOG, type AuditLogEntry } from '../lib/data';
+
+import Sidebar from './Sidebar';
+import MissionBoard from './MissionBoard';
+import Armory from './Armory';
+import TimelineCalendar from './TimelineCalendar';
+import MessagesView from './MessagesView';
+import ExecutiveVault from './ExecutiveVault';
+import ProfileModal from './ProfileModal';
+import DepartmentOps from './DepartmentOps';
+import CommandPalette from './CommandPalette';
+
+interface DashboardShellProps {
+  /**
+   * The authenticated, RBAC-bearing user resolved server-side in
+   * app/page.tsx from the real Supabase session + profiles row — never mock
+   * data. Typed as the same `User` every other view in this app already
+   * expects (Sidebar, MissionBoard, etc.), rather than a separately
+   * declared, structurally-duplicate shape that would need to be kept in
+   * sync with lib/types.ts by hand.
+   */
+  currentUser: User;
+}
+
+/**
+ * Everything that used to live directly in app/page.tsx before the auth
+ * refactor, minus the mock `loggedIn`/`handleLogin`/<LoginPage /> gate —
+ * that's gone entirely. app/page.tsx (now a Server Component) has already
+ * enforced a real Supabase session and resolved `currentUser` from the
+ * `profiles` table before this ever mounts; this component owns only the
+ * interactive UI/local client state (theme, current view, tasks, DMs,
+ * audit log — none of that has a backend yet outside auth, so it's still
+ * seeded from lib/data.ts's mock constants exactly as before).
+ */
+export default function DashboardShell({ currentUser: initialUser }: DashboardShellProps) {
+  const [currentUser, setCurrentUser] = useState<User>(initialUser);
+  const [currentView, setCurrentView] = useState<ViewId>('board');
+  const [tasks, setTasks] = useState<Task[]>(INITIAL_TASKS);
+  const [dmThreads, setDmThreads] = useState<DMThread[]>(INITIAL_DM_THREADS);
+  const [auditLog, setAuditLog] = useState<AuditLogEntry[]>(AUDIT_LOG);
+  const [dark, setDark] = useState(true);
+  const [showProfile, setShowProfile] = useState(false);
+
+  // Browser-side Supabase client, used only for signOut() — the one auth
+  // operation this client shell still needs. Everything else auth-related
+  // (session validation, profile fetch) already happened server-side in
+  // app/page.tsx before this component ever rendered.
+  const supabase = useMemo(
+    () => createBrowserClient(
+      process.env.NEXT_PUBLIC_SUPABASE_URL!,
+      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
+    ),
+    []
+  );
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', dark);
+  }, [dark]);
+
+  // Route-change dismount for the Profile modal. This app has no Next.js
+  // routing for its views (single-page, client-state views under the one
+  // real /  route) — currentView is the signal that actually changes on
+  // navigation, and showProfile/currentView are already colocated here.
+  useEffect(() => {
+    setShowProfile(false);
+  }, [currentView]);
+
+  const handleLogout = async () => {
+    // Real sign-out: clears the Supabase session cookie the middleware and
+    // app/page.tsx both check. A full navigation (not just client state)
+    // is required afterward so the edge middleware re-evaluates with no
+    // session and redirects to /login — a client-state flip alone (the old
+    // mock `setLoggedIn(false)`) would no longer be enough now that a real
+    // cookie-backed session exists.
+    await supabase.auth.signOut();
+    window.location.href = '/login';
+  };
+
+  const handleAddAuditEntry = (entry: AuditLogEntry) => {
+    setAuditLog(prev => [...prev, entry]);
+  };
+
+  const shell = dark ? 'bg-bgApp text-zinc-300' : 'bg-zinc-50 text-zinc-700';
+
+  return (
+    <div className={`flex h-screen ${shell}`}>
+      <Sidebar
+        currentView={currentView}
+        setCurrentView={setCurrentView}
+        currentUser={currentUser}
+        dark={dark}
+        onToggleTheme={() => setDark(d => !d)}
+        onLogout={handleLogout}
+        onProfileClick={() => setShowProfile(true)}
+        tasks={tasks}
+        auditLog={auditLog}
+      />
+
+      {/* pb-16 reserves space for Sidebar's fixed mobile bottom tab bar
+          (which occupies no normal-flow space of its own); md:pb-0 since
+          the desktop sidebar sits in-flow and there's no bottom bar to
+          clear at that breakpoint. */}
+      <main className="flex-1 overflow-hidden flex flex-col pb-16 md:pb-0">
+        {currentView === 'board' && (
+          <MissionBoard
+            currentUser={currentUser}
+            tasks={tasks}
+            setTasks={fn => setTasks(fn)}
+            dark={dark}
+            auditLog={auditLog}
+            onAddAuditEntry={handleAddAuditEntry}
+          />
+        )}
+        {currentView === 'ops' && (
+          <DepartmentOps
+            currentUser={currentUser}
+            tasks={tasks}
+            dark={dark}
+            onAddTask={newTask => setTasks(prev => [...prev, newTask])}
+            onUpdateTask={updatedTask => setTasks(prev => prev.map(t => t.id === updatedTask.id ? updatedTask : t))}
+            onDeleteTask={taskId => setTasks(prev => prev.filter(t => t.id !== taskId))}
+          />
+        )}
+        {currentView === 'armory' && <Armory dark={dark} currentUser={currentUser} />}
+        {currentView === 'timeline' && (
+          <TimelineCalendar currentUser={currentUser} tasks={tasks} setTasks={fn => setTasks(fn)} dark={dark} />
+        )}
+        {currentView === 'messages' && (
+          <MessagesView
+            user={currentUser}
+            dmThreads={dmThreads}
+            setDmThreads={setDmThreads}
+            dark={dark}
+            tasks={tasks}
+          />
+        )}
+        {currentView === 'vault' && (
+          <ExecutiveVault
+            currentUser={currentUser}
+            dark={dark}
+            auditLog={auditLog}
+            tasks={tasks}
+            onAddTask={newTask => setTasks(prev => [...prev, newTask])}
+            onUpdateTask={updatedTask => setTasks(prev => prev.map(t => t.id === updatedTask.id ? updatedTask : t))}
+            onDeleteTask={taskId => setTasks(prev => prev.filter(t => t.id !== taskId))}
+          />
+        )}
+      </main>
+
+      {showProfile && (
+        <ProfileModal
+          user={currentUser}
+          dark={dark}
+          onClose={() => setShowProfile(false)}
+          onUpdate={setCurrentUser}
+        />
+      )}
+
+      {/* Global Command Palette (Cmd/Ctrl+K) — mounted once at the page
+          root so it's reachable from any view. */}
+      <CommandPalette currentUser={currentUser} dark={dark} onNavigate={setCurrentView} />
+    </div>
+  );
+}

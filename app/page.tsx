@@ -1,152 +1,94 @@
-'use client';
+import { cookies } from 'next/headers';
+import { createServerClient } from '@supabase/ssr';
+import { redirect } from 'next/navigation';
+import type { User } from '../lib/types';
+import DashboardShell from '../components/DashboardShell';
 
-import { useState, useEffect } from 'react';
-import type { User, Task, DMThread, ViewId } from '../lib/types';
-import { USERS, AUTH_MAP, INITIAL_TASKS, INITIAL_DM_THREADS, AUDIT_LOG, type AuditLogEntry } from '../lib/data';
+/**
+ * Expected shape of a `profiles` table row. Declared locally (no generated
+ * Supabase Database type exists in this project yet) so `.single<ProfileRow>()`
+ * below gives real field types instead of `.select('*')`'s implicit `any` —
+ * this project's constitution strictly forbids implicit `any`. Column names
+ * assumed snake_case per standard Postgres/Supabase convention; couldn't be
+ * verified against the actual provisioned schema from this codebase alone,
+ * since no migration/schema file exists here either.
+ */
+interface ProfileRow {
+  id: string;
+  name?: string | null;
+  role?: string | null;
+  tier?: string | null;
+  department?: string | null;
+  color?: string | null;
+  is_dept_head?: boolean | null;
+  avatar_url?: string | null;
+}
 
-import LoginPage from '../components/LoginPage';
-import Sidebar from '../components/Sidebar';
-import MissionBoard from '../components/MissionBoard';
-import Armory from '../components/Armory';
-import TimelineCalendar from '../components/TimelineCalendar';
-import MessagesView from '../components/MessagesView';
-import ExecutiveVault from '../components/ExecutiveVault';
-import ProfileModal from '../components/ProfileModal';
-import DepartmentOps from '../components/DepartmentOps';
-import CommandPalette from '../components/CommandPalette';
+function deriveInitials(name: string): string {
+  const initials = name.trim().split(/\s+/).slice(0, 2).map(part => part[0]?.toUpperCase() ?? '').join('');
+  return initials || '??';
+}
 
-export default function App() {
-  const [loggedIn, setLoggedIn] = useState(false);
-  const [currentUser, setCurrentUser] = useState<User>(USERS[2]); // Rodney default
-  const [currentView, setCurrentView] = useState<ViewId>('board');
-  const [tasks, setTasks] = useState<Task[]>(INITIAL_TASKS);
-  const [dmThreads, setDmThreads] = useState<DMThread[]>(INITIAL_DM_THREADS);
-  const [auditLog, setAuditLog] = useState<AuditLogEntry[]>(AUDIT_LOG);
-  const [dark, setDark] = useState(true);
-  const [showProfile, setShowProfile] = useState(false);
-
-  useEffect(() => {
-    document.documentElement.classList.toggle('dark', dark);
-  }, [dark]);
-
-  // Route-change dismount for the Profile modal. This app has no Next.js
-  // routing (single-page, client-state views), so usePathname() would
-  // never re-fire on a view switch — currentView is the signal that
-  // actually changes on navigation, and showProfile/currentView are
-  // already colocated here.
-  useEffect(() => {
-    setShowProfile(false);
-  }, [currentView]);
-
-  const handleLogin = (email: string) => {
-    const userId = AUTH_MAP[email];
-    const user = USERS.find(u => u.id === userId);
-    if (user) {
-      setCurrentUser(user);
-      setLoggedIn(true);
-      setCurrentView('board');
+// Strict async Server Component — no 'use client', no hooks. Validates the
+// real Supabase session, resolves the RBAC-bearing currentUser from the
+// profiles table, and hands off to DashboardShell (the client boundary) for
+// everything interactive. Replaces the old mock `loggedIn` state + <LoginPage
+// onLogin={...} /> gate entirely — that was a second, disconnected auth
+// system fighting the real one enforced by middleware.ts, causing a
+// double-login trap where a user who'd already authenticated at /login
+// would land back on this page only to be shown ANOTHER, fake login screen.
+export default async function Page() {
+  const cookieStore = cookies();
+  const supabase = createServerClient(
+    process.env.NEXT_PUBLIC_SUPABASE_URL!,
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
+    {
+      cookies: {
+        getAll() {
+          return cookieStore.getAll();
+        },
+        setAll(cookiesToSet) {
+          cookiesToSet.forEach(({ name, value, options }) => cookieStore.set(name, value, options));
+        },
+      },
     }
-  };
+  );
 
-  const handleLogout = () => {
-    setLoggedIn(false);
-    setCurrentView('board');
-    setShowProfile(false);
-  };
+  const { data: { user } } = await supabase.auth.getUser();
 
-  const handleAddAuditEntry = (entry: AuditLogEntry) => {
-    setAuditLog(prev => [...prev, entry]);
-  };
-
-  if (!loggedIn) {
-    return (
-      <LoginPage
-        dark={dark}
-        onToggleTheme={() => setDark(d => !d)}
-        onLogin={handleLogin}
-      />
-    );
+  if (!user) {
+    redirect('/login');
   }
 
-  const shell = dark ? 'bg-bgApp text-zinc-300' : 'bg-zinc-50 text-zinc-700';
+  const { data: profile } = await supabase
+    .from('profiles')
+    .select('*')
+    .eq('id', user.id)
+    .single<ProfileRow>();
 
-  return (
-    <div className={`flex h-screen ${shell}`}>
-      <Sidebar
-        currentView={currentView}
-        setCurrentView={setCurrentView}
-        currentUser={currentUser}
-        dark={dark}
-        onToggleTheme={() => setDark(d => !d)}
-        onLogout={handleLogout}
-        onProfileClick={() => setShowProfile(true)}
-        tasks={tasks}
-        auditLog={auditLog}
-      />
+  // No profiles row for this authenticated user (e.g. the table doesn't
+  // exist yet, or this account was never provisioned with one) — can't
+  // construct a valid RBAC-bearing currentUser without a tier/department,
+  // so this is treated the same as "not authenticated" rather than
+  // rendering a dashboard with guessed-at clearance.
+  if (!profile) {
+    redirect('/login');
+  }
 
-      {/* pb-16 reserves space for Sidebar's fixed mobile bottom tab bar
-          (which occupies no normal-flow space of its own); md:pb-0 since
-          the desktop sidebar sits in-flow and there's no bottom bar to
-          clear at that breakpoint. */}
-      <main className="flex-1 overflow-hidden flex flex-col pb-16 md:pb-0">
-        {currentView === 'board' && (
-          <MissionBoard
-            currentUser={currentUser}
-            tasks={tasks}
-            setTasks={fn => setTasks(fn)}
-            dark={dark}
-            auditLog={auditLog}
-            onAddAuditEntry={handleAddAuditEntry}
-          />
-        )}
-        {currentView === 'ops' && (
-          <DepartmentOps
-            currentUser={currentUser}
-            tasks={tasks}
-            dark={dark}
-            onAddTask={newTask => setTasks(prev => [...prev, newTask])}
-            onUpdateTask={updatedTask => setTasks(prev => prev.map(t => t.id === updatedTask.id ? updatedTask : t))}
-            onDeleteTask={taskId => setTasks(prev => prev.filter(t => t.id !== taskId))}
-          />
-        )}
-        {currentView === 'armory' && <Armory dark={dark} />}
-        {currentView === 'timeline' && (
-          <TimelineCalendar currentUser={currentUser} tasks={tasks} setTasks={fn => setTasks(fn)} dark={dark} />
-        )}
-        {currentView === 'messages' && (
-          <MessagesView
-            user={currentUser}
-            dmThreads={dmThreads}
-            setDmThreads={setDmThreads}
-            dark={dark}
-            tasks={tasks}
-          />
-        )}
-        {currentView === 'vault' && (
-          <ExecutiveVault
-            currentUser={currentUser}
-            dark={dark}
-            auditLog={auditLog}
-            tasks={tasks}
-            onAddTask={newTask => setTasks(prev => [...prev, newTask])}
-            onUpdateTask={updatedTask => setTasks(prev => prev.map(t => t.id === updatedTask.id ? updatedTask : t))}
-            onDeleteTask={taskId => setTasks(prev => prev.filter(t => t.id !== taskId))}
-          />
-        )}
-      </main>
+  const name = profile.name ?? user.email ?? 'Unknown User';
 
-      {showProfile && (
-        <ProfileModal
-          user={currentUser}
-          dark={dark}
-          onClose={() => setShowProfile(false)}
-          onUpdate={setCurrentUser}
-        />
-      )}
+  const currentUser: User = {
+    id: user.id,
+    name,
+    role: profile.role ?? 'Team Member',
+    initials: deriveInitials(name),
+    department: profile.department ?? 'Unassigned',
+    tier: profile.tier ?? 'Tier 3 — Employee',
+    color: profile.color ?? 'bg-zinc-500',
+    email: user.email ?? '',
+    isDeptHead: profile.is_dept_head ?? false,
+    avatarUrl: profile.avatar_url ?? undefined,
+  };
 
-      {/* Global Command Palette (Cmd/Ctrl+K) — mounted once at the page
-          root so it's reachable from any view. */}
-      <CommandPalette currentUser={currentUser} dark={dark} onNavigate={setCurrentView} />
-    </div>
-  );
+  return <DashboardShell currentUser={currentUser} />;
 }

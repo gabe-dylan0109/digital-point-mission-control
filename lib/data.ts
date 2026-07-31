@@ -38,20 +38,6 @@ export const USERS: User[] = [
   { id: 'u-yeboa',   name: 'Yeboa',   role: 'Data Engineer',            initials: 'YB', department: 'Data',          tier: 'Tier 3 — Employee', color: 'bg-emerald-600',email: 'yeboa@digitalpoint.com',   emergencyContact: '+233 20 000 0010' },
 ];
 
-export const AUTH_MAP: Record<string, string> = {
-  'dylan@digitalpoint.com':   'u-dylan',
-  'duke@digitalpoint.com':    'u-duke',
-  'rodney@digitalpoint.com':  'u-rodney',
-  'nadia@digitalpoint.com':   'u-nadia',
-  'kenneth@digitalpoint.com': 'u-kenneth',
-  'kelvin@digitalpoint.com':  'u-kelvin',
-  // Tier 3 — Staff
-  'kwame@digitalpoint.com':   'u-kwame',
-  'abena@digitalpoint.com':   'u-abena',
-  'kofi@digitalpoint.com':    'u-kofi',
-  'yeboa@digitalpoint.com':   'u-yeboa',
-};
-
 export const PROJECTS: Project[] = [
   { id: 'web-redesign', label: 'Corporate Website Redesign', tag: 'WEB' },
   { id: 'gov-ai', label: 'Gov AI Tender', tag: 'GOV' },

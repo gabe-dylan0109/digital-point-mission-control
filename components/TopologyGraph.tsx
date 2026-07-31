@@ -5,6 +5,7 @@ import { Canvas, useFrame, type ThreeEvent } from '@react-three/fiber';
 import { OrbitControls, Text, Line } from '@react-three/drei';
 import { EffectComposer, Bloom } from '@react-three/postprocessing';
 import * as THREE from 'three';
+import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import type { Task, TaskStatus } from '../lib/types';
 import { OrbPoints, type OrbState } from './DynamicOrb';
 
@@ -265,8 +266,10 @@ function StarStreak({
  * user is never stuck waiting out an animation to regain control.
  */
 function CameraRig({ focusRef }: { focusRef: React.MutableRefObject<Vec3 | null> }) {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const controlsRef = useRef<any>(null);
+  // drei's <OrbitControls> ref instance is three-stdlib's OrbitControls —
+  // confirmed directly against drei's own OrbitControls.d.ts, which imports
+  // and forwards that exact type as its ref generic.
+  const controlsRef = useRef<OrbitControlsImpl>(null);
   const desiredCamPos = useMemo(() => new THREE.Vector3(), []);
   const desiredTarget = useMemo(() => new THREE.Vector3(), []);
 
