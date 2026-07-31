@@ -24,15 +24,42 @@ export default function TimelineCalendar({ currentUser, tasks, setTasks, dark }:
   const [selectedTask, setSelectedTask] = useState<Task | null>(null);
   const [draggedTaskId, setDraggedTaskId] = useState<string | null>(null);
   const [dragOverDate, setDragOverDate] = useState<string | null>(null);
+  const [restrictionWarning, setRestrictionWarning] = useState<string | null>(null);
 
+  // Accountability Doctrine gate, checked at drop-time before any state
+  // mutation: Tier 1 may reschedule any task. Tier 2 may reschedule their
+  // team's tasks but never their own deadline (task.assigneeId === their
+  // own id). Tier 3 may never reschedule. currentUser.tier is a string
+  // like 'Tier 1 — Executive', not a numeric 1/2/3 — checked via substring,
+  // the same convention isExecutive() and every other tier check in this
+  // codebase already uses, never a literal `=== 1/2/3` comparison.
+  //
   // OBS-01 — reschedule by drag. setTasks is this app's only source of
   // truth (no network round-trip to reconcile with), so writing the new
   // dueDate here directly IS the optimistic, zero-lag update — identical in
   // effect to editing the due date field in TaskPanel, just via a drop
-  // instead of a date input.
+  // instead of a date input. When unauthorized, simply never calling
+  // setTasks IS the snapback: the dragged pill was never moved in state, so
+  // it stays rendered under its original date — no separate animation
+  // needed. This app has no global toast/notification context to route a
+  // warning through (no toast library, no ToastProvider anywhere in the
+  // codebase), so the warning is a small local, self-dismissing banner
+  // scoped to this component, matching how every other in-app confirmation/
+  // warning UI here is self-contained rather than routed through shared
+  // infrastructure that doesn't exist.
   const handleDropOnDate = (fullDate: string) => {
-    if (draggedTaskId) {
-      setTasks(prev => prev.map(tk => tk.id === draggedTaskId ? { ...tk, dueDate: fullDate } : tk));
+    const task = tasks.find(tk => tk.id === draggedTaskId);
+    if (task) {
+      const isTier1 = currentUser.tier.includes('Tier 1');
+      const isTier2 = currentUser.tier.includes('Tier 2');
+      const authorized = isTier1 || (isTier2 && task.assigneeId !== currentUser.id);
+
+      if (authorized) {
+        setTasks(prev => prev.map(tk => tk.id === task.id ? { ...tk, dueDate: fullDate } : tk));
+      } else {
+        setRestrictionWarning('Clearance restricted: You cannot modify this deadline.');
+        window.setTimeout(() => setRestrictionWarning(null), 3200);
+      }
     }
     setDraggedTaskId(null);
     setDragOverDate(null);
@@ -172,6 +199,16 @@ export default function TimelineCalendar({ currentUser, tasks, setTasks, dark }:
             setSelectedTask(updated);
           }}
         />
+      )}
+
+      {/* Clearance-restriction warning — self-dismissing local banner, no
+          global toast context exists anywhere in this app to route through. */}
+      {restrictionWarning && (
+        <div className="fixed bottom-6 right-6 z-50 pointer-events-none">
+          <div className={`rounded-xl border px-4 py-3 text-sm font-medium shadow-2xl ${dark ? 'bg-bgPanel border-red-900 text-red-400' : 'bg-white border-red-300 text-red-600'}`}>
+            {restrictionWarning}
+          </div>
+        </div>
       )}
     </div>
   );
