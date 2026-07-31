@@ -89,6 +89,27 @@ export const CLIENT_DEALS: (ClientDeal & { ownerId: string })[] = [
   { id: 'c3', client: 'Ministry of Communicat...', deal: 'Gov AI Tender', lastContacted: 'Jun 26, 2026', nextAction: 'Await evaluation commit', stage: 'PENDING', ownerId: 'u-nadia' },
 ];
 
+// Moved out of ExecutiveVault.tsx (Sprint 01 debt cleanup) — every other
+// Executive Vault mock dataset (CLIENT_DEALS, ARMORY_ASSETS, USERS) was
+// already centralized here; this was the one exception.
+export type ComplianceStatus = 'UPCOMING' | 'DUE SOON' | 'COMPLIANT' | 'OVERDUE';
+
+export interface ComplianceRecord {
+  id: string;
+  obligation: string;
+  authority: string;
+  due: string;
+  amount: string;
+  status: ComplianceStatus;
+}
+
+export const INITIAL_COMPLIANCE_RECORDS: ComplianceRecord[] = [
+  { id: 'c-1', obligation: 'Corporate Income Tax (Q3)', authority: 'GRA', due: 'Sep 30, 2026', amount: '₵6,120', status: 'UPCOMING' },
+  { id: 'c-2', obligation: 'SSNIT Contributions — July', authority: 'SSNIT', due: 'Aug 14, 2026', amount: '₵2,340', status: 'UPCOMING' },
+  { id: 'c-3', obligation: 'Annual Returns Filing', authority: 'Registrar General', due: 'Filed', amount: '₵450', status: 'COMPLIANT' },
+  { id: 'c-4', obligation: 'VAT Return — June', authority: 'GRA', due: 'Jul 28, 2026', amount: '₵3,810', status: 'DUE SOON' },
+];
+
 export const REVENUE_SHARES = [
   { role: 'Corporate War Chest', share: 20 },
   { role: 'Dylan — Executive Director', share: 20, userId: 'u-dylan' },

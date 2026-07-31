@@ -29,6 +29,11 @@ const ICON_MAP = {
 
 export default function Armory({ dark, currentUser }: ArmoryProps) {
   const [armoryTab, setArmoryTab] = useState<ArmoryTab>('assets');
+  // Local mutable copy — ARMORY_ASSETS itself stays the read-only seed
+  // export in lib/data.ts, matching how every other "+ New X" form in this
+  // app (tasks, deals, compliance records) seeds a useState from a lib/data
+  // constant rather than mutating the import directly.
+  const [assets, setAssets] = useState(ARMORY_ASSETS);
   const [showNewAsset, setShowNewAsset] = useState(false);
   const [assetLabel, setAssetLabel] = useState('');
   const [assetMetadata, setAssetMetadata] = useState('');
@@ -91,7 +96,7 @@ export default function Armory({ dark, currentUser }: ArmoryProps) {
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        {ARMORY_ASSETS.map(asset => {
+        {assets.map(asset => {
           const Icon = ICON_MAP[asset.icon];
           return (
             <a
@@ -164,6 +169,16 @@ export default function Armory({ dark, currentUser }: ArmoryProps) {
               <button
                 type="button"
                 onClick={() => {
+                  if (!assetLabel.trim()) return;
+                  setAssets(prev => [
+                    ...prev,
+                    {
+                      id: `asset-${Date.now()}`,
+                      title: assetLabel,
+                      subtitle: assetMetadata,
+                      icon: 'pin',
+                    },
+                  ]);
                   setShowNewAsset(false);
                   setAssetLabel('');
                   setAssetMetadata('');

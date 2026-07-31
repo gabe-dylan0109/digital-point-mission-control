@@ -1,3 +1,5 @@
+'use client';
+
 import React, { useState, useMemo, useEffect } from 'react';
 import type { User, ViewId, Task } from '../lib/types';
 import { isExecutive, selectNotifications, type AuditLogEntry } from '../lib/data';

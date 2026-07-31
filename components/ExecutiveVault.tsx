@@ -3,7 +3,10 @@
 import { useState, useMemo, useEffect } from 'react';
 import dynamic from 'next/dynamic';
 import type { Task, TaskStatus } from '../lib/types';
-import { PROJECTS, GLOBAL_WAR_CHEST, CLIENT_DEALS, USERS, fmtDate, ghs, isExecutive, type AuditLogEntry } from '../lib/data';
+import {
+  PROJECTS, GLOBAL_WAR_CHEST, CLIENT_DEALS, USERS, fmtDate, ghs, isExecutive,
+  INITIAL_COMPLIANCE_RECORDS, type AuditLogEntry, type ComplianceRecord, type ComplianceStatus,
+} from '../lib/data';
 import TaskPanel from './TaskPanel';
 import type { User } from '../lib/types';
 import { mintTaskId } from '../utils/taskUtils';
@@ -100,18 +103,8 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
   const [project, setProject] = useState(PROJECTS[1].id);
   const [revenue, setRevenue] = useState(100000);
 
-  type ComplianceStatus = 'UPCOMING' | 'DUE SOON' | 'COMPLIANT' | 'OVERDUE';
   type ClientStage = 'NEGOTIATION' | 'PENDING' | 'CLOSED';
   type VaultAccessStatus = 'GRANTED' | 'DENIED';
-
-  interface ComplianceRecord {
-    id: string;
-    obligation: string;
-    authority: string;
-    due: string;
-    amount: string;
-    status: ComplianceStatus;
-  }
 
   interface ClientDealRecord {
     id: string;
@@ -143,13 +136,6 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
   const CLEARANCE_OPTIONS = ['Tier 1 — Executive', 'Tier 2 — Department Head', 'Tier 2 — Comms & PR', 'Tier 3 — Employee'];
   const VAULT_ACCESS_OPTIONS: VaultAccessStatus[] = ['GRANTED', 'DENIED'];
 
-  const initialComplianceRecords: ComplianceRecord[] = [
-    { id: 'c-1', obligation: 'Corporate Income Tax (Q3)', authority: 'GRA', due: 'Sep 30, 2026', amount: '₵6,120', status: 'UPCOMING' },
-    { id: 'c-2', obligation: 'SSNIT Contributions — July', authority: 'SSNIT', due: 'Aug 14, 2026', amount: '₵2,340', status: 'UPCOMING' },
-    { id: 'c-3', obligation: 'Annual Returns Filing', authority: 'Registrar General', due: 'Filed', amount: '₵450', status: 'COMPLIANT' },
-    { id: 'c-4', obligation: 'VAT Return — June', authority: 'GRA', due: 'Jul 28, 2026', amount: '₵3,810', status: 'DUE SOON' },
-  ];
-
   const initialClientDeals: ClientDealRecord[] = CLIENT_DEALS.map(deal => ({
     id: deal.id,
     client: deal.client,
@@ -169,12 +155,18 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
     vaultAccess: user.tier.includes('Tier 1') ? 'GRANTED' : 'DENIED',
   }));
 
-  const [complianceRecords, setComplianceRecords] = useState<ComplianceRecord[]>(initialComplianceRecords);
+  const [complianceRecords, setComplianceRecords] = useState<ComplianceRecord[]>(INITIAL_COMPLIANCE_RECORDS);
   const [clientDeals, setClientDeals] = useState<ClientDealRecord[]>(initialClientDeals);
   const [accessRecords, setAccessRecords] = useState<AccessRecord[]>(initialAccessRecords);
 
-  // Executive Ops state
-  const executiveUsers = ['u-dylan', 'u-duke'];
+  // Executive Ops state — Tier 1 users derived dynamically via isExecutive(),
+  // the same canonical tier check used everywhere else, instead of a
+  // hardcoded id list that would silently drift the moment a new Tier 1
+  // user is added. Memoized with an empty dep array (USERS is a static
+  // top-level import, never changes at runtime) so this keeps a stable
+  // reference across renders — required for it to be safely listed as a
+  // dependency of filteredExecTasks below without defeating its memoization.
+  const executiveUsers = useMemo(() => USERS.filter(isExecutive).map(u => u.id), []);
   const [execProject, setExecProject] = useState(PROJECTS[0].id);
   const [execSearch, setExecSearch] = useState('');
   const [selectedExecTask, setSelectedExecTask] = useState<Task | null>(null);
@@ -243,7 +235,7 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
       list = list.filter(tk => tk.title.toLowerCase().includes(q) || tk.id.toLowerCase().includes(q));
     }
     return list;
-  }, [visibleExecTasks, execSearch]);
+  }, [visibleExecTasks, execSearch, executiveUsers]);
 
   const reviewExecCount = useMemo(() => filteredExecTasks.filter(tk => tk.status === 'review').length, [filteredExecTasks]);
 
