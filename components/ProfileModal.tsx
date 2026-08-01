@@ -93,8 +93,18 @@ export default function ProfileModal({ user, dark, onClose, onUpdate }: ProfileM
 
                 {/* Identity stack — immutable display, not form inputs */}
                 <div className="flex flex-col gap-1 min-w-0">
+                  {/* Falls back to email only if `name` is ever empty — in
+                      practice app/page.tsx's profile mapping already
+                      guarantees a non-empty name (profile.name ?? user.email
+                      ?? 'Unknown User'), so this rarely if ever engages, but
+                      it's a real, type-safe safeguard using this app's
+                      actual User fields (name/email) rather than fields
+                      that don't exist here (full_name/display_name/
+                      user_metadata belong to Supabase Auth's raw user
+                      object, not the normalized User this component
+                      receives). */}
                   <div className={`text-xl font-bold leading-tight truncate ${dark ? 'text-white' : 'text-zinc-900'}`}>
-                    {user.name}
+                    {user.name || user.email}
                   </div>
                   <div className={`text-sm leading-snug ${dark ? 'text-zinc-400' : 'text-zinc-500'}`}>
                     {user.role}

@@ -37,7 +37,15 @@ export interface User {
   role: string;
   initials: string;
   department: string;
-  tier: string;
+  /**
+   * Transitional: the real Supabase `profiles.tier` column stores this as
+   * an integer (1/2/3), while legacy mock data (lib/data.ts's USERS array)
+   * still uses the full descriptive string ('Tier 1 — Executive', etc.).
+   * Every tier check in this codebase must go through lib/data.ts's
+   * tierAsString() before calling .includes('Tier N') — see isExecutive()
+   * for the canonical pattern.
+   */
+  tier: number | string;
   color: string;
   email: string;
   isDeptHead?: boolean;
@@ -142,4 +150,4 @@ export interface ClientDeal {
   stage: 'NEGOTIATION' | 'PENDING' | 'CLOSED';
 }
 
-export type ViewId = 'board' | 'armory' | 'timeline' | 'messages' | 'vault' | 'ops';
+export type ViewId = 'board' | 'armory' | 'timeline' | 'messages' | 'vault' | 'ops' | 'finance';

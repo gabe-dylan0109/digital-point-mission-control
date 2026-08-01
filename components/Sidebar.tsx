@@ -2,9 +2,9 @@
 
 import React, { useState, useMemo, useEffect } from 'react';
 import type { User, ViewId, Task } from '../lib/types';
-import { isExecutive, selectNotifications, type AuditLogEntry } from '../lib/data';
+import { isExecutive, selectNotifications, tierAsString, type AuditLogEntry } from '../lib/data';
 import {
-  LayoutGrid, Package, Calendar, MessageSquare, Lock, Sun, LogOut, Layers, Bell
+  LayoutGrid, Package, Calendar, MessageSquare, Lock, Sun, LogOut, Layers, Bell, DollarSign
 } from 'lucide-react';
 import Logo from './Logo';
 import NotificationsPanel from './NotificationsPanel';
@@ -27,6 +27,11 @@ const NAV_ITEMS: { id: ViewId; label: string; icon: React.ElementType; execOnly?
   { id: 'armory', label: 'The Armory', icon: Package },
   { id: 'timeline', label: 'Timeline / Calendar', icon: Calendar },
   { id: 'messages', label: 'Messages', icon: MessageSquare },
+  // Not execOnly — Tier 2 department heads see this too, per the Financial
+  // Ledger's stated Tier 1 + Tier 2 audience. Visibility gated below in the
+  // same Tier-3-exclusion check 'ops' already uses, not the execOnly flag
+  // (which would additionally hide it from Tier 2).
+  { id: 'finance', label: 'Financial Ledger', icon: DollarSign },
   { id: 'vault', label: 'Executive Vault', icon: Lock, execOnly: true },
 ];
 
@@ -78,12 +83,12 @@ export default function Sidebar({
     window.dispatchEvent(new CustomEvent('dp:open-task', { detail: { taskId, initialTab } }));
   };
 
-  const isTier3 = currentUser.tier.includes('Tier 3');
+  const isTier3 = tierAsString(currentUser.tier).includes('Tier 3');
   // Shared between the desktop nav and the mobile bottom tab bar so the
   // route-visibility rule (Tier 3 vs Tier 2 vs Tier 1) is defined once.
   const visibleNavItems = useMemo(
     () => NAV_ITEMS.filter(item => {
-      if (isTier3 && (item.id === 'ops' || item.id === 'vault')) return false;
+      if (isTier3 && (item.id === 'ops' || item.id === 'vault' || item.id === 'finance')) return false;
       return !item.execOnly || exec;
     }),
     [isTier3, exec]

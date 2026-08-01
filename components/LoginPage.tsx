@@ -2,7 +2,6 @@
 
 import { useState } from 'react';
 import { Sun } from 'lucide-react';
-import Logo from './Logo';
 import { loginUser } from '../app/actions/auth.actions';
 
 interface LoginPageProps {
@@ -64,7 +63,27 @@ export default function LoginPage({ dark: darkProp, onToggleTheme }: LoginPagePr
 
       <div className="flex flex-col items-center mb-8">
         <div className="flex items-center justify-center mb-2">
-          <Logo dark={dark} />
+          {/*
+            Two image logos swapped on the same `dark` boolean every other
+            component in this app already reads — not Tailwind's `dark:`
+            variant. Nothing on the /login route ever toggles a `dark`
+            class onto <html> (that only happens inside DashboardShell.tsx,
+            which never mounts here), so `dark:` utility classes would not
+            actually respond to this page's own theme toggle button.
+            Path <-> mode mapping was verified directly against the image
+            contents, not assumed: logo2-01.png renders "DIGITAL" in solid
+            black (reads on a light background), logo.png renders it in
+            white (reads on a dark background) — the reverse of what a
+            prior directive for this exact restoration specified.
+            Conditional rendering (only one <img> mounted at a time, both
+            sharing identical sizing classes) avoids any layout shift on
+            toggle.
+          */}
+          {dark ? (
+            <img src="/logos/logo.png" alt="Digital Point" className="h-40 w-auto flex-shrink-0" />
+          ) : (
+            <img src="/logos/logo2-01.png" alt="Digital Point" className="h-40 w-auto flex-shrink-0" />
+          )}
         </div>
         <p className={`text-[11px] tracking-[0.25em] uppercase ${sub}`}>Mission Control</p>
       </div>

@@ -4,7 +4,7 @@ import { useState, useMemo, useEffect } from 'react';
 import dynamic from 'next/dynamic';
 import type { Task, TaskStatus } from '../lib/types';
 import {
-  PROJECTS, GLOBAL_WAR_CHEST, CLIENT_DEALS, USERS, fmtDate, ghs, isExecutive,
+  PROJECTS, GLOBAL_WAR_CHEST, CLIENT_DEALS, USERS, fmtDate, ghs, isExecutive, tierAsString,
   INITIAL_COMPLIANCE_RECORDS, type AuditLogEntry, type ComplianceRecord, type ComplianceStatus,
 } from '../lib/data';
 import TaskPanel from './TaskPanel';
@@ -151,8 +151,11 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
     member: user.name,
     role: user.role,
     initials: user.initials,
-    clearance: user.tier,
-    vaultAccess: user.tier.includes('Tier 1') ? 'GRANTED' : 'DENIED',
+    // Normalized to the descriptive string form: AccessRecord.clearance is
+    // string (matches the CLEARANCE_OPTIONS dropdown below, which only has
+    // descriptive-string entries), but user.tier is now number | string.
+    clearance: tierAsString(user.tier),
+    vaultAccess: tierAsString(user.tier).includes('Tier 1') ? 'GRANTED' : 'DENIED',
   }));
 
   const [complianceRecords, setComplianceRecords] = useState<ComplianceRecord[]>(INITIAL_COMPLIANCE_RECORDS);

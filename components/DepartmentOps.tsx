@@ -7,6 +7,7 @@ import {
   isExecutive,
   selectVisibleTasks,
   deriveDepartmentMetrics,
+  tierAsString,
 } from '../lib/data';
 import { mintSubTaskId } from '../utils/taskUtils';
 import {
@@ -354,7 +355,7 @@ export default function DepartmentOps({ currentUser, tasks, dark, onAddTask, onU
                                         }}
                                       />
                                   }
-                                  {!exec && currentUser.tier.includes('Tier 2') && (
+                                  {!exec && tierAsString(currentUser.tier).includes('Tier 2') && (
                                     <button
                                       type="button"
                                       onClick={() => setPendingDeleteId(child.id)}
@@ -442,7 +443,7 @@ export default function DepartmentOps({ currentUser, tasks, dark, onAddTask, onU
                             <option value="" disabled className="bg-zinc-900 text-white">Select Tier 3 Assignee…</option>
                             {USERS.filter(u =>
                               u.department === activeDepartment &&
-                              u.tier.includes('Tier 3') &&
+                              tierAsString(u.tier).includes('Tier 3') &&
                               u.id !== currentUser.id
                             ).map(u => (
                               <option key={u.id} value={u.id} className="bg-zinc-900 text-white">

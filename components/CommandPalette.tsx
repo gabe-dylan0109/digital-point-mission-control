@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Search } from 'lucide-react';
 import type { User, ViewId } from '../lib/types';
-import { isExecutive } from '../lib/data';
+import { isExecutive, tierAsString } from '../lib/data';
 
 /**
  * This app has no Next.js routes for its views — `currentView` is a single
@@ -53,7 +53,7 @@ export default function CommandPalette({ currentUser, dark, onNavigate }: Comman
   const inputRef = useRef<HTMLInputElement>(null);
 
   const exec = isExecutive(currentUser);
-  const isTier3 = currentUser.tier.includes('Tier 3');
+  const isTier3 = tierAsString(currentUser.tier).includes('Tier 3');
 
   const visibleRoutes = ROUTES.filter(route => {
     if (route.execOnly && !exec) return false;

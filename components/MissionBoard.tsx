@@ -5,7 +5,7 @@ import dynamic from 'next/dynamic';
 import type { Task, TaskStatus, User, Project } from '../lib/types';
 import {
   USERS, PROJECTS, DEPARTMENTS, fmtDate, isExecutive, selectVisibleTasks, deriveExecutiveMetrics,
-  applyFilters, searchVisibleTasks, EMPTY_TASK_FILTERS, type AuditLogEntry, type TaskFilterState,
+  applyFilters, searchVisibleTasks, EMPTY_TASK_FILTERS, tierAsString, type AuditLogEntry, type TaskFilterState,
 } from '../lib/data';
 import TaskPanel from './TaskPanel';
 import ExecutiveMetricBar from './ExecutiveMetricBar';
@@ -161,7 +161,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
   const visibleTasks = useMemo(
     () => {
       const base = selectVisibleTasks(currentUser, tasks);
-      if (currentUser.tier.includes('Tier 3')) {
+      if (tierAsString(currentUser.tier).includes('Tier 3')) {
         return base.filter(t => t.assigneeId === currentUser.id && t.parentTaskId !== null);
       }
       return base.filter(t => t.parentTaskId === null);
@@ -195,7 +195,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
   // seeded without a projectId. We surface them on "My Desk" so the board
   // is never blank for Tier 3 staff.
   const projectScoped = useMemo(() => {
-    const isTier3 = currentUser.tier.includes('Tier 3');
+    const isTier3 = tierAsString(currentUser.tier).includes('Tier 3');
     return visibleTasks.filter(tk => tk.projectId === activeProject.id || (isTier3 && !tk.projectId));
   }, [visibleTasks, activeProject, currentUser.tier]);
 
@@ -369,7 +369,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
       <div className="flex items-center justify-between mb-3 gap-3">
         <div>
           <h1 className={`text-base font-bold ${t.text} tracking-tight`}>
-            {currentUser.tier.includes('Tier 3') ? `My Desk | ${currentUser.name.split(' ')[0].toUpperCase()}'S ASSIGNMENTS` : 'Mission Board | GLOBAL OPERATIONS'}
+            {tierAsString(currentUser.tier).includes('Tier 3') ? `My Desk | ${currentUser.name.split(' ')[0].toUpperCase()}'S ASSIGNMENTS` : 'Mission Board | GLOBAL OPERATIONS'}
           </h1>
         </div>
         <div className="relative">
@@ -511,7 +511,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
               {STATUSES.map(s => <option key={s.key} value={s.key}>{s.label}</option>)}
             </select>
 
-            {!currentUser.tier.includes('Tier 3') && (
+            {!tierAsString(currentUser.tier).includes('Tier 3') && (
               <select
                 value={filters.assigneeId ?? 'ALL'}
                 onChange={e => setFilters(f => ({ ...f, assigneeId: e.target.value === 'ALL' ? null : e.target.value }))}
@@ -587,7 +587,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
         {/* Assignee dimension hidden for Tier 3: their visibleTasks corpus
             is already single-assignee (themselves) by definition, same
             rationale as the Department exclusion below. */}
-        {!currentUser.tier.includes('Tier 3') && (
+        {!tierAsString(currentUser.tier).includes('Tier 3') && (
           <select
             value={filters.assigneeId ?? 'ALL'}
             onChange={e => setFilters(f => ({ ...f, assigneeId: e.target.value === 'ALL' ? null : e.target.value }))}
@@ -695,7 +695,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
                 <div className="flex items-center gap-2">
                   <col.icon size={14} className={t.sub} />
                   <h3 className={`text-sm font-semibold ${dark ? 'text-zinc-300' : 'text-zinc-700'}`}>
-                    {currentUser.tier.includes('Tier 3') && col.tier3Label ? col.tier3Label : col.label}
+                    {tierAsString(currentUser.tier).includes('Tier 3') && col.tier3Label ? col.tier3Label : col.label}
                   </h3>
                   <span className={`font-mono text-[11px] ${t.sub}`}>{columnTasks.length}</span>
                 </div>

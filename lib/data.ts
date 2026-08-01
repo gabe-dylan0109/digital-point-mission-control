@@ -97,8 +97,23 @@ export function getUserById(id: string): User | undefined {
   return USERS.find(u => u.id === id);
 }
 
+/**
+ * Normalizes User.tier (transitionally number | string — see lib/types.ts)
+ * into the descriptive string format every tier check in this codebase
+ * already `.includes('Tier N')`-matches against. A numeric tier (the real
+ * Supabase profiles.tier column, e.g. 1/2/3) becomes 'Tier 1'/'Tier 2'/
+ * 'Tier 3'; a string tier (legacy mock data, e.g. 'Tier 1 — Executive')
+ * passes through completely unchanged, so every existing .includes() check
+ * against the full descriptive string keeps matching exactly as before —
+ * this is a pure addition for the numeric case, not a behavior change for
+ * the string case.
+ */
+export function tierAsString(tier: number | string): string {
+  return typeof tier === 'number' ? `Tier ${tier}` : tier;
+}
+
 export function isExecutive(user: User): boolean {
-  return user.tier.includes('Tier 1');
+  return tierAsString(user.tier).includes('Tier 1');
 }
 
 export function fmtDate(d: string): string {
@@ -518,8 +533,8 @@ Propose new event names in #data-analytics before shipping — **retroactive ren
  */
 export function selectVisibleSOPDocuments(currentUser: User | undefined, docs: SOPDocument[]): SOPDocument[] {
   if (!currentUser) return docs.filter(d => d.clearanceTier === 'Tier 3');
-  if (currentUser.tier.includes('Tier 1')) return docs;
-  if (currentUser.tier.includes('Tier 2')) return docs.filter(d => d.clearanceTier !== 'Tier 1');
+  if (tierAsString(currentUser.tier).includes('Tier 1')) return docs;
+  if (tierAsString(currentUser.tier).includes('Tier 2')) return docs.filter(d => d.clearanceTier !== 'Tier 1');
   return docs.filter(d => d.clearanceTier === 'Tier 3');
 }
 
@@ -853,7 +868,7 @@ export function selectNotifications(
   // L3 ENFORCEMENT: A user must NEVER see a notification for an entity outside their selectVisibleTasks scope.
   const visibleTasks = selectVisibleTasks(currentUser, tasks);
   const visibleTaskIds = new Set(visibleTasks.map(t => t.id));
-  const isTier3 = currentUser.tier.includes('Tier 3');
+  const isTier3 = tierAsString(currentUser.tier).includes('Tier 3');
 
   return auditLog.filter(log => {
     if (log.taskId) {

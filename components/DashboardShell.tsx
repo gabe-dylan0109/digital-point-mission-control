@@ -14,6 +14,7 @@ import ExecutiveVault from './ExecutiveVault';
 import ProfileModal from './ProfileModal';
 import DepartmentOps from './DepartmentOps';
 import CommandPalette from './CommandPalette';
+import FinancialLedger from './FinancialLedger';
 
 interface DashboardShellProps {
   /**
@@ -175,6 +176,9 @@ export default function DashboardShell({ currentUser: initialUser, tasks: initia
             onUpdateTask={updatedTask => setTasks(prev => prev.map(t => t.id === updatedTask.id ? updatedTask : t))}
             onDeleteTask={taskId => setTasks(prev => prev.filter(t => t.id !== taskId))}
           />
+        )}
+        {currentView === 'finance' && (
+          <FinancialLedger currentUser={currentUser} dark={dark} />
         )}
       </main>
 

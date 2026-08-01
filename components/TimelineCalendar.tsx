@@ -2,7 +2,7 @@
 
 import { useState, useMemo } from 'react';
 import type { Task, User } from '../lib/types';
-import { getUserById, selectVisibleTasks } from '../lib/data';
+import { getUserById, selectVisibleTasks, tierAsString } from '../lib/data';
 import TaskPanel from './TaskPanel';
 
 interface TimelineCalendarProps {
@@ -50,8 +50,8 @@ export default function TimelineCalendar({ currentUser, tasks, setTasks, dark }:
   const handleDropOnDate = (fullDate: string) => {
     const task = tasks.find(tk => tk.id === draggedTaskId);
     if (task) {
-      const isTier1 = currentUser.tier.includes('Tier 1');
-      const isTier2 = currentUser.tier.includes('Tier 2');
+      const isTier1 = tierAsString(currentUser.tier).includes('Tier 1');
+      const isTier2 = tierAsString(currentUser.tier).includes('Tier 2');
       const authorized = isTier1 || (isTier2 && task.assigneeId !== currentUser.id);
 
       if (authorized) {
@@ -106,7 +106,7 @@ export default function TimelineCalendar({ currentUser, tasks, setTasks, dark }:
     // Tier 1 Executives see everything. selectVisibleTasks() is the
     // single enforcing selector — we never map over the raw prop directly.
     let list = selectVisibleTasks(currentUser, tasks);
-    if (currentUser.tier.includes('Tier 3')) {
+    if (tierAsString(currentUser.tier).includes('Tier 3')) {
       list = list.filter(tk => tk.assigneeId === currentUser.id && tk.parentTaskId !== null);
     }
     list.forEach(tk => {

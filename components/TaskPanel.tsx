@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Task, TaskComment, TaskStatus, User } from '../lib/types';
 import {
   USERS, DEPARTMENT_LABELS, normalizeTask, selectAssignableUsers, isExecutive,
-  resolveTaskAttachments, selectLinkedSOPs, SOP_DOCUMENTS, type AuditLogEntry,
+  resolveTaskAttachments, selectLinkedSOPs, SOP_DOCUMENTS, tierAsString, type AuditLogEntry,
 } from '../lib/data';
 import {
   CircleDashed, Timer, Eye, CheckCircle2, X, AlertTriangle,
@@ -162,8 +162,8 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
   // currentUser — both are non-optional on the Task/User types, and even
   // if either were absent at runtime, equality against undefined just
   // evaluates to false rather than crashing.
-  const isTier1 = currentUser.tier.includes('Tier 1');
-  const isTier2 = currentUser.tier.includes('Tier 2');
+  const isTier1 = tierAsString(currentUser.tier).includes('Tier 1');
+  const isTier2 = tierAsString(currentUser.tier).includes('Tier 2');
   const canEditDueDate = isTier1 || (isTier2 && draftTask.assigneeId !== currentUser.id);
 
   const updateDraft = (patch: Partial<Task>) => {
@@ -331,7 +331,7 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
                   <label className={`block text-xs font-medium mb-2 ${label}`}>Status</label>
                   <div className="flex flex-wrap gap-2">
                     {ALL_STATUSES.map(s => {
-                      const displayLabel = s.key === 'deployed' && currentUser.tier.includes('Tier 3') ? 'Completed' : s.label;
+                      const displayLabel = s.key === 'deployed' && tierAsString(currentUser.tier).includes('Tier 3') ? 'Completed' : s.label;
                       return (
                         <button
                           key={s.key}

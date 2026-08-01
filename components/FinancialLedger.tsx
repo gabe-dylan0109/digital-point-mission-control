@@ -1,0 +1,613 @@
+'use client';
+
+import { useState, useEffect, useCallback, useMemo, type FormEvent } from 'react';
+import type { User } from '../lib/types';
+import { tierAsString } from '../lib/data';
+import {
+  fetchFinancialOverview,
+  createInvoice,
+  createExpense,
+  type FinancialOverview,
+  type InvoiceRow,
+  type ExpenseRow,
+} from '../app/actions/finance.actions';
+import { Plus, X, BarChart3, PieChart, Loader2 } from 'lucide-react';
+
+interface FinancialLedgerProps {
+  dark: boolean;
+  currentUser: User;
+}
+
+type LedgerStatus = 'Paid' | 'Pending' | 'Overdue';
+
+const STATUS_STYLES: Record<LedgerStatus, string> = {
+  Paid: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30',
+  Pending: 'bg-amber-500/15 text-amber-400 border-amber-500/30',
+  Overdue: 'bg-rose-500/15 text-rose-400 border-rose-500/30',
+};
+
+const BUDGET_COLORS: { bar: string; track: string }[] = [
+  { bar: 'bg-indigo-500', track: 'bg-indigo-950/40' },
+  { bar: 'bg-cyan-500', track: 'bg-cyan-950/40' },
+  { bar: 'bg-amber-500', track: 'bg-amber-950/40' },
+  { bar: 'bg-rose-500', track: 'bg-rose-950/40' },
+  { bar: 'bg-emerald-500', track: 'bg-emerald-950/40' },
+];
+
+const EMPTY_INVOICE_FORM = { description: '', client: '', amount: '', status: 'Pending' as LedgerStatus, dueDate: '' };
+const EMPTY_EXPENSE_FORM = { item: '', vendor: '', amount: '', status: 'Pending' as LedgerStatus, expenseDate: '' };
+
+function StatusPill({ status }: { status: LedgerStatus }) {
+  return (
+    <span className={`inline-flex items-center rounded-full border px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide ${STATUS_STYLES[status]}`}>
+      {status}
+    </span>
+  );
+}
+
+function usd(n: number): string {
+  return `$${n.toLocaleString('en-US', { maximumFractionDigits: 0 })}`;
+}
+
+function formatDate(iso: string | null): string {
+  if (!iso) return '—';
+  return new Date(iso).toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' });
+}
+
+function monthLabel(iso: string): string {
+  return new Date(iso).toLocaleDateString('en-US', { month: 'short', year: '2-digit' });
+}
+
+export default function FinancialLedger({ dark, currentUser }: FinancialLedgerProps) {
+  const [overview, setOverview] = useState<FinancialOverview | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  const [chartMode, setChartMode] = useState<'bar' | 'pie'>('bar');
+
+  const [showAddModal, setShowAddModal] = useState(false);
+  const [entryType, setEntryType] = useState<'invoice' | 'expense'>('invoice');
+  const [invoiceForm, setInvoiceForm] = useState(EMPTY_INVOICE_FORM);
+  const [expenseForm, setExpenseForm] = useState(EMPTY_EXPENSE_FORM);
+  const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+
+  // Same tierAsString-based check every other tier gate in this codebase
+  // uses (see isExecutive/lib/data.ts) — Sidebar.tsx already keeps Tier 3
+  // off this view's nav entirely, but the "+ Add Entry" trigger is gated
+  // here too as defense in depth, and finance.actions.ts independently
+  // re-checks on the server since a client-side hide is not an
+  // authorization boundary.
+  const isFinanceAuthorized =
+    tierAsString(currentUser.tier).includes('Tier 1') || tierAsString(currentUser.tier).includes('Tier 2');
+
+  const loadOverview = useCallback(async () => {
+    setIsLoading(true);
+    setLoadError(null);
+    try {
+      const result = await fetchFinancialOverview();
+      if ('error' in result) {
+        setLoadError(result.error);
+      } else {
+        setOverview(result);
+      }
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : 'Failed to load financial data.');
+    }
+    setIsLoading(false);
+  }, []);
+
+  // finance.actions.ts's fetchFinancialOverview is called directly from
+  // this Client Component rather than fetched server-side in app/page.tsx
+  // and prop-drilled through DashboardShell — neither of those two files is
+  // in this task's scope, and Server Actions are directly callable from
+  // client code (the same pattern LoginPage.tsx and MissionBoard.tsx
+  // already use for loginUser/createTask). Tradeoff versus the tasks/
+  // app/page.tsx pattern: this view shows a brief loading state on first
+  // mount instead of arriving pre-rendered with data, since there's no SSR
+  // hand-off for it.
+  useEffect(() => {
+    loadOverview();
+  }, [loadOverview]);
+
+  // Memoized (not just `?? []`) so the fallback empty array is referentially
+  // stable across renders — otherwise every render hands the useMemo hooks
+  // below a "new" array and defeats their memoization (react-hooks/
+  // exhaustive-deps flags exactly this).
+  const invoices: InvoiceRow[] = useMemo(() => overview?.invoices ?? [], [overview]);
+  const expenses: ExpenseRow[] = useMemo(() => overview?.expenses ?? [], [overview]);
+  const projectBudgets = useMemo(() => overview?.projectBudgets ?? [], [overview]);
+
+  // "Cash flow" = money that has actually moved, not what's merely
+  // invoiced/billed — Pending and Overdue invoices are receivables, not yet
+  // received revenue, so only Paid rows feed these totals.
+  const revenueTotal = useMemo(
+    () => invoices.filter(i => i.status === 'Paid').reduce((sum, i) => sum + Number(i.amount), 0),
+    [invoices]
+  );
+  const expenseTotal = useMemo(
+    () => expenses.filter(e => e.status === 'Paid').reduce((sum, e) => sum + Number(e.amount), 0),
+    [expenses]
+  );
+  const netCashFlow = revenueTotal - expenseTotal;
+
+  // Bar-chart mode groups live Paid rows by month instead of the old
+  // hardcoded 6-month mock array — there's no monthly-aggregate column in
+  // the live schema, and this scales naturally as real entries accumulate
+  // rather than assuming exactly 6 months of history exist.
+  const monthlyData = useMemo(() => {
+    const map = new Map<string, { revenue: number; expenses: number; order: number }>();
+    invoices.filter(i => i.status === 'Paid').forEach(i => {
+      const dateStr = i.due_date ?? i.created_at;
+      const key = monthLabel(dateStr);
+      const order = new Date(dateStr).getTime();
+      const entry = map.get(key) ?? { revenue: 0, expenses: 0, order };
+      entry.revenue += Number(i.amount);
+      map.set(key, entry);
+    });
+    expenses.filter(e => e.status === 'Paid').forEach(e => {
+      const dateStr = e.expense_date ?? e.created_at;
+      const key = monthLabel(dateStr);
+      const order = new Date(dateStr).getTime();
+      const entry = map.get(key) ?? { revenue: 0, expenses: 0, order };
+      entry.expenses += Number(e.amount);
+      map.set(key, entry);
+    });
+    return Array.from(map.entries())
+      .map(([month, v]) => ({ month, ...v }))
+      .sort((a, b) => a.order - b.order);
+  }, [invoices, expenses]);
+
+  const maxCashFlow = Math.max(1, ...monthlyData.flatMap(m => [m.revenue, m.expenses]));
+
+  const pieTotal = revenueTotal + expenseTotal;
+  const revenuePct = pieTotal > 0 ? (revenueTotal / pieTotal) * 100 : 0;
+
+  const card = dark ? 'bg-zinc-900 border-zinc-800' : 'bg-white border-zinc-200 shadow-sm';
+  const cardBg = dark ? 'bg-zinc-900' : 'bg-white';
+  const text = dark ? 'text-white' : 'text-zinc-900';
+  const sub = dark ? 'text-zinc-400' : 'text-zinc-500';
+  const rowBorder = dark ? 'border-zinc-800' : 'border-zinc-100';
+  const headText = dark ? 'text-zinc-500' : 'text-zinc-400';
+  const modal = dark ? 'bg-zinc-900 border-zinc-700' : 'bg-white border-zinc-200';
+  const input = dark ? 'bg-zinc-950 border-zinc-800 text-white' : 'bg-zinc-50 border-zinc-200 text-zinc-900';
+  const label = dark ? 'text-zinc-500' : 'text-zinc-400';
+
+  const resetForms = () => {
+    setInvoiceForm(EMPTY_INVOICE_FORM);
+    setExpenseForm(EMPTY_EXPENSE_FORM);
+    setEntryType('invoice');
+    setSubmitError(null);
+  };
+
+  const closeModal = () => {
+    setShowAddModal(false);
+    resetForms();
+  };
+
+  const handleSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    setSubmitError(null);
+
+    const amountValue =
+      entryType === 'invoice' ? parseFloat(invoiceForm.amount) : parseFloat(expenseForm.amount);
+    if (!Number.isFinite(amountValue) || amountValue <= 0) {
+      setSubmitError('Enter a valid amount greater than 0.');
+      return;
+    }
+    if (entryType === 'invoice' && (!invoiceForm.description.trim() || !invoiceForm.client.trim())) {
+      setSubmitError('Description and client are required.');
+      return;
+    }
+    if (entryType === 'expense' && (!expenseForm.item.trim() || !expenseForm.vendor.trim())) {
+      setSubmitError('Item and vendor are required.');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const result =
+        entryType === 'invoice'
+          ? await createInvoice({
+              description: invoiceForm.description.trim(),
+              client: invoiceForm.client.trim(),
+              amount: amountValue,
+              status: invoiceForm.status,
+              dueDate: invoiceForm.dueDate || undefined,
+            })
+          : await createExpense({
+              item: expenseForm.item.trim(),
+              vendor: expenseForm.vendor.trim(),
+              amount: amountValue,
+              status: expenseForm.status,
+              expenseDate: expenseForm.expenseDate || undefined,
+            });
+
+      if ('error' in result) {
+        setSubmitError(result.error);
+        setSubmitting(false);
+        return;
+      }
+
+      closeModal();
+      // createInvoice/createExpense call revalidatePath('/'), but this
+      // component's data arrives via a direct client-side Server Action
+      // call rather than a server-rendered prop, so route revalidation
+      // alone won't refresh it — an explicit refetch is what actually
+      // brings the new row onto screen.
+      await loadOverview();
+    } catch (err) {
+      setSubmitError(err instanceof Error ? err.message : 'Failed to save entry.');
+    }
+    setSubmitting(false);
+  };
+
+  return (
+    <div className={`flex-1 overflow-y-auto p-8 ${dark ? 'bg-zinc-950 text-zinc-300' : 'bg-zinc-50 text-zinc-600'}`}>
+      {/*
+        Deliberate departure from the app's industrial-concrete/brutalist
+        language, per this module's own design-language exception: vibrant
+        gradients, soft shadows, rounded cards, and saturated status colors
+        instead of sharp borders and muted monochrome.
+      */}
+      <div className="mb-8 flex items-start justify-between gap-4">
+        <div>
+          <h1 className={`text-3xl font-bold tracking-tight ${text}`}>Financial Ledger</h1>
+          <p className={`text-sm mt-1 ${sub}`}>Cash flow, receivables, payables, and project burn rate — Tier 1 &amp; Tier 2 visibility.</p>
+        </div>
+        {isFinanceAuthorized && (
+          <button
+            onClick={() => setShowAddModal(true)}
+            className="shrink-0 flex items-center gap-2 rounded-xl bg-gradient-to-br from-indigo-600 to-indigo-500 text-white px-4 py-2.5 text-sm font-semibold shadow-lg shadow-indigo-500/20 hover:from-indigo-500 hover:to-indigo-400 transition-colors"
+          >
+            <Plus size={16} />
+            Add Entry
+          </button>
+        )}
+      </div>
+
+      {loadError && (
+        <div className={`rounded-2xl border p-4 mb-6 flex items-center justify-between gap-4 ${dark ? 'bg-rose-950/30 border-rose-900/50' : 'bg-rose-50 border-rose-200'}`}>
+          <p className="text-sm font-medium text-rose-400">{loadError}</p>
+          <button
+            onClick={loadOverview}
+            className="shrink-0 text-xs font-bold uppercase tracking-wide text-rose-400 hover:text-rose-300 transition-colors"
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
+      {isLoading ? (
+        <div className={`rounded-2xl border p-16 flex flex-col items-center justify-center gap-3 ${card}`}>
+          <Loader2 size={28} className={`animate-spin ${sub}`} />
+          <p className={`text-sm ${sub}`}>Loading financial data…</p>
+        </div>
+      ) : (
+        <>
+          {/* ── Cash Flow Overview ─────────────────────────────────────── */}
+          <div className={`rounded-2xl border p-6 mb-6 ${card}`}>
+            <div className="flex items-center justify-between mb-6 flex-wrap gap-3">
+              <h2 className={`text-lg font-bold ${text}`}>Cash Flow Overview</h2>
+              <div className="flex items-center gap-4">
+                <div className="flex items-center gap-4 text-xs font-semibold">
+                  <span className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full bg-emerald-500" /> <span className={sub}>Revenue</span></span>
+                  <span className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full bg-rose-500" /> <span className={sub}>Expenses</span></span>
+                </div>
+                <div className={`flex items-center rounded-lg border p-0.5 ${dark ? 'border-zinc-800' : 'border-zinc-200'}`}>
+                  <button
+                    onClick={() => setChartMode('bar')}
+                    aria-label="Bar chart view"
+                    className={`p-1.5 rounded-md transition-colors ${chartMode === 'bar' ? (dark ? 'bg-zinc-800 text-white' : 'bg-zinc-200 text-zinc-900') : sub}`}
+                  >
+                    <BarChart3 size={15} />
+                  </button>
+                  <button
+                    onClick={() => setChartMode('pie')}
+                    aria-label="Pie / distribution view"
+                    className={`p-1.5 rounded-md transition-colors ${chartMode === 'pie' ? (dark ? 'bg-zinc-800 text-white' : 'bg-zinc-200 text-zinc-900') : sub}`}
+                  >
+                    <PieChart size={15} />
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {chartMode === 'bar' ? (
+              monthlyData.length === 0 ? (
+                <p className={`text-sm text-center py-14 ${sub}`}>No paid activity yet — cash flow will chart here once invoices or expenses are marked Paid.</p>
+              ) : (
+                <div className="flex items-end justify-between gap-3 h-48">
+                  {monthlyData.map(m => (
+                    <div key={m.month} className="flex-1 flex flex-col items-center gap-2 h-full justify-end">
+                      <div className="w-full flex items-end justify-center gap-1 flex-1">
+                        <div
+                          className="w-1/2 rounded-t-md bg-gradient-to-t from-emerald-600 to-emerald-400"
+                          style={{ height: `${(m.revenue / maxCashFlow) * 100}%` }}
+                          title={`Revenue: ${usd(m.revenue)}`}
+                        />
+                        <div
+                          className="w-1/2 rounded-t-md bg-gradient-to-t from-rose-600 to-rose-400"
+                          style={{ height: `${(m.expenses / maxCashFlow) * 100}%` }}
+                          title={`Expenses: ${usd(m.expenses)}`}
+                        />
+                      </div>
+                      <span className={`text-[11px] font-bold uppercase tracking-wide ${headText}`}>{m.month}</span>
+                    </div>
+                  ))}
+                </div>
+              )
+            ) : (
+              <div className="flex flex-col sm:flex-row items-center gap-8 py-4">
+                <div className="relative w-40 h-40 shrink-0">
+                  <div
+                    className="absolute inset-0 rounded-full"
+                    style={{
+                      background:
+                        pieTotal > 0
+                          ? `conic-gradient(#10b981 0% ${revenuePct}%, #f43f5e ${revenuePct}% 100%)`
+                          : dark ? '#27272a' : '#e4e4e7',
+                    }}
+                  />
+                  <div className={`absolute inset-[18%] rounded-full flex flex-col items-center justify-center ${cardBg}`}>
+                    <span className={`text-xl font-bold ${text}`}>{pieTotal > 0 ? `${Math.round(revenuePct)}%` : '—'}</span>
+                    <span className={`text-[9px] uppercase tracking-wide ${headText}`}>Revenue Share</span>
+                  </div>
+                </div>
+                <div className="flex-1 w-full space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="flex items-center gap-2 text-sm font-semibold"><span className="h-2.5 w-2.5 rounded-full bg-emerald-500" /> <span className={text}>Revenue</span></span>
+                    <span className={`text-sm font-bold ${text}`}>{usd(revenueTotal)}</span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="flex items-center gap-2 text-sm font-semibold"><span className="h-2.5 w-2.5 rounded-full bg-rose-500" /> <span className={text}>Expenses</span></span>
+                    <span className={`text-sm font-bold ${text}`}>{usd(expenseTotal)}</span>
+                  </div>
+                  <div className={`flex items-center justify-between pt-3 border-t ${rowBorder}`}>
+                    <span className={`text-sm font-semibold ${text}`}>Net Cash Flow</span>
+                    <span className={`text-sm font-bold ${netCashFlow >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>{usd(netCashFlow)}</span>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
+            {/* ── Accounts Receivable ──────────────────────────────────── */}
+            <div className={`rounded-2xl border p-6 ${card}`}>
+              <h2 className={`text-lg font-bold mb-4 ${text}`}>Accounts Receivable</h2>
+              {invoices.length === 0 ? (
+                <p className={`text-sm text-center py-8 ${sub}`}>No invoices yet.</p>
+              ) : (
+                <div className="space-y-1">
+                  <div className={`grid grid-cols-[2fr_1fr_1fr] gap-3 pb-2 text-[10px] font-bold uppercase tracking-widest border-b ${rowBorder} ${headText}`}>
+                    <span>Invoice</span><span className="text-right">Amount</span><span className="text-right">Status</span>
+                  </div>
+                  {invoices.map(inv => (
+                    <div key={inv.id} className={`grid grid-cols-[2fr_1fr_1fr] gap-3 items-center py-3 border-b last:border-0 ${rowBorder}`}>
+                      <div className="min-w-0">
+                        <p className={`text-sm font-semibold truncate ${text}`}>{inv.description}</p>
+                        <p className={`text-xs truncate ${sub}`}>{inv.client} · Due {formatDate(inv.due_date)}</p>
+                      </div>
+                      <span className={`text-sm font-bold text-right ${text}`}>{usd(Number(inv.amount))}</span>
+                      <div className="flex justify-end">
+                        <StatusPill status={inv.status} />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* ── Accounts Payable ─────────────────────────────────────── */}
+            <div className={`rounded-2xl border p-6 ${card}`}>
+              <h2 className={`text-lg font-bold mb-4 ${text}`}>Accounts Payable</h2>
+              {expenses.length === 0 ? (
+                <p className={`text-sm text-center py-8 ${sub}`}>No expenses yet.</p>
+              ) : (
+                <div className="space-y-1">
+                  <div className={`grid grid-cols-[2fr_1fr_1fr] gap-3 pb-2 text-[10px] font-bold uppercase tracking-widest border-b ${rowBorder} ${headText}`}>
+                    <span>Expense</span><span className="text-right">Amount</span><span className="text-right">Status</span>
+                  </div>
+                  {expenses.map(exp => (
+                    <div key={exp.id} className={`grid grid-cols-[2fr_1fr_1fr] gap-3 items-center py-3 border-b last:border-0 ${rowBorder}`}>
+                      <div className="min-w-0">
+                        <p className={`text-sm font-semibold truncate ${text}`}>{exp.item}</p>
+                        <p className={`text-xs truncate ${sub}`}>{exp.vendor} · {formatDate(exp.expense_date)}</p>
+                      </div>
+                      <span className={`text-sm font-bold text-right ${text}`}>{usd(Number(exp.amount))}</span>
+                      <div className="flex justify-end">
+                        <StatusPill status={exp.status} />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* ── Project Budgets ──────────────────────────────────────────── */}
+          <div className={`rounded-2xl border p-6 ${card}`}>
+            <h2 className={`text-lg font-bold mb-5 ${text}`}>Project Budgets</h2>
+            {projectBudgets.length === 0 ? (
+              <p className={`text-sm text-center py-8 ${sub}`}>No project budgets recorded yet.</p>
+            ) : (
+              <div className="space-y-5">
+                {projectBudgets.map((p, idx) => {
+                  const total = Number(p.total_budget);
+                  const spent = Number(p.amount_spent);
+                  const pct = total > 0 ? Math.min(100, Math.round((spent / total) * 100)) : 0;
+                  const colors = BUDGET_COLORS[idx % BUDGET_COLORS.length];
+                  return (
+                    <div key={p.id}>
+                      <div className="flex items-center justify-between mb-1.5">
+                        <span className={`text-sm font-semibold ${text}`}>{p.project_name}</span>
+                        <span className={`text-xs font-bold ${sub}`}>{usd(spent)} / {usd(total)} <span className={pct >= 90 ? 'text-rose-400' : ''}>({pct}%)</span></span>
+                      </div>
+                      <div className={`w-full h-3 rounded-full overflow-hidden ${colors.track}`}>
+                        <div
+                          className={`h-full rounded-full ${colors.bar} transition-all duration-500`}
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </>
+      )}
+
+      {/* ── Add Entry Modal ──────────────────────────────────────────────── */}
+      {showAddModal && isFinanceAuthorized && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4" onClick={closeModal}>
+          <div className={`w-full max-w-md rounded-2xl border shadow-2xl max-h-[90vh] overflow-y-auto ${modal}`} onClick={e => e.stopPropagation()}>
+            <div className={`sticky top-0 z-10 flex items-center justify-between p-6 border-b ${dark ? 'bg-zinc-900 border-zinc-800' : 'bg-white border-zinc-200'}`}>
+              <h2 className={`text-sm font-bold tracking-[0.2em] uppercase ${text}`}>Add Entry</h2>
+              <button onClick={closeModal} className={`${label} hover:text-white transition-colors`}>
+                <X size={18} />
+              </button>
+            </div>
+
+            <form onSubmit={handleSubmit} className="p-6 space-y-5">
+              <div className={`flex items-center rounded-xl border p-1 ${dark ? 'border-zinc-800' : 'border-zinc-200'}`}>
+                <button
+                  type="button"
+                  onClick={() => setEntryType('invoice')}
+                  className={`flex-1 rounded-lg py-2 text-xs font-bold uppercase tracking-wide transition-colors ${entryType === 'invoice' ? 'bg-indigo-600 text-white' : sub}`}
+                >
+                  Invoice
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEntryType('expense')}
+                  className={`flex-1 rounded-lg py-2 text-xs font-bold uppercase tracking-wide transition-colors ${entryType === 'expense' ? 'bg-indigo-600 text-white' : sub}`}
+                >
+                  Expense
+                </button>
+              </div>
+
+              {entryType === 'invoice' ? (
+                <div className="space-y-4">
+                  <div>
+                    <label className={`block text-[10px] font-bold tracking-wider uppercase mb-1.5 ${label}`}>Description</label>
+                    <input
+                      value={invoiceForm.description}
+                      onChange={e => setInvoiceForm(prev => ({ ...prev, description: e.target.value }))}
+                      className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none ${input}`}
+                    />
+                  </div>
+                  <div>
+                    <label className={`block text-[10px] font-bold tracking-wider uppercase mb-1.5 ${label}`}>Client</label>
+                    <input
+                      value={invoiceForm.client}
+                      onChange={e => setInvoiceForm(prev => ({ ...prev, client: e.target.value }))}
+                      className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none ${input}`}
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className={`block text-[10px] font-bold tracking-wider uppercase mb-1.5 ${label}`}>Amount ($)</label>
+                      <input
+                        type="number" min="0" step="0.01"
+                        value={invoiceForm.amount}
+                        onChange={e => setInvoiceForm(prev => ({ ...prev, amount: e.target.value }))}
+                        className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none ${input}`}
+                      />
+                    </div>
+                    <div>
+                      <label className={`block text-[10px] font-bold tracking-wider uppercase mb-1.5 ${label}`}>Due Date</label>
+                      <input
+                        type="date"
+                        value={invoiceForm.dueDate}
+                        onChange={e => setInvoiceForm(prev => ({ ...prev, dueDate: e.target.value }))}
+                        className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none ${input}`}
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label className={`block text-[10px] font-bold tracking-wider uppercase mb-1.5 ${label}`}>Status</label>
+                    <select
+                      value={invoiceForm.status}
+                      onChange={e => setInvoiceForm(prev => ({ ...prev, status: e.target.value as LedgerStatus }))}
+                      className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none ${input}`}
+                    >
+                      <option value="Pending">Pending</option>
+                      <option value="Paid">Paid</option>
+                      <option value="Overdue">Overdue</option>
+                    </select>
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  <div>
+                    <label className={`block text-[10px] font-bold tracking-wider uppercase mb-1.5 ${label}`}>Item</label>
+                    <input
+                      value={expenseForm.item}
+                      onChange={e => setExpenseForm(prev => ({ ...prev, item: e.target.value }))}
+                      className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none ${input}`}
+                    />
+                  </div>
+                  <div>
+                    <label className={`block text-[10px] font-bold tracking-wider uppercase mb-1.5 ${label}`}>Vendor</label>
+                    <input
+                      value={expenseForm.vendor}
+                      onChange={e => setExpenseForm(prev => ({ ...prev, vendor: e.target.value }))}
+                      className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none ${input}`}
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className={`block text-[10px] font-bold tracking-wider uppercase mb-1.5 ${label}`}>Amount ($)</label>
+                      <input
+                        type="number" min="0" step="0.01"
+                        value={expenseForm.amount}
+                        onChange={e => setExpenseForm(prev => ({ ...prev, amount: e.target.value }))}
+                        className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none ${input}`}
+                      />
+                    </div>
+                    <div>
+                      <label className={`block text-[10px] font-bold tracking-wider uppercase mb-1.5 ${label}`}>Expense Date</label>
+                      <input
+                        type="date"
+                        value={expenseForm.expenseDate}
+                        onChange={e => setExpenseForm(prev => ({ ...prev, expenseDate: e.target.value }))}
+                        className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none ${input}`}
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label className={`block text-[10px] font-bold tracking-wider uppercase mb-1.5 ${label}`}>Status</label>
+                    <select
+                      value={expenseForm.status}
+                      onChange={e => setExpenseForm(prev => ({ ...prev, status: e.target.value as LedgerStatus }))}
+                      className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none ${input}`}
+                    >
+                      <option value="Pending">Pending</option>
+                      <option value="Paid">Paid</option>
+                      <option value="Overdue">Overdue</option>
+                    </select>
+                  </div>
+                </div>
+              )}
+
+              {submitError && (
+                <p className="text-xs font-medium text-rose-400">{submitError}</p>
+              )}
+
+              <button
+                type="submit"
+                disabled={submitting}
+                className="w-full flex items-center justify-center gap-2 rounded-2xl bg-indigo-600 text-white py-3 text-sm font-semibold uppercase tracking-wide hover:bg-indigo-500 transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
+              >
+                {submitting && <Loader2 size={14} className="animate-spin" />}
+                {submitting ? 'Saving…' : 'Save Entry'}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
