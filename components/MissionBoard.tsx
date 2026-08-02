@@ -4,12 +4,12 @@ import { useState, useMemo, useEffect, useRef } from 'react';
 import dynamic from 'next/dynamic';
 import type { Task, TaskStatus, User, Project } from '../lib/types';
 import {
-  USERS, PROJECTS, DEPARTMENTS, fmtDate, isExecutive, selectVisibleTasks, deriveExecutiveMetrics,
+  PROJECTS, DEPARTMENTS, fmtDate, isExecutive, selectVisibleTasks, deriveExecutiveMetrics,
   applyFilters, searchVisibleTasks, EMPTY_TASK_FILTERS, tierAsString, type AuditLogEntry, type TaskFilterState,
 } from '../lib/data';
 import TaskPanel from './TaskPanel';
 import ExecutiveMetricBar from './ExecutiveMetricBar';
-import { createTask, updateTaskStatus } from '../app/actions/task.actions';
+import { createTask, updateTaskStatus, fetchAssignableProfiles, type AssignableProfileRow } from '../app/actions/task.actions';
 import {
   CircleDashed, Timer, Eye, CheckCircle2, Search, ChevronDown, X, LayoutGrid, Boxes, SlidersHorizontal
 } from 'lucide-react';
@@ -72,13 +72,27 @@ function StatusBadge({ status, dark }: { status: TaskStatus; dark: boolean }) {
   );
 }
 
-function Avatar({ user }: { user?: User }) {
+// Narrowed to exactly what this component uses (name + initials) rather
+// than the full User shape — its one caller now resolves assignees against
+// live public.profiles (AssignableProfileRow), which has no `initials`
+// field of its own to hand through unchanged.
+function Avatar({ user }: { user?: { name: string; initials: string } }) {
   if (!user) return <div className="h-6 w-6 rounded-full bg-zinc-800 shrink-0" />;
   return (
     <div className="h-6 w-6 text-[10px] shrink-0 rounded-full bg-zinc-800 grid place-items-center font-semibold text-zinc-200" title={user.name}>
       {user.initials}
     </div>
   );
+}
+
+/** Mirrors app/page.tsx's deriveInitials() — public.profiles has no
+ *  precomputed initials column, only full_name, so this app-side derivation
+ *  is duplicated locally rather than shared, matching this codebase's own
+ *  established convention for small per-file server/data helpers (e.g.
+ *  getSupabaseServerClient duplicated across each app/actions/*.ts file). */
+function deriveInitials(name: string): string {
+  const initials = name.trim().split(/\s+/).slice(0, 2).map(part => part[0]?.toUpperCase() ?? '').join('');
+  return initials || '??';
 }
 
 interface MissionBoardProps {
@@ -111,11 +125,46 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
   const [newTaskError, setNewTaskError] = useState<string | null>(null);
   const [newTaskEntered, setNewTaskEntered] = useState(false);
 
+  // Live public.profiles read, replacing every USERS (mock array) lookup
+  // in this file. Fetched once per currentUser.department: for an
+  // executive (the only caller of the New Task modal this feeds) the
+  // server returns the full, unfiltered roster regardless of the
+  // department argument, so this is also what draftDeptUsers/
+  // assigneeOptions/the department-remap logic below filter client-side.
+  // For a non-executive viewer it returns just their own department —
+  // correct, since selectVisibleTasks() already restricts what tasks (and
+  // therefore what assignees) they can see to that same department.
+  const [allProfiles, setAllProfiles] = useState<AssignableProfileRow[]>([]);
+  const [profilesError, setProfilesError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchAssignableProfiles(currentUser.department)
+      .then(result => {
+        if (cancelled) return;
+        if ('error' in result) {
+          setProfilesError(result.error);
+          setAllProfiles([]);
+        } else {
+          setProfilesError(null);
+          setAllProfiles(result);
+        }
+      })
+      .catch(err => {
+        if (cancelled) return;
+        setProfilesError(err instanceof Error ? err.message : 'Failed to load personnel.');
+        setAllProfiles([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [currentUser.department]);
+
   // Draft New Task modal — assignee options are strictly re-derived from
-  // the selected department (DP-BUG-01), never the full USERS roster.
+  // the selected department (DP-BUG-01), never a full unfiltered roster.
   const draftDeptUsers = useMemo(
-    () => USERS.filter(u => u.department === draftDepartment),
-    [draftDepartment]
+    () => allProfiles.filter(p => p.department === draftDepartment),
+    [allProfiles, draftDepartment]
   );
 
   useEffect(() => {
@@ -213,8 +262,8 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
   // can never see (or filter by) an assignee outside their department.
   const assigneeOptions = useMemo(() => {
     const ids = new Set(visibleTasks.map(tk => tk.assigneeId).filter(Boolean));
-    return USERS.filter(u => ids.has(u.id));
-  }, [visibleTasks]);
+    return allProfiles.filter(p => ids.has(p.id));
+  }, [visibleTasks, allProfiles]);
 
   // Sprint 13 — fenced global search. Searches the FULL RBAC-visible corpus
   // (all projects), not just the active one, since this is a "jump to task"
@@ -518,7 +567,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
                 className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none cursor-pointer ${t.input}`}
               >
                 <option value="ALL">All Assignees</option>
-                {assigneeOptions.map(u => <option key={u.id} value={u.id}>{u.name}</option>)}
+                {assigneeOptions.map(u => <option key={u.id} value={u.id}>{u.full_name}</option>)}
               </select>
             )}
 
@@ -544,7 +593,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
                 )}
                 {filters.assigneeId && (
                   <FilterChip
-                    label={`ASSIGNEE: ${USERS.find(u => u.id === filters.assigneeId)?.name ?? filters.assigneeId}`}
+                    label={`ASSIGNEE: ${allProfiles.find(p => p.id === filters.assigneeId)?.full_name ?? filters.assigneeId}`}
                     onRemove={() => setFilters(f => ({ ...f, assigneeId: null }))}
                     dark={dark}
                   />
@@ -594,7 +643,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
             className={`rounded-full border px-3 py-1.5 text-xs font-medium outline-none cursor-pointer ${t.input}`}
           >
             <option value="ALL">All Assignees</option>
-            {assigneeOptions.map(u => <option key={u.id} value={u.id}>{u.name}</option>)}
+            {assigneeOptions.map(u => <option key={u.id} value={u.id}>{u.full_name}</option>)}
           </select>
         )}
 
@@ -621,7 +670,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
         )}
         {filters.assigneeId && (
           <FilterChip
-            label={`ASSIGNEE: ${USERS.find(u => u.id === filters.assigneeId)?.name ?? filters.assigneeId}`}
+            label={`ASSIGNEE: ${allProfiles.find(p => p.id === filters.assigneeId)?.full_name ?? filters.assigneeId}`}
             onRemove={() => setFilters(f => ({ ...f, assigneeId: null }))}
             dark={dark}
           />
@@ -710,7 +759,10 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
               </header>
               <div className="grid gap-2">
                 {columnTasks.map(task => {
-                  const assignee   = USERS.find(u => u.id === task.assigneeId);
+                  const assigneeProfile = allProfiles.find(p => p.id === task.assigneeId);
+                  const assignee = assigneeProfile
+                    ? { name: assigneeProfile.full_name, initials: deriveInitials(assigneeProfile.full_name) }
+                    : undefined;
                   const subTasks   = tasks.filter(t => t.parentTaskId === task.id);
                   const subTotal   = subTasks.length;
                   const subDone    = subTasks.filter(t => t.status === 'deployed').length;
@@ -850,10 +902,17 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
                       form is exec-only, so the old `exec ||` bypass meant
                       the assignee list never actually narrowed to the
                       selected department at all. */}
-                  {draftDeptUsers.map(u => (
-                    <option key={u.id} value={u.id}>{u.name} — {u.role}</option>
+                  {/* No `role` column on public.profiles (verified against
+                      the live schema) — and department is redundant to show
+                      here anyway, since draftDeptUsers is already filtered
+                      to draftDepartment. */}
+                  {draftDeptUsers.map(p => (
+                    <option key={p.id} value={p.id}>{p.full_name}</option>
                   ))}
                 </select>
+                {profilesError && (
+                  <p className="mt-1.5 text-xs font-medium text-rose-400">{profilesError}</p>
+                )}
               </div>
               <div>
                 <label className={`block text-xs font-bold mb-2 ${t.sub}`}>Department</label>
@@ -867,7 +926,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
                     // department, fall back to the first valid member of
                     // that department rather than leaving a stale,
                     // now-invalid cross-department assignee in place.
-                    const deptUsers = USERS.filter(u => u.department === newDept);
+                    const deptUsers = allProfiles.filter(p => p.department === newDept);
                     if (!deptUsers.some(u => u.id === draftAssignee)) {
                       setDraftAssignee(deptUsers[0]?.id ?? '');
                     }
