@@ -1,0 +1,26 @@
+-- Ensures pgcrypto is installed in the `extensions` schema, which is where
+-- Supabase projects keep it by default. A bare, unqualified digest(...)
+-- call only resolves if `extensions` is on the caller's search_path; if
+-- pgcrypto was never explicitly installed (or was installed into a schema
+-- that isn't on the evaluating role's search_path — RLS policies and
+-- trigger functions often run under a different search_path than an
+-- interactive session), Postgres raises exactly "function digest(text,
+-- unknown) does not exist". This statement alone is enough to fix that
+-- specific failure mode if the extension was simply missing.
+CREATE EXTENSION IF NOT EXISTS pgcrypto WITH SCHEMA extensions;
+
+-- No further statements here. This migration cannot schema-prefix an
+-- existing digest(...) call site (e.g. a trigger or column default on
+-- public.tasks) into extensions.digest(...), because no such call site
+-- exists anywhere in this repository: there is no CREATE TABLE tasks
+-- migration, and neither of the two migration files that do exist
+-- (20260801140000_financial_ledger.sql, 20260801234452_tasks_priority_
+-- patch.sql) reference digest() at all — confirmed by grep before writing
+-- this file. Whatever trigger/default/policy is actually calling digest()
+-- was provisioned directly against the live database outside this repo's
+-- migration history, so its current definition can't be read from here to
+-- rewrite safely. If installing the extension alone doesn't clear the
+-- error, the next step needs the actual function/trigger source (e.g. via
+-- `SELECT pg_get_functiondef(oid) FROM pg_proc WHERE proname = '<name>'`
+-- against the live project, or the full error stack naming the failing
+-- object) rather than a guessed CREATE OR REPLACE against unseen code.

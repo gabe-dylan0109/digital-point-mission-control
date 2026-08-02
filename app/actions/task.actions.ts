@@ -56,6 +56,48 @@ export interface TaskRow {
   created_at: string;
 }
 
+/**
+ * display_id is NOT NULL with no DB-side default/trigger generating it (the
+ * prior assumption that the database auto-generated it was wrong — that's
+ * what was producing the null-constraint failure on every createTask()
+ * call), so it has to be computed here before insert. 'EX-' for Executive
+ * Ops, 'DP-' for everything else, sequential per prefix, 3-digit
+ * zero-padded (e.g. 'DP-001', 'EX-042').
+ *
+ * Race condition, accepted as-is: this is a read-then-increment over two
+ * separate round trips, not an atomic DB sequence — two createTask() calls
+ * landing concurrently with the same prefix could both read the same "last"
+ * row and compute the same next number. Low-probability for this app's
+ * actual write volume (single-user-at-a-time local UAT), but a real gap;
+ * a Postgres sequence or trigger would close it properly and is out of
+ * this task's file scope (no migration file listed).
+ *
+ * Ordering by display_id descending is lexicographic, not numeric — only
+ * correct as long as every existing id for a prefix stays 3 digits (e.g.
+ * 'DP-999' would sort before 'DP-1000' lexicographically). Matches this
+ * task's own specified algorithm; not widened beyond what was asked.
+ */
+async function generateDisplayId(
+  supabase: ReturnType<typeof getSupabaseServerClient>,
+  department: string
+): Promise<string> {
+  const prefix = department === 'Executive Ops' ? 'EX-' : 'DP-';
+
+  const { data } = await supabase
+    .from('tasks')
+    .select('display_id')
+    .ilike('display_id', `${prefix}%`)
+    .order('display_id', { ascending: false })
+    .limit(1)
+    .returns<{ display_id: string }[]>();
+
+  const lastId = data?.[0]?.display_id;
+  const lastNumber = lastId ? parseInt(lastId.slice(prefix.length), 10) : 0;
+  const nextNumber = Number.isFinite(lastNumber) ? lastNumber + 1 : 1;
+
+  return `${prefix}${String(nextNumber).padStart(3, '0')}`;
+}
+
 export async function createTask(
   data: CreateTaskInput
 ): Promise<{ success: true; task: CreateTaskInput } | { error: string }> {
@@ -66,10 +108,13 @@ export async function createTask(
     throw new Error('Unauthorized');
   }
 
-  // display_id and status are intentionally omitted — per this task's own
-  // directive, the database auto-generates/defaults them; assigning them
-  // here would fight whatever trigger/default currently owns those columns.
+  const displayId = await generateDisplayId(supabase, data.department);
+
+  // status is still omitted — this table's status column does default to
+  // 'OPEN' server-side (see lib/data.ts's TASK_ROW_STATUS_MAP, which only
+  // makes sense against a real default), unlike display_id.
   const { error } = await supabase.from('tasks').insert({
+    display_id: displayId,
     title: data.title,
     department: data.department,
     priority: data.priority,

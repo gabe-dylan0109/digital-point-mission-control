@@ -517,7 +517,7 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
                   </div>
                   <div className="grid grid-cols-2 gap-3">
                     <div>
-                      <label className={`block text-[10px] font-bold tracking-wider uppercase mb-1.5 ${label}`}>Amount ($)</label>
+                      <label className={`block text-[10px] font-bold tracking-wider uppercase mb-1.5 ${label}`}>Amount (GH₵)</label>
                       <input
                         type="number" min="0" step="0.01"
                         value={invoiceForm.amount}
@@ -568,7 +568,7 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
                   </div>
                   <div className="grid grid-cols-2 gap-3">
                     <div>
-                      <label className={`block text-[10px] font-bold tracking-wider uppercase mb-1.5 ${label}`}>Amount ($)</label>
+                      <label className={`block text-[10px] font-bold tracking-wider uppercase mb-1.5 ${label}`}>Amount (GH₵)</label>
                       <input
                         type="number" min="0" step="0.01"
                         value={expenseForm.amount}
