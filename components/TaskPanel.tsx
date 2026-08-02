@@ -410,7 +410,10 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
                           <option value={draftTask.assigneeId}>Loading…</option>
                         )}
                         {assignableProfiles.map(p => (
-                          <option key={p.id} value={p.id}>{p.name ?? 'Unnamed'} — {p.role ?? 'Team Member'}</option>
+                          // No `role` column exists on public.profiles (verified
+                          // against the live schema) — department stands in as
+                          // the secondary detail role used to occupy here.
+                          <option key={p.id} value={p.id}>{p.full_name || 'Unnamed'} — {p.department ?? 'Unassigned'}</option>
                         ))}
                       </select>
                       {profilesError && (
@@ -419,9 +422,9 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
                     </>
                   ) : (
                     <div className={`w-full rounded-xl border px-3.5 py-2.5 text-sm ${input} flex items-center gap-3`}>
-                      <span className="font-semibold">{assignee ? assignee.name : 'Unassigned'}</span>
+                      <span className="font-semibold">{assignee ? assignee.full_name : 'Unassigned'}</span>
                       {assignee && (
-                        <span className="text-xs text-zinc-500">{assignee.role}</span>
+                        <span className="text-xs text-zinc-500">{assignee.department}</span>
                       )}
                     </div>
                   )}
