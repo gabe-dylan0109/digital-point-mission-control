@@ -139,3 +139,68 @@ export async function fetchTasks(): Promise<TaskRow[] | { error: string }> {
 
   return data;
 }
+
+/**
+ * Row shape returned from public.profiles for the assignee picker. Column
+ * names (name/role/department, tier as an integer) match app/page.tsx's own
+ * ProfileRow — the one place in this codebase that already reads this table
+ * successfully for the logged-in user — except `tier` is typed here as a
+ * plain `number`, matching what supabase/migrations/20260801140000_
+ * financial_ledger.sql's is_finance_authorized() verifiably checks
+ * (`profiles.tier IN (1, 2)`, integers) rather than app/page.tsx's own
+ * `string | null` guess for that column, which that file's comment already
+ * flags as unverified.
+ */
+export interface AssignableProfileRow {
+  id: string;
+  name: string | null;
+  role: string | null;
+  department: string | null;
+}
+
+/**
+ * Replaces lib/data.ts's mock-USERS-backed selectAssignableUsers() with a
+ * live public.profiles read. `taskDepartment` is the task's current
+ * department (draftTask.department in TaskPanel.tsx, which can change
+ * client-side as an executive edits it) — the caller's own tier is looked
+ * up here from their own authenticated row, never trusted from the client,
+ * since which rows a Tier 2 department head may see is a real access
+ * boundary (matching selectAssignableUsers' original "hard exclusion, not
+ * a UI-level disabled state" contract) and must be enforced against the
+ * verified caller identity, not a client-supplied flag.
+ */
+export async function fetchAssignableProfiles(
+  taskDepartment: string
+): Promise<AssignableProfileRow[] | { error: string }> {
+  const supabase = getSupabaseServerClient();
+
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) {
+    throw new Error('Unauthorized');
+  }
+
+  const { data: callerProfile } = await supabase
+    .from('profiles')
+    .select('tier')
+    .eq('id', user.id)
+    .single<{ tier: number }>();
+
+  const isCallerExecutive = callerProfile?.tier === 1;
+
+  let query = supabase
+    .from('profiles')
+    .select('id, name, role, department')
+    .order('name', { ascending: true });
+
+  if (!isCallerExecutive) {
+    query = query.eq('department', taskDepartment);
+  }
+
+  const { data, error } = await query.returns<AssignableProfileRow[]>();
+
+  if (error) {
+    return { error: error.message };
+  }
+
+  return data;
+}

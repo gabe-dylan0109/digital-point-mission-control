@@ -45,8 +45,17 @@ function StatusPill({ status }: { status: LedgerStatus }) {
   );
 }
 
-function usd(n: number): string {
-  return `$${n.toLocaleString('en-US', { maximumFractionDigits: 0 })}`;
+// Intl.NumberFormat('en-GH', { currency: 'GHS' }) renders as "GH₵" — the
+// Bank of Ghana's official cedi symbol — not a hand-rolled "$"-style
+// template, so plural/negative/grouping rules stay locale-correct.
+const GHS_FORMATTER = new Intl.NumberFormat('en-GH', {
+  style: 'currency',
+  currency: 'GHS',
+  maximumFractionDigits: 0,
+});
+
+function ghs(n: number): string {
+  return GHS_FORMATTER.format(n);
 }
 
 function formatDate(iso: string | null): string {
@@ -324,12 +333,12 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
                         <div
                           className="w-1/2 rounded-t-md bg-gradient-to-t from-emerald-600 to-emerald-400"
                           style={{ height: `${(m.revenue / maxCashFlow) * 100}%` }}
-                          title={`Revenue: ${usd(m.revenue)}`}
+                          title={`Revenue: ${ghs(m.revenue)}`}
                         />
                         <div
                           className="w-1/2 rounded-t-md bg-gradient-to-t from-rose-600 to-rose-400"
                           style={{ height: `${(m.expenses / maxCashFlow) * 100}%` }}
-                          title={`Expenses: ${usd(m.expenses)}`}
+                          title={`Expenses: ${ghs(m.expenses)}`}
                         />
                       </div>
                       <span className={`text-[11px] font-bold uppercase tracking-wide ${headText}`}>{m.month}</span>
@@ -357,15 +366,15 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
                 <div className="flex-1 w-full space-y-3">
                   <div className="flex items-center justify-between">
                     <span className="flex items-center gap-2 text-sm font-semibold"><span className="h-2.5 w-2.5 rounded-full bg-emerald-500" /> <span className={text}>Revenue</span></span>
-                    <span className={`text-sm font-bold ${text}`}>{usd(revenueTotal)}</span>
+                    <span className={`text-sm font-bold ${text}`}>{ghs(revenueTotal)}</span>
                   </div>
                   <div className="flex items-center justify-between">
                     <span className="flex items-center gap-2 text-sm font-semibold"><span className="h-2.5 w-2.5 rounded-full bg-rose-500" /> <span className={text}>Expenses</span></span>
-                    <span className={`text-sm font-bold ${text}`}>{usd(expenseTotal)}</span>
+                    <span className={`text-sm font-bold ${text}`}>{ghs(expenseTotal)}</span>
                   </div>
                   <div className={`flex items-center justify-between pt-3 border-t ${rowBorder}`}>
                     <span className={`text-sm font-semibold ${text}`}>Net Cash Flow</span>
-                    <span className={`text-sm font-bold ${netCashFlow >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>{usd(netCashFlow)}</span>
+                    <span className={`text-sm font-bold ${netCashFlow >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>{ghs(netCashFlow)}</span>
                   </div>
                 </div>
               </div>
@@ -389,7 +398,7 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
                         <p className={`text-sm font-semibold truncate ${text}`}>{inv.description}</p>
                         <p className={`text-xs truncate ${sub}`}>{inv.client} · Due {formatDate(inv.due_date)}</p>
                       </div>
-                      <span className={`text-sm font-bold text-right ${text}`}>{usd(Number(inv.amount))}</span>
+                      <span className={`text-sm font-bold text-right ${text}`}>{ghs(Number(inv.amount))}</span>
                       <div className="flex justify-end">
                         <StatusPill status={inv.status} />
                       </div>
@@ -415,7 +424,7 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
                         <p className={`text-sm font-semibold truncate ${text}`}>{exp.item}</p>
                         <p className={`text-xs truncate ${sub}`}>{exp.vendor} · {formatDate(exp.expense_date)}</p>
                       </div>
-                      <span className={`text-sm font-bold text-right ${text}`}>{usd(Number(exp.amount))}</span>
+                      <span className={`text-sm font-bold text-right ${text}`}>{ghs(Number(exp.amount))}</span>
                       <div className="flex justify-end">
                         <StatusPill status={exp.status} />
                       </div>
@@ -442,7 +451,7 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
                     <div key={p.id}>
                       <div className="flex items-center justify-between mb-1.5">
                         <span className={`text-sm font-semibold ${text}`}>{p.project_name}</span>
-                        <span className={`text-xs font-bold ${sub}`}>{usd(spent)} / {usd(total)} <span className={pct >= 90 ? 'text-rose-400' : ''}>({pct}%)</span></span>
+                        <span className={`text-xs font-bold ${sub}`}>{ghs(spent)} / {ghs(total)} <span className={pct >= 90 ? 'text-rose-400' : ''}>({pct}%)</span></span>
                       </div>
                       <div className={`w-full h-3 rounded-full overflow-hidden ${colors.track}`}>
                         <div

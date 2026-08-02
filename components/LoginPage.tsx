@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { Sun } from 'lucide-react';
 import { loginUser } from '../app/actions/auth.actions';
+import Logo from './Logo';
 
 interface LoginPageProps {
   /**
@@ -64,26 +65,14 @@ export default function LoginPage({ dark: darkProp, onToggleTheme }: LoginPagePr
       <div className="flex flex-col items-center mb-8">
         <div className="flex items-center justify-center mb-2">
           {/*
-            Two image logos swapped on the same `dark` boolean every other
-            component in this app already reads — not Tailwind's `dark:`
-            variant. Nothing on the /login route ever toggles a `dark`
-            class onto <html> (that only happens inside DashboardShell.tsx,
-            which never mounts here), so `dark:` utility classes would not
-            actually respond to this page's own theme toggle button.
-            Path <-> mode mapping was verified directly against the image
-            contents, not assumed: logo2-01.png renders "DIGITAL" in solid
-            black (reads on a light background), logo.png renders it in
-            white (reads on a dark background) — the reverse of what a
-            prior directive for this exact restoration specified.
-            Conditional rendering (only one <img> mounted at a time, both
-            sharing identical sizing classes) avoids any layout shift on
-            toggle.
+            Delegates to Logo.tsx (also used by Sidebar.tsx) rather than
+            keeping a second, duplicate dark/light image-swap here — same
+            `dark` boolean every other component in this app already reads,
+            not Tailwind's `dark:` variant, since nothing on this route ever
+            toggles a `dark` class onto <html> (that only happens inside
+            DashboardShell.tsx, which never mounts here).
           */}
-          {dark ? (
-            <img src="/logos/logo.png" alt="Digital Point" className="h-40 w-auto flex-shrink-0" />
-          ) : (
-            <img src="/logos/logo2-01.png" alt="Digital Point" className="h-40 w-auto flex-shrink-0" />
-          )}
+          <Logo dark={dark} size="h-40" />
         </div>
         <p className={`text-[11px] tracking-[0.25em] uppercase ${sub}`}>Mission Control</p>
       </div>

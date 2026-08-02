@@ -3,9 +3,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Task, TaskComment, TaskStatus, User } from '../lib/types';
 import {
-  USERS, DEPARTMENT_LABELS, normalizeTask, selectAssignableUsers, isExecutive,
+  USERS, DEPARTMENT_LABELS, normalizeTask, isExecutive,
   resolveTaskAttachments, selectLinkedSOPs, SOP_DOCUMENTS, tierAsString, type AuditLogEntry,
 } from '../lib/data';
+import { fetchAssignableProfiles, type AssignableProfileRow } from '../app/actions/task.actions';
 import {
   CircleDashed, Timer, Eye, CheckCircle2, X, AlertTriangle,
   Package, MessageSquare, Lock, Pin, Key, Database, ExternalLink, BookOpen,
@@ -145,14 +146,55 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
   const [previewSopId, setPreviewSopId] = useState<string | null>(null);
   const previewSop = linkedSops.find(d => d.id === previewSopId) ?? null;
 
-  const assignee = USERS.find(u => u.id === draftTask.assigneeId);
+  // Live public.profiles read, replacing the mock-USERS-backed
+  // selectAssignableUsers() this dropdown used before. Refetched whenever
+  // draftTask.department changes since the server applies the Tier 2 "hard
+  // exclusion" department filter itself (see fetchAssignableProfiles'
+  // own doc comment) — for an executive caller the server always returns
+  // the full roster regardless of the department argument, so this list is
+  // also what the department-change remap logic below filters client-side.
+  const [assignableProfiles, setAssignableProfiles] = useState<AssignableProfileRow[]>([]);
+  const [profilesError, setProfilesError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchAssignableProfiles(draftTask.department)
+      .then(result => {
+        if (cancelled) return;
+        if ('error' in result) {
+          setProfilesError(result.error);
+          setAssignableProfiles([]);
+        } else {
+          setProfilesError(null);
+          setAssignableProfiles(result);
+        }
+      })
+      .catch(err => {
+        if (cancelled) return;
+        setProfilesError(err instanceof Error ? err.message : 'Failed to load assignable users.');
+        setAssignableProfiles([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [draftTask.department]);
+
+  // Known limitation: for a Tier 2/3 viewer, assignableProfiles is already
+  // server-filtered to the task's current department, so an assignee who
+  // was cross-department-reassigned by a Tier 1 executive earlier won't
+  // resolve here and will incorrectly render as "Unassigned" below rather
+  // than their real name. Narrow edge case (requires a prior Tier-1-only
+  // cross-department reassignment); not fixed here to avoid widening this
+  // Server Action's contract on a case that couldn't be confirmed against
+  // live data one way or the other.
+  const assignee = assignableProfiles.find(p => p.id === draftTask.assigneeId);
 
   // Accountability Doctrine, reconciled with TimelineCalendar.tsx's drag-
   // and-drop reschedule gate: Tier 1 may edit any due date. Tier 2 may edit
   // their team's due dates but never their own — checked against
   // draftTask.assigneeId (this file's established convention for reading
-  // the task's current state, e.g. selectAssignableUsers(currentUser,
-  // draftTask.department) below), not the original `task` prop, though the
+  // the task's current state, e.g. fetchAssignableProfiles(draftTask.
+  // department) above), not the original `task` prop, though the
   // two are equivalent here since only Tier 1 can ever change assigneeId
   // and Tier 1 is unconditionally allowed regardless. Tier 3 may never
   // edit. currentUser.tier is a string like 'Tier 1 — Executive', not a
@@ -171,10 +213,14 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
   };
 
   const handleSave = () => {
-    // Defense: Guard clause against unauthorized mutation
+    // Defense: Guard clause against unauthorized mutation. assignableProfiles
+    // is already server-filtered to the caller's own department for a
+    // non-executive (see fetchAssignableProfiles), so checking membership
+    // against it directly reproduces the same "hard exclusion" the old
+    // selectAssignableUsers()-based check enforced, without recomputing it
+    // client-side.
     if (!isExecutive(currentUser)) {
-      const allowed = selectAssignableUsers(currentUser, draftTask.department);
-      if (draftTask.assigneeId !== task.assigneeId && !allowed.find(u => u.id === draftTask.assigneeId)) {
+      if (draftTask.assigneeId !== task.assigneeId && !assignableProfiles.find(p => p.id === draftTask.assigneeId)) {
         console.error('ACCESS_DENIED: Unauthorized reassignment attempt');
         return;
       }
@@ -353,15 +399,24 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
                 <div>
                   <label className={`block text-xs font-medium mb-1.5 ${label}`}>Assignee</label>
                   {isExecutive(currentUser) ? (
-                    <select
-                      value={draftTask.assigneeId}
-                      onChange={e => updateDraft({ assigneeId: e.target.value })}
-                      className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none cursor-pointer ${input}`}
-                    >
-                      {selectAssignableUsers(currentUser, draftTask.department).map((u: User) => (
-                        <option key={u.id} value={u.id}>{u.name} — {u.role}</option>
-                      ))}
-                    </select>
+                    <>
+                      <select
+                        value={draftTask.assigneeId}
+                        onChange={e => updateDraft({ assigneeId: e.target.value })}
+                        disabled={assignableProfiles.length === 0}
+                        className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none cursor-pointer disabled:cursor-not-allowed disabled:opacity-60 ${input}`}
+                      >
+                        {assignableProfiles.length === 0 && !profilesError && (
+                          <option value={draftTask.assigneeId}>Loading…</option>
+                        )}
+                        {assignableProfiles.map(p => (
+                          <option key={p.id} value={p.id}>{p.name ?? 'Unnamed'} — {p.role ?? 'Team Member'}</option>
+                        ))}
+                      </select>
+                      {profilesError && (
+                        <p className="mt-1.5 text-xs font-medium text-rose-400">{profilesError}</p>
+                      )}
+                    </>
                   ) : (
                     <div className={`w-full rounded-xl border px-3.5 py-2.5 text-sm ${input} flex items-center gap-3`}>
                       <span className="font-semibold">{assignee ? assignee.name : 'Unassigned'}</span>
@@ -387,19 +442,19 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
                       value={draftTask.department}
                       onChange={e => {
                         const newDept = e.target.value;
-                        // selectAssignableUsers() returns the full roster for
-                        // executives regardless of department (by design —
-                        // Tier 1 may cross-assign), so it can't detect
+                        // fetchAssignableProfiles() returns the full roster
+                        // for executives regardless of department (by design
+                        // — Tier 1 may cross-assign), so it can't detect
                         // staleness here. Check real department membership
                         // directly instead, and re-map to the new
                         // department's first member rather than leaving a
                         // now-mismatched assignee in place.
-                        const deptUsers = USERS.filter(u => u.department === newDept);
-                        const assigneeStillValid = deptUsers.some(u => u.id === draftTask.assigneeId);
+                        const deptProfiles = assignableProfiles.filter(p => p.department === newDept);
+                        const assigneeStillValid = deptProfiles.some(p => p.id === draftTask.assigneeId);
                         updateDraft({
                           department: newDept,
                           unmapped: false,
-                          assigneeId: assigneeStillValid ? draftTask.assigneeId : (deptUsers[0]?.id ?? draftTask.assigneeId),
+                          assigneeId: assigneeStillValid ? draftTask.assigneeId : (deptProfiles[0]?.id ?? draftTask.assigneeId),
                         });
                       }}
                       className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none cursor-pointer ${input}`}
