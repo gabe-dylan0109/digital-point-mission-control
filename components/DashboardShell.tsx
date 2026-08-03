@@ -3,7 +3,7 @@
 import { useState, useEffect, useMemo } from 'react';
 import { createBrowserClient } from '@supabase/ssr';
 import type { User, Task, DMThread, ViewId } from '../lib/types';
-import { INITIAL_DM_THREADS, AUDIT_LOG, type AuditLogEntry } from '../lib/data';
+import { type AuditLogEntry } from '../lib/data';
 
 import Sidebar from './Sidebar';
 import MissionBoard from './MissionBoard';
@@ -46,16 +46,18 @@ interface DashboardShellProps {
  * enforced a real Supabase session, resolved `currentUser` from the
  * `profiles` table, and fetched live `tasks` before this ever mounts; this
  * component owns only the interactive UI/local client state (theme,
- * current view, DMs, audit log — none of that has a backend yet outside
- * auth+tasks, so those two are still seeded from lib/data.ts's mock
- * constants exactly as before).
+ * current view, DMs, audit log — none of that has a backend yet, so DMs
+ * and the audit log start empty rather than seeded from lib/data.ts's mock
+ * constants, per the UI Integrity Doctrine: an honest empty state, not
+ * fake conversations/notifications standing in for a real backend that
+ * doesn't exist yet).
  */
 export default function DashboardShell({ currentUser: initialUser, tasks: initialTasks }: DashboardShellProps) {
   const [currentUser, setCurrentUser] = useState<User>(initialUser);
   const [currentView, setCurrentView] = useState<ViewId>('board');
   const [tasks, setTasks] = useState<Task[]>(initialTasks);
-  const [dmThreads, setDmThreads] = useState<DMThread[]>(INITIAL_DM_THREADS);
-  const [auditLog, setAuditLog] = useState<AuditLogEntry[]>(AUDIT_LOG);
+  const [dmThreads, setDmThreads] = useState<DMThread[]>([]);
+  const [auditLog, setAuditLog] = useState<AuditLogEntry[]>([]);
   const [dark, setDark] = useState(true);
   const [showProfile, setShowProfile] = useState(false);
 

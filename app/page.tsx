@@ -63,11 +63,14 @@ export default async function Page() {
     redirect('/login');
   }
 
-  const { data: profile } = await supabase
+  const { data: profile, error } = await supabase
     .from('profiles')
     .select('*')
     .eq('id', user.id)
     .single<ProfileRow>();
+
+  if (error) console.error("🚨 SUPABASE PROFILE FETCH ERROR:", error);
+  if (!profile) console.log("⚠️ PROFILE IS NULL FOR USER ID:", user.id);
 
   // No profiles row for this authenticated user (e.g. a schema reset wiped
   // public.profiles while auth.users — a separate schema — was untouched,

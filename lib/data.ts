@@ -559,8 +559,13 @@ export function selectPublicUser(user: User): User {
 }
 
 /* RLS: directory SELECT restricted to is_tier1(auth.uid()) */
+// Returns [] (not mock USERS data) for an authorized executive — no live
+// directory backend exists yet, and an honest empty list is preferable to
+// fake teammates per the UI Integrity Doctrine. `null` is still the
+// distinct "not authorized to view this at all" signal for non-executives
+// — that's real RBAC, not mock data, and stays unchanged.
 export function selectDirectory(currentUser: User): User[] | null {
-  if (isExecutive(currentUser)) return USERS.map(selectPublicUser);
+  if (isExecutive(currentUser)) return [];
   return null;
 }
 
@@ -626,68 +631,10 @@ export function makeThreadId(a: string, b: string): string {
   return [a, b].sort().join('__');
 }
 
-/**
- * INITIAL_DM_THREADS — append-only seed data for local state stub.
- * Migrated from the inline INITIAL_GLOBAL_CHATS block in app/page.tsx.
- * Historical cross-department threads (e.g. Rodney ↔ Nadia) are
- * preserved here; the picker gate only blocks new initiations.
- */
-export const INITIAL_DM_THREADS: DMThread[] = [
-  // Rodney ↔ Duke
-  {
-    threadId: makeThreadId('u-rodney', 'u-duke'),
-    participantIds: ['u-duke', 'u-rodney'],
-    unread: 0,
-    messages: [
-      { id: 'rd-dk-1', threadId: makeThreadId('u-rodney', 'u-duke'), authorId: 'u-duke', body: 'Auth silos are locked.', createdAt: '2026-07-18T10:00:00Z' },
-      { id: 'rd-dk-2', threadId: makeThreadId('u-rodney', 'u-duke'), authorId: 'u-rodney', body: 'good', createdAt: '2026-07-18T10:05:00Z' },
-      { id: 'rd-dk-3', threadId: makeThreadId('u-rodney', 'u-duke'), authorId: 'u-rodney', body: 'boss', createdAt: '2026-07-18T10:07:00Z' },
-    ],
-  },
-  // Rodney ↔ Nadia (historical cross-dept thread — preserved, picker gate blocks new)
-  {
-    threadId: makeThreadId('u-rodney', 'u-nadia'),
-    participantIds: ['u-nadia', 'u-rodney'],
-    unread: 1,
-    messages: [
-      { id: 'rd-na-1', threadId: makeThreadId('u-rodney', 'u-nadia'), authorId: 'u-nadia', body: 'hello', createdAt: '2026-07-18T10:10:00Z' },
-      { id: 'rd-na-2', threadId: makeThreadId('u-rodney', 'u-nadia'), authorId: 'u-rodney', body: 'boss', createdAt: '2026-07-18T10:12:00Z' },
-      { id: 'rd-na-3', threadId: makeThreadId('u-rodney', 'u-nadia'), authorId: 'u-nadia', body: 'good news on the campaign.', createdAt: '2026-07-18T10:13:00Z' },
-    ],
-  },
-  // Dylan ↔ Duke
-  {
-    threadId: makeThreadId('u-dylan', 'u-duke'),
-    participantIds: ['u-duke', 'u-dylan'],
-    unread: 0,
-    messages: [
-      { id: 'dy-dk-1', threadId: makeThreadId('u-dylan', 'u-duke'), authorId: 'u-duke', body: 'Can you finalize the launch brief by 4pm?', createdAt: '2026-07-18T09:18:00Z' },
-      { id: 'dy-dk-2', threadId: makeThreadId('u-dylan', 'u-duke'), authorId: 'u-dylan', body: "I'll review it after the board sync.", createdAt: '2026-07-18T09:21:00Z' },
-    ],
-  },
-  // Dylan ↔ Rodney
-  {
-    threadId: makeThreadId('u-dylan', 'u-rodney'),
-    participantIds: ['u-dylan', 'u-rodney'],
-    unread: 0,
-    messages: [
-      { id: 'dy-rd-1', threadId: makeThreadId('u-dylan', 'u-rodney'), authorId: 'u-rodney', body: 'The auth flow is ready for testing.', createdAt: '2026-07-18T08:12:00Z' },
-      { id: 'dy-rd-2', threadId: makeThreadId('u-dylan', 'u-rodney'), authorId: 'u-dylan', body: 'Great, send the link.', createdAt: '2026-07-18T08:15:00Z' },
-    ],
-  },
-  // Kenneth ↔ Kelvin
-  {
-    threadId: makeThreadId('u-kenneth', 'u-kelvin'),
-    participantIds: ['u-kelvin', 'u-kenneth'],
-    unread: 0,
-    messages: [
-      { id: 'kn-kv-1', threadId: makeThreadId('u-kenneth', 'u-kelvin'), authorId: 'u-kelvin', body: 'Analytics dashboard is live.', createdAt: '2026-07-18T14:07:00Z' },
-      { id: 'kn-kv-2', threadId: makeThreadId('u-kenneth', 'u-kelvin'), authorId: 'u-kenneth', body: "Excellent, I'll review the metrics.", createdAt: '2026-07-18T14:09:00Z' },
-      { id: 'kn-kv-3', threadId: makeThreadId('u-kenneth', 'u-kelvin'), authorId: 'u-kenneth', body: 'Need the data schema diagrams.', createdAt: '2026-07-18T15:30:00Z' },
-      { id: 'kn-kv-4', threadId: makeThreadId('u-kenneth', 'u-kelvin'), authorId: 'u-kelvin', body: "I'll export them now.", createdAt: '2026-07-18T15:32:00Z' },
-    ],
-  },
-];
+// INITIAL_DM_THREADS (mock seed conversations, including a fabricated
+// Rodney/Nadia thread) removed — DashboardShell.tsx now seeds dmThreads
+// from `[]`. sendMessage()/selectMessageableUsers() below are unaffected;
+// both operate on whatever thread array is passed in, mock or otherwise.
 
 /**
  * sendMessage() — append-only local stub. Returns a new DMThread[]
@@ -808,57 +755,12 @@ export interface AuditLogEntry {
   mentionedUserId?: string;
 }
 
-export const AUDIT_LOG: AuditLogEntry[] = [
-  {
-    id: 'log-1',
-    type: 'TASK_ASSIGNED',
-    taskId: 'DP-003',
-    message: 'Rodney assigned Next.js 14 App Router scaffold to Rodney',
-    timestamp: '2026-07-18T10:00:00Z',
-  },
-  {
-    id: 'log-2',
-    type: 'ACCESS_DENIED',
-    taskId: 'EX-001',
-    message: 'Unauthorized mutation attempt on task EX-001 by Rodney (Tier 2)',
-    timestamp: '2026-07-17T14:32:00Z', // within 7 days
-  },
-  {
-    id: 'log-3',
-    type: 'ACCESS_DENIED',
-    taskId: 'EX-002',
-    message: 'Unauthorized deletion attempt on task EX-002 by Nadia (Tier 2)',
-    timestamp: '2026-07-18T09:15:00Z', // within 7 days
-  },
-  {
-    id: 'log-4',
-    type: 'ACCESS_DENIED',
-    taskId: 'DP-005',
-    message: 'Attempted department edit on task DP-005 by Kenneth (Tier 2)',
-    timestamp: '2026-07-10T11:00:00Z', // older than 7 days
-  },
-  {
-    id: 'log-5',
-    type: 'TASK_ASSIGNED',
-    taskId: 'DP-003.1',
-    message: 'Rodney assigned sub-task "Create scaffold folders" to Kwame',
-    timestamp: '2026-07-19T01:00:00Z',
-  },
-  {
-    id: 'log-6',
-    type: 'COMMENT_ADDED',
-    taskId: 'DP-003.1',
-    message: 'Rodney commented on "Create scaffold folders": "Please check the readme first."',
-    timestamp: '2026-07-19T01:10:00Z',
-  },
-  {
-    id: 'log-7',
-    type: 'STATUS_UPDATE',
-    taskId: 'DP-002',
-    message: 'Kenneth moved High-fidelity Figma prototype to Review',
-    timestamp: '2026-07-18T16:45:00Z',
-  }
-];
+// AUDIT_LOG (mock seed entries, including the fabricated "Unauthorized
+// deletion attempt on task EX-002 by Nadia" access-denied log) removed —
+// DashboardShell.tsx now seeds auditLog from `[]`. selectNotifications()
+// below is unaffected; it derives purely from whatever auditLog array is
+// passed in, so an empty seed correctly yields zero notifications rather
+// than needing its own separate change.
 
 export function selectNotifications(
   currentUser: User,

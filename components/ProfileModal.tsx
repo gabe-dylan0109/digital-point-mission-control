@@ -178,7 +178,13 @@ export default function ProfileModal({ user, dark, onClose, onUpdate }: ProfileM
           )}
 
           {/* ── Directory Tab ─────────────────────────────────────────────── */}
-          {activeTab === 'directory' && directory && (
+          {activeTab === 'directory' && directory && directory.length === 0 && (
+            <div className={`rounded-2xl border p-6 text-center text-sm ${dark ? 'border-zinc-800 text-zinc-400' : 'border-zinc-200 text-zinc-500'}`}>
+              No directory entries yet.
+            </div>
+          )}
+
+          {activeTab === 'directory' && directory && directory.length > 0 && (
             <div className="space-y-4">
               {directory.map(directoryUser => (
                 <div key={directoryUser.id} className={`rounded-2xl border p-4 ${dark ? 'border-zinc-800' : 'border-zinc-200'}`}>
