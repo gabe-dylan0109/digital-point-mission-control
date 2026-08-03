@@ -9,11 +9,13 @@ import KnowledgeVault from './KnowledgeVault';
 interface ArmoryProps {
   dark: boolean;
   /**
-   * Optional — app/page.tsx's <Armory dark={dark} /> call doesn't currently
-   * pass this through (out of this task's file scope to add). Until it
-   * does, Knowledge Vault clearance filtering falls back to its safe
-   * least-privileged default (Tier 3 docs only) rather than leaking
-   * restricted SOPs — see selectVisibleSOPDocuments() in lib/data.ts.
+   * Still accepted (DashboardShell.tsx passes it) but no longer forwarded
+   * to KnowledgeVault — that component's clearance filtering moved
+   * server-side (RLS's get_user_tier() <= minimum_tier, see
+   * supabase/migrations/20260803145338_armory_assets.sql), so it no longer
+   * needs currentUser at all. Kept in this interface rather than removed,
+   * since removing it would ripple into DashboardShell.tsx's call site,
+   * outside this task's file scope.
    */
   currentUser?: User;
 }
@@ -27,7 +29,7 @@ const ICON_MAP = {
   external: ExternalLink,
 };
 
-export default function Armory({ dark, currentUser }: ArmoryProps) {
+export default function Armory({ dark }: ArmoryProps) {
   const [armoryTab, setArmoryTab] = useState<ArmoryTab>('assets');
   // Local mutable copy — ARMORY_ASSETS itself stays the read-only seed
   // export in lib/data.ts, matching how every other "+ New X" form in this
@@ -76,7 +78,7 @@ export default function Armory({ dark, currentUser }: ArmoryProps) {
       </div>
 
       {armoryTab === 'vault' ? (
-        <KnowledgeVault currentUser={currentUser} dark={dark} />
+        <KnowledgeVault dark={dark} />
       ) : (
       <>
       <div className="flex items-center justify-between mb-6">

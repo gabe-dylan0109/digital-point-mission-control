@@ -1,20 +1,29 @@
 'use client';
 
-import { useMemo, useState } from 'react';
-import type { User } from '../lib/types';
-import { USERS, SOP_DOCUMENTS, selectVisibleSOPDocuments, type SOPDocument } from '../lib/data';
-import { Search, FileText, ShieldAlert } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { fetchArmoryDocuments, type ArmoryDocumentRow } from '../app/actions/armory.actions';
+import { Search, FileText, ShieldAlert, Loader2 } from 'lucide-react';
 
 interface KnowledgeVaultProps {
-  currentUser?: User;
   dark: boolean;
 }
 
-const TIER_BADGE: Record<SOPDocument['clearanceTier'], string> = {
-  'Tier 1': 'border-red-500/60 text-red-500',
-  'Tier 2': 'border-amber-500/60 text-amber-500',
-  'Tier 3': 'border-emerald-500/60 text-emerald-500',
+// Keyed by minimum_tier (integer) rather than a 'Tier N' string — the live
+// schema stores clearance as an integer, unlike the mock SOPDocument shape
+// this replaces.
+const TIER_BADGE: Record<number, string> = {
+  1: 'border-red-500/60 text-red-500',
+  2: 'border-amber-500/60 text-amber-500',
+  3: 'border-emerald-500/60 text-emerald-500',
 };
+
+function tierLabel(minimumTier: number): string {
+  return `Tier ${minimumTier}`;
+}
+
+function formatUpdated(iso: string): string {
+  return new Date(iso).toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' });
+}
 
 /** Inline **bold** parsing only — the one inline style this wiki supports. */
 function InlineText({ text }: { text: string }) {
@@ -87,9 +96,13 @@ export function SOPContent({ text, dark }: { text: string; dark: boolean }) {
   );
 }
 
-export default function KnowledgeVault({ currentUser, dark }: KnowledgeVaultProps) {
+export default function KnowledgeVault({ dark }: KnowledgeVaultProps) {
+  const [documents, setDocuments] = useState<ArmoryDocumentRow[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
   const [search, setSearch] = useState('');
-  const [activeCategory, setActiveCategory] = useState<'All' | SOPDocument['category']>('All');
+  const [activeDepartment, setActiveDepartment] = useState<'All' | string>('All');
 
   const t = {
     index: dark ? 'bg-bgPanel border-zinc-800' : 'bg-bgOffWhite border-zinc-400',
@@ -102,26 +115,55 @@ export default function KnowledgeVault({ currentUser, dark }: KnowledgeVaultProp
     input: dark ? 'bg-bgInput border-zinc-800 text-white' : 'bg-zinc-300 border-zinc-400 text-zinc-900',
   };
 
-  const visibleDocs = useMemo(
-    () => selectVisibleSOPDocuments(currentUser, SOP_DOCUMENTS),
-    [currentUser]
-  );
+  const loadDocuments = useCallback(async () => {
+    setIsLoading(true);
+    setLoadError(null);
+    try {
+      const result = await fetchArmoryDocuments();
+      if ('error' in result) {
+        setLoadError(result.error);
+      } else {
+        setDocuments(result);
+      }
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : 'Failed to load Knowledge Vault documents.');
+    }
+    setIsLoading(false);
+  }, []);
+
+  // Called directly from this Client Component, same pattern as
+  // FinancialLedger.tsx's fetchFinancialOverview — no tier/clearance
+  // filtering happens here or needs to: RLS's get_user_tier() <=
+  // minimum_tier check already restricted what came back over the wire.
+  useEffect(() => {
+    loadDocuments();
+  }, [loadDocuments]);
+
+  // Departments present in the live result set replace the old fixed
+  // Engineering/Security/Operations category tabs — that field doesn't
+  // exist on this table (deliberately, per this table's own "strict schema"
+  // spec), so the tab set is now derived from whatever data actually exists
+  // rather than a hardcoded list that could silently drift from it.
+  const departments = useMemo(() => {
+    const set = new Set(documents.map(d => d.department));
+    return Array.from(set).sort();
+  }, [documents]);
 
   const filteredDocs = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return visibleDocs.filter(d => {
-      if (activeCategory !== 'All' && d.category !== activeCategory) return false;
+    return documents.filter(d => {
+      if (activeDepartment !== 'All' && d.department !== activeDepartment) return false;
       if (q && !d.title.toLowerCase().includes(q)) return false;
       return true;
     });
-  }, [visibleDocs, activeCategory, search]);
+  }, [documents, activeDepartment, search]);
 
   const grouped = useMemo(() => {
-    const map = new Map<string, SOPDocument[]>();
+    const map = new Map<string, ArmoryDocumentRow[]>();
     for (const doc of filteredDocs) {
-      const list = map.get(doc.category) ?? [];
+      const list = map.get(doc.department) ?? [];
       list.push(doc);
-      map.set(doc.category, list);
+      map.set(doc.department, list);
     }
     return map;
   }, [filteredDocs]);
@@ -131,7 +173,15 @@ export default function KnowledgeVault({ currentUser, dark }: KnowledgeVaultProp
     () => filteredDocs.find(d => d.id === selectedId) ?? filteredDocs[0] ?? null,
     [filteredDocs, selectedId]
   );
-  const author = selectedDoc ? USERS.find(u => u.id === selectedDoc.author) : undefined;
+
+  if (isLoading) {
+    return (
+      <div className={`flex-1 rounded-xl border p-16 flex flex-col items-center justify-center gap-3 ${t.reader}`}>
+        <Loader2 size={24} className={`animate-spin ${t.sub}`} />
+        <p className={`text-sm ${t.sub}`}>Loading Knowledge Vault…</p>
+      </div>
+    );
+  }
 
   return (
     <div className="flex flex-col md:flex-row gap-4 flex-1 min-h-0">
@@ -148,30 +198,39 @@ export default function KnowledgeVault({ currentUser, dark }: KnowledgeVaultProp
             />
           </div>
           <div className="flex flex-wrap gap-1.5">
-            {(['All', 'Engineering', 'Security', 'Operations'] as const).map(cat => (
+            {['All', ...departments].map(dept => (
               <button
-                key={cat}
+                key={dept}
                 type="button"
-                onClick={() => setActiveCategory(cat)}
+                onClick={() => setActiveDepartment(dept)}
                 className={`rounded-full border px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide transition-colors ${
-                  activeCategory === cat
+                  activeDepartment === dept
                     ? (dark ? 'bg-white text-black border-white' : 'bg-zinc-900 text-white border-zinc-900')
                     : `${t.sub} ${t.row} ${t.rowHover}`
                 }`}
               >
-                {cat}
+                {dept}
               </button>
             ))}
           </div>
         </div>
 
+        {loadError && (
+          <div className={`p-3 border-b text-xs font-medium text-rose-400 flex items-center justify-between gap-2 ${t.row}`}>
+            <span>{loadError}</span>
+            <button type="button" onClick={loadDocuments} className="shrink-0 font-bold uppercase tracking-wide hover:text-rose-300 transition-colors">
+              Retry
+            </button>
+          </div>
+        )}
+
         <div className={`flex-1 overflow-y-auto divide-y ${dark ? 'divide-zinc-800' : 'divide-zinc-400'}`}>
           {filteredDocs.length === 0 ? (
-            <p className={`p-4 text-xs ${t.sub}`}>No SOPs match.</p>
+            <p className={`p-4 text-xs ${t.sub}`}>No documents available.</p>
           ) : (
-            Array.from(grouped.entries()).map(([category, docs]) => (
-              <div key={category}>
-                <p className={`px-3 pt-3 pb-1 text-[10px] font-bold uppercase tracking-widest ${t.sub}`}>{category}</p>
+            Array.from(grouped.entries()).map(([department, docs]) => (
+              <div key={department}>
+                <p className={`px-3 pt-3 pb-1 text-[10px] font-bold uppercase tracking-widest ${t.sub}`}>{department}</p>
                 {docs.map(doc => (
                   <button
                     key={doc.id}
@@ -197,21 +256,24 @@ export default function KnowledgeVault({ currentUser, dark }: KnowledgeVaultProp
           <div className={`h-full flex items-center justify-center text-sm ${t.sub}`}>
             <div className="flex items-center gap-2">
               <ShieldAlert size={16} />
-              No SOP selected, or none visible at your clearance tier.
+              No documents available, or none visible at your clearance tier.
             </div>
           </div>
         ) : (
           <>
             <h2 className={`text-xl font-bold mb-3 ${t.text}`}>{selectedDoc.title}</h2>
+            {/* No author badge — armory_documents has no author/created_by
+                column (deliberately, per this table's own strict schema),
+                unlike the mock SOPDocument shape this replaced. Showing a
+                fabricated "Author: Unknown" for every document would be
+                exactly the kind of fake-data-standing-in-for-real-data this
+                rewrite exists to remove. */}
             <div className="flex flex-wrap items-center gap-2 mb-6">
               <span className={`rounded-full border px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide ${t.row} ${t.sub}`}>
-                Author: {author?.name ?? 'Unknown'}
+                Updated: {formatUpdated(selectedDoc.updated_at)}
               </span>
-              <span className={`rounded-full border px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide ${t.row} ${t.sub}`}>
-                Updated: {selectedDoc.lastUpdated}
-              </span>
-              <span className={`rounded-full border px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide ${TIER_BADGE[selectedDoc.clearanceTier]}`}>
-                {selectedDoc.clearanceTier} Clearance
+              <span className={`rounded-full border px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide ${TIER_BADGE[selectedDoc.minimum_tier]}`}>
+                {tierLabel(selectedDoc.minimum_tier)} Clearance
               </span>
             </div>
             <SOPContent text={selectedDoc.content} dark={dark} />
