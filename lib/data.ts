@@ -668,18 +668,20 @@ export function sendMessage(
 
 /* RLS: USING (is_member(auth.uid(), thread_id)) */
 /**
- * selectMessageableUsers() — tier-gate selector for the "New Chat" picker.
+ * selectMessageableUsers() — "New Chat" picker roster.
  *
- * Tier 1 (Executive): may initiate a DM with any member of the roster.
- * Tier 2 (Dept Lead):  may ONLY see/message their own department members
- *                      AND Tier 1 Executives. Parallel Tier 2 leads in
- *                      other departments are completely absent from the
- *                      returned array — hard exclusion, not a disabled state.
+ * Returns [] unconditionally — no live "list all messageable colleagues"
+ * backend exists yet, and per the UI Integrity Doctrine an honest empty
+ * picker (with its own empty-state message in MessagesView.tsx) is
+ * preferable to the mock USERS roster (Duke/Rodney/Nadia/Kenneth/etc.)
+ * standing in for real personnel. The docstring this replaced described a
+ * Tier 1/Tier 2 access split that the function body itself never actually
+ * implemented (it unconditionally returned the full mock roster minus the
+ * caller) — stale documentation, not a behavior this removal changes.
  */
+// eslint-disable-next-line @typescript-eslint/no-unused-vars -- kept for call-site stability and for when tier-scoped live messaging is wired up
 export function selectMessageableUsers(currentUser: User): User[] {
-  // Global messaging access — every employee may DM any other roster member.
-  // No tier-based or departmental filtering applies here.
-  return USERS.filter(u => u.id !== currentUser.id);
+  return [];
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

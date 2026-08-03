@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useRef } from 'react';
 import type { User, DMThread, DMMessage, Task } from '../lib/types';
-import { USERS, makeThreadId, sendMessage, selectMessageableUsers, isExecutive, selectVisibleTasks } from '../lib/data';
+import { makeThreadId, sendMessage, selectMessageableUsers, isExecutive, selectVisibleTasks } from '../lib/data';
 import { Search, Filter, Info, Plus, Smile, ArrowUp, MessageSquarePlus, X, Send, Check } from 'lucide-react';
 
 // ─── Display helpers ──────────────────────────────────────────────────────────
@@ -135,14 +135,17 @@ export default function MessagesView({ user, dmThreads, setDmThreads, dark, task
 
   // ── Derived state ────────────────────────────────────────────────────────
 
-  /** Tier-gate: only users permitted by the RLS selector appear in the picker. */
+  /** Live-or-empty roster (selectMessageableUsers no longer falls back to
+   *  mock USERS — see lib/data.ts). Reused below as the single source for
+   *  every participant-identity lookup in this file, rather than each
+   *  lookup independently referencing the mock array. */
   const messageableUsers = selectMessageableUsers(user);
 
   const filteredThreads = myThreads.filter(t => {
     if (filter === 'Unread')   return t.unread > 0;
     if (filter === 'Mentions') return t.messages.some(m => m.body.includes('@'));
     if (searchQuery) {
-      const other = USERS.find(u => t.participantIds.includes(u.id) && u.id !== user.id);
+      const other = messageableUsers.find(u => t.participantIds.includes(u.id) && u.id !== user.id);
       return other?.name.toLowerCase().includes(searchQuery.toLowerCase());
     }
     return true;
@@ -150,7 +153,7 @@ export default function MessagesView({ user, dmThreads, setDmThreads, dark, task
 
   const activeThread = myThreads.find(t => t.threadId === activeThreadId) ?? null;
   const otherUserId  = activeThread?.participantIds.find(id => id !== user.id) ?? null;
-  const otherUser    = USERS.find(u => u.id === otherUserId) ?? null;
+  const otherUser    = messageableUsers.find(u => u.id === otherUserId) ?? null;
 
   // ── Actions ──────────────────────────────────────────────────────────────
 
@@ -322,7 +325,7 @@ export default function MessagesView({ user, dmThreads, setDmThreads, dark, task
               ) : (
                 filteredThreads.map(thread => {
                   const partnerId  = thread.participantIds.find(id => id !== user.id)!;
-                  const partner    = USERS.find(u => u.id === partnerId);
+                  const partner    = messageableUsers.find(u => u.id === partnerId);
                   if (!partner) return null;
 
                   const isActive  = activeThreadId === thread.threadId;

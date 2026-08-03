@@ -2,16 +2,16 @@
 
 import { useState, useMemo, useEffect, useRef } from 'react';
 import dynamic from 'next/dynamic';
-import type { Task, TaskStatus, User, Project } from '../lib/types';
+import type { Task, TaskStatus, User } from '../lib/types';
 import {
-  PROJECTS, DEPARTMENTS, fmtDate, isExecutive, selectVisibleTasks, deriveExecutiveMetrics,
+  DEPARTMENTS, fmtDate, isExecutive, selectVisibleTasks, deriveExecutiveMetrics,
   applyFilters, searchVisibleTasks, EMPTY_TASK_FILTERS, tierAsString, type AuditLogEntry, type TaskFilterState,
 } from '../lib/data';
 import TaskPanel from './TaskPanel';
 import ExecutiveMetricBar from './ExecutiveMetricBar';
 import { createTask, updateTaskStatus, fetchAssignableProfiles, type AssignableProfileRow } from '../app/actions/task.actions';
 import {
-  CircleDashed, Timer, Eye, CheckCircle2, Search, ChevronDown, X, LayoutGrid, Boxes, SlidersHorizontal
+  CircleDashed, Timer, Eye, CheckCircle2, Search, X, LayoutGrid, Boxes, SlidersHorizontal
 } from 'lucide-react';
 
 // react-three-fiber's <Canvas> touches WebGL/window at module-eval time, which
@@ -105,7 +105,6 @@ interface MissionBoardProps {
 }
 
 export default function MissionBoard({ currentUser, tasks, setTasks, dark, auditLog, onAddAuditEntry }: MissionBoardProps) {
-  const [activeProject, setActiveProject] = useState<Project>(PROJECTS[0]);
   const [search, setSearch] = useState('');
   const [searchFocused, setSearchFocused] = useState(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -240,21 +239,22 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
     return () => window.removeEventListener('dp:open-task', handleOpenTask);
   }, [visibleTasks]);
 
-  // Tier 3 exception: sub-tasks created via DepartmentOps may have been
-  // seeded without a projectId. We surface them on "My Desk" so the board
-  // is never blank for Tier 3 staff.
-  const projectScoped = useMemo(() => {
-    const isTier3 = tierAsString(currentUser.tier).includes('Tier 3');
-    return visibleTasks.filter(tk => tk.projectId === activeProject.id || (isTier3 && !tk.projectId));
-  }, [visibleTasks, activeProject, currentUser.tier]);
+  // The board-narrowing project filter (activeProject/PROJECTS, a mock
+  // dimension with no backing column on public.tasks — mapTaskRowToTask
+  // always sets projectId: undefined for every live task) has been removed
+  // entirely. It used to require a Tier-3-only carve-out just to keep the
+  // board from going blank for that one tier, which was the tell: every
+  // live task's projectId is undefined, so `tk.projectId === activeProject.id`
+  // could never match for Tier 1/2, silently hiding every real task from
+  // the two tiers who actually run the Global Mission Board.
 
   // Sprint 13 — composable filter pipeline (assignee/department/status).
-  // SECURITY CRITICAL: applyFilters() only ever receives projectScoped,
-  // which is itself derived from visibleTasks (the selectVisibleTasks()
-  // output) — never the raw tasks prop. Filters narrow; they never widen.
+  // SECURITY CRITICAL: applyFilters() only ever receives visibleTasks
+  // (the selectVisibleTasks() output) — never the raw tasks prop. Filters
+  // narrow; they never widen.
   const filtered = useMemo(
-    () => applyFilters(projectScoped, filters),
-    [projectScoped, filters]
+    () => applyFilters(visibleTasks, filters),
+    [visibleTasks, filters]
   );
 
   // Assignee filter options are derived from visibleTasks itself, so the
@@ -291,12 +291,14 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
   }, [visibleTasks]);
 
   // Executive Metric Bar — Tier 1 exclusive (Sprint 3). Derived fresh from
-  // the current project's visible tasks on every render; no stored counters.
+  // the full RBAC-visible task corpus on every render; no stored counters.
+  // No project-scoping here either, for the same reason applyFilters() no
+  // longer gets it above — every live task's projectId is undefined, so
+  // this used to zero out the metrics bar for real data entirely.
   const executiveMetrics = useMemo(() => {
     if (!exec) return null;
-    const projectScoped = visibleTasks.filter(tk => tk.projectId === activeProject.id);
-    return deriveExecutiveMetrics(projectScoped);
-  }, [exec, visibleTasks, activeProject]);
+    return deriveExecutiveMetrics(visibleTasks);
+  }, [exec, visibleTasks]);
 
   const overdueCount = useMemo(() => {
     const today = new Date('2026-07-19T02:11:04Z'); // Current simulated environment date
@@ -388,8 +390,8 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
     setIsCreatingTask(true);
     // createTask() only persists title/department/priority — public.tasks
     // has no assignee, due date, or project columns yet (see lib/data.ts's
-    // mapTaskRowToTask). draftAssignee/draftDueDate/activeProject are still
-    // collected above for UI continuity but aren't sent anywhere right now.
+    // mapTaskRowToTask). draftAssignee/draftDueDate are still collected
+    // above for UI continuity but aren't sent anywhere right now.
     // No local setTasks append here by design: createTask()'s
     // revalidatePath('/') is solely responsible for the new task becoming
     // visible, via DashboardShell's tasks-prop sync effect.
@@ -421,18 +423,12 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
             {tierAsString(currentUser.tier).includes('Tier 3') ? `My Desk | ${currentUser.name.split(' ')[0].toUpperCase()}'S ASSIGNMENTS` : 'Mission Board | GLOBAL OPERATIONS'}
           </h1>
         </div>
-        <div className="relative">
-          <select
-            value={activeProject.id}
-            onChange={e => setActiveProject(PROJECTS.find(p => p.id === e.target.value) || PROJECTS[0])}
-            className={`appearance-none rounded-full border pl-4 pr-10 py-1.5 text-sm font-medium outline-none cursor-pointer ${t.input}`}
-          >
-            {PROJECTS.map(p => (
-              <option key={p.id} value={p.id}>{p.tag} {p.label}</option>
-            ))}
-          </select>
-          <ChevronDown size={14} className={`absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none ${t.sub}`} />
-        </div>
+        {/* Project-switcher dropdown removed — PROJECTS (lib/data.ts) is a
+            mock dimension with no backing column on public.tasks, and the
+            board no longer filters by it (see the comment above filtered/
+            executiveMetrics). Leaving the control in place but functionally
+            inert would have been worse than removing it: a dropdown a user
+            can change with zero visible effect reads as broken, not neutral. */}
         <div className="relative flex-1 max-w-xs">
           <Search size={16} className={`absolute left-3 top-1/2 -translate-y-1/2 ${t.sub}`} />
           <input
@@ -621,8 +617,8 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
 
       {/* Sprint 13 — composable board filter bar (desktop only — the mobile
           equivalent is the overlay above). Every select narrows
-          `projectScoped` (itself derived from selectVisibleTasks()) via
-          applyFilters() — it can only ever shrink the authorized corpus. */}
+          `visibleTasks` (the selectVisibleTasks() output) via applyFilters()
+          — it can only ever shrink the authorized corpus. */}
       <div className="hidden md:flex flex-wrap items-center gap-2 mb-3">
         <select
           value={filters.status ?? 'ALL'}
@@ -694,8 +690,8 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
 
         {/* Intelligence Node Topology — 3D view toggle, adjacent to the
             filter bar. Switches the main view area only; RBAC filtering
-            above (visibleTasks -> projectScoped -> applyFilters) is
-            unaffected by which view renders it. */}
+            above (visibleTasks -> applyFilters) is unaffected by which
+            view renders it. */}
         <div className={`ml-auto inline-flex items-center gap-1 rounded-full border p-1 ${dark ? 'bg-bgPanel border-zinc-800' : 'bg-bgOffWhite border-zinc-400'}`}>
           <button
             type="button"
