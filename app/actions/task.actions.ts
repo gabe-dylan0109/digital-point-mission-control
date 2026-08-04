@@ -110,9 +110,10 @@ export async function createTask(
 
   const displayId = await generateDisplayId(supabase, data.department);
 
-  // status is still omitted — this table's status column does default to
-  // 'OPEN' server-side (see lib/data.ts's TASK_ROW_STATUS_MAP, which only
-  // makes sense against a real default), unlike display_id.
+  // status is still omitted — the column defaults to 'backlog' server-side
+  // (verified directly, Schema Truth Pass 2026-08-04 — DP-DIR-004 removed
+  // the TASK_ROW_STATUS_MAP translation layer that used to assume an
+  // uppercase 'OPEN' default here), unlike display_id.
   const { error } = await supabase.from('tasks').insert({
     display_id: displayId,
     title: data.title,

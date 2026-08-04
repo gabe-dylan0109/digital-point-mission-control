@@ -1,0 +1,67 @@
+name: Execution Contract
+
+# Full 6-stage pipeline, per DP-DIR-008. Stage 4 (destructive migration
+# quarantine) is the exact bash logic DP-DIR-001 originally wrote here,
+# unchanged — every other stage is new as of DP-DIR-008.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  execution-contract:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Stage 0 — Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Stage 0 — Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Stage 0 — Install dependencies
+        run: npm ci
+
+      - name: Stage 1 — Type check
+        run: npx tsc --noEmit
+
+      - name: Stage 2 — Lint
+        run: npm run lint
+
+      - name: Stage 3 — Secret sweep
+        run: |
+          if git ls-files | grep -E '(^|/)\.env($|\.[^.]+$)' | grep -v -E '\.(example|sample|template)$'; then
+            echo "::error::A .env file is tracked in source control. HARD STOP."
+            exit 1
+          fi
+          # Literal JWT-shaped check, as specified — matches the older
+          # Supabase key format (three dot-separated base64url segments,
+          # header/payload starting 'eyJ').
+          if git grep -EIl 'eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}' -- .; then
+            echo "::error::A JWT-shaped string was found in tracked source. HARD STOP."
+            exit 1
+          fi
+          # This project's actual Supabase keys (.env.local, verified) use
+          # the newer sb_secret_/sb_publishable_ prefix format, not JWTs —
+          # added beyond the literal spec since a JWT-only check would miss
+          # the real secret shape this specific repo would actually leak.
+          if git grep -EIl 'sb_secret_[A-Za-z0-9_-]+' -- .; then
+            echo "::error::A live Supabase secret key was found in tracked source. HARD STOP."
+            exit 1
+          fi
+
+      - name: Stage 4 — Destructive migration quarantine
+        run: |
+          if git grep -ln "DROP SCHEMA" -- 'supabase/migrations' | grep -v '_staged/'; then
+            echo "::error::Destructive migration outside quarantine. HARD STOP."
+            exit 1
+          fi
+
+      - name: Stage 5 — Production build
+        run: npx next build

@@ -3,7 +3,7 @@
 import { useState, useEffect, useMemo } from 'react';
 import { createBrowserClient } from '@supabase/ssr';
 import type { User, Task, DMThread, ViewId } from '../lib/types';
-import { type AuditLogEntry } from '../lib/data';
+import { isExecutive, type AuditLogEntry } from '../lib/data';
 
 import Sidebar from './Sidebar';
 import MissionBoard from './MissionBoard';
@@ -114,6 +114,36 @@ export default function DashboardShell({ currentUser: initialUser, tasks: initia
     setAuditLog(prev => [...prev, entry]);
   };
 
+  // DP-DIR-003 / DP-FIND-02 — L2 mount-time guard for the Executive Vault.
+  // Sidebar.tsx's nav button is L1 (UI exclusion only, verified present:
+  // 'vault' is execOnly, hidden from Tier 2/3) — insufficient on its own,
+  // since currentView is plain useState a Tier 2/3 user could still force
+  // to 'vault' via client-side state manipulation (e.g. devtools), bypassing
+  // the hidden nav button entirely without touching any server boundary.
+  // isExecutive()/tierAsString() is used here rather than a raw
+  // `currentUser.tier === 1` check — User.tier is number | string
+  // (lib/types.ts's own transitional-type doctrine: real DB profiles carry
+  // an integer, legacy mock users carry a descriptive string), and every
+  // other tier check in this codebase already goes through this same
+  // helper. Produces an identical result for the real currentUser (always
+  // sourced from a genuine profiles.tier integer), while staying consistent
+  // with the rest of the app instead of introducing a one-off comparison
+  // that only happens to work for the current data shape.
+  const isTier1 = isExecutive(currentUser);
+
+  useEffect(() => {
+    if (currentView === 'vault' && !isTier1) {
+      setCurrentView('board');
+      handleAddAuditEntry({
+        id: `log-rbac-${Date.now()}`,
+        type: 'ACCESS_DENIED',
+        message: `Blocked Executive Vault mount attempt by ${currentUser.name} (${currentUser.role})`,
+        timestamp: new Date().toISOString(),
+      });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- handleAddAuditEntry is a stable setState wrapper redefined each render, not a value this effect should re-fire on; currentUser is read for the log message but isTier1 (derived from it) is already a listed dependency, so an identity change is still caught.
+  }, [currentView, isTier1]);
+
   const shell = dark ? 'bg-bgApp text-zinc-300' : 'bg-zinc-50 text-zinc-700';
 
   return (
@@ -168,7 +198,7 @@ export default function DashboardShell({ currentUser: initialUser, tasks: initia
             tasks={tasks}
           />
         )}
-        {currentView === 'vault' && (
+        {currentView === 'vault' && isTier1 && (
           <ExecutiveVault
             currentUser={currentUser}
             dark={dark}

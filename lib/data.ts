@@ -152,18 +152,6 @@ export function normalizeTask(task: Task): Task {
   };
 }
 
-// Real public.tasks rows (see app/actions/task.actions.ts's TaskRow) don't
-// yet carry a status matching this app's TaskStatus vocabulary. Best-effort
-// lookup; anything unrecognized (including future backend values not yet
-// listed here) falls back to 'backlog' rather than crashing.
-const TASK_ROW_STATUS_MAP: Record<string, TaskStatus> = {
-  OPEN: 'backlog',
-  IN_PROGRESS: 'in_progress',
-  REVIEW: 'review',
-  DONE: 'deployed',
-  CLOSED: 'deployed',
-};
-
 /**
  * Best-effort adapter from a live public.tasks row to this app's Task
  * shape. public.tasks (as built in Sprint 03) has no assignee, sub-task
@@ -187,7 +175,12 @@ export function mapTaskRowToTask(row: { id: string; display_id: string; title: s
   return {
     id: row.display_id || row.id,
     title: row.title,
-    status: TASK_ROW_STATUS_MAP[row.status] ?? 'backlog',
+    // DP-DIR-004: public.tasks.status is verified (Schema Truth Pass,
+    // 2026-08-04) to natively store this app's own lowercase vocabulary —
+    // 'backlog'/'in_progress'/'review'/'deployed' — directly, not the
+    // uppercase OPEN/IN_PROGRESS/DONE scheme TASK_ROW_STATUS_MAP used to
+    // translate from. Passed straight through; no lookup table.
+    status: row.status as TaskStatus,
     department: row.department,
     assigneeId: row.created_by,
     parentTaskId: null,
