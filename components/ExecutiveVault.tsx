@@ -5,11 +5,12 @@ import dynamic from 'next/dynamic';
 import type { Task, TaskStatus } from '../lib/types';
 import {
   PROJECTS, GLOBAL_WAR_CHEST, CLIENT_DEALS, USERS, fmtDate, ghs, isExecutive, tierAsString,
-  INITIAL_COMPLIANCE_RECORDS, type AuditLogEntry, type ComplianceRecord, type ComplianceStatus,
+  INITIAL_COMPLIANCE_RECORDS, DEPARTMENT_LABELS, type AuditLogEntry, type ComplianceRecord, type ComplianceStatus,
 } from '../lib/data';
 import TaskPanel from './TaskPanel';
 import type { User } from '../lib/types';
 import { mintTaskId } from '../utils/taskUtils';
+import { provisionOperator } from '../app/actions/admin.actions';
 
 // ExecutiveVault itself is a plain static import in app/page.tsx (unlike
 // MissionBoard's TopologyGraph, which is already lazy-loaded there) — a
@@ -19,8 +20,19 @@ import { mintTaskId } from '../utils/taskUtils';
 // three.js touches window/WebGL, which crashes during Next's server render.
 const ActivityMatrix = dynamic(() => import('./ActivityMatrix'), { ssr: false });
 import {
-  Lock, Landmark, Scale, Users, KeyRound, Briefcase, X, Plus, CircleDashed, Timer, Eye, CheckCircle2, Search, ChevronDown
+  Lock, Landmark, Scale, Users, KeyRound, Briefcase, X, Plus, CircleDashed, Timer, Eye, CheckCircle2, Search, ChevronDown,
+  UserPlus, Loader2,
 } from 'lucide-react';
+
+// DP-DIR-009: dropdown options for the Provision New Operator form. Uses
+// lib/data.ts's own DEPARTMENT_LABELS values (excluding 'Unassigned') —
+// deliberately not the department names this task's directive suggested
+// ("Software Engineering", "Design Architecture", etc.), which don't match
+// anything toDepartmentSlug() recognizes and would silently strand a new
+// Tier 2 operator in the 'unassigned' slug, permanently hidden from every
+// task in their own department. See app/actions/admin.actions.ts's
+// VALID_DEPARTMENTS for the server-side half of this same fix.
+const PROVISION_DEPARTMENTS = Object.values(DEPARTMENT_LABELS).filter(label => label !== DEPARTMENT_LABELS.unassigned);
 
 type VaultTab = 'treasury' | 'compliance' | 'clients' | 'access' | 'ops';
 
@@ -161,6 +173,37 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
   const [complianceRecords, setComplianceRecords] = useState<ComplianceRecord[]>(INITIAL_COMPLIANCE_RECORDS);
   const [clientDeals, setClientDeals] = useState<ClientDealRecord[]>(initialClientDeals);
   const [accessRecords, setAccessRecords] = useState<AccessRecord[]>(initialAccessRecords);
+
+  // DP-DIR-009 — Provision New Operator form state. Local useState + a plain
+  // onSubmit handler, matching every other form in this app (FinancialLedger,
+  // MissionBoard, TaskPanel) rather than useFormStatus/form actions.
+  const [provisionEmail, setProvisionEmail] = useState('');
+  const [provisionDepartment, setProvisionDepartment] = useState(PROVISION_DEPARTMENTS[0]);
+  const [provisionTier, setProvisionTier] = useState(3);
+  const [isProvisioning, setIsProvisioning] = useState(false);
+  const [provisionError, setProvisionError] = useState<string | null>(null);
+  const [provisionSuccess, setProvisionSuccess] = useState(false);
+
+  const handleProvisionSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setProvisionError(null);
+    setProvisionSuccess(false);
+    setIsProvisioning(true);
+    try {
+      const result = await provisionOperator(provisionEmail.trim(), provisionDepartment, provisionTier);
+      if ('error' in result) {
+        setProvisionError(result.error);
+      } else {
+        setProvisionSuccess(true);
+        setProvisionEmail('');
+        setProvisionDepartment(PROVISION_DEPARTMENTS[0]);
+        setProvisionTier(3);
+      }
+    } catch (err) {
+      setProvisionError(err instanceof Error ? err.message : 'Failed to provision operator.');
+    }
+    setIsProvisioning(false);
+  };
 
   // Executive Ops state — Tier 1 users derived dynamically via isExecutive(),
   // the same canonical tier check used everywhere else, instead of a
@@ -549,6 +592,7 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
       )}
 
       {tab === 'access' && (
+        <>
         <div className={`rounded-xl border overflow-hidden ${t.card}`}>
           <div className={`grid grid-cols-[1fr_1fr_1.5fr_1fr] gap-4 px-6 py-3 text-[10px] font-bold tracking-widest uppercase ${t.sub} border-b ${t.row}`}>
             <span>Member</span><span>Role</span><span>Clearance</span><span>Vault Access</span>
@@ -587,6 +631,72 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
             );
           })}
         </div>
+
+        {/* DP-DIR-009 — Provision New Operator. Soft rounded corners + a
+            gentle shadow per DP-SOP-DSN-001 Rev 2.0 (no rounded-none, no
+            hard shadows) — the same soft-UI exception FinancialLedger.tsx
+            already carves out from this app's default sharp-border
+            language, applied here to this one new section rather than the
+            rest of the Vault. */}
+        <div className={`mt-6 rounded-2xl border p-6 shadow-sm ${t.card}`}>
+          <div className="flex items-center gap-2 mb-1">
+            <UserPlus size={16} className={t.sub} />
+            <h3 className={`text-sm font-bold uppercase tracking-wide ${t.text}`}>Provision New Operator</h3>
+          </div>
+          <p className={`text-xs mb-5 ${t.sub}`}>Invite a new team member and assign their initial department and clearance tier.</p>
+          <form onSubmit={handleProvisionSubmit} className="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
+            <div className="sm:col-span-2">
+              <label className={`block text-[10px] font-bold tracking-wider uppercase mb-1.5 ${t.sub}`}>Email</label>
+              <input
+                type="email"
+                required
+                value={provisionEmail}
+                onChange={e => setProvisionEmail(e.target.value)}
+                placeholder="operator@digitalpoint.com"
+                className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none ${t.input}`}
+              />
+            </div>
+            <div>
+              <label className={`block text-[10px] font-bold tracking-wider uppercase mb-1.5 ${t.sub}`}>Department</label>
+              <select
+                value={provisionDepartment}
+                onChange={e => setProvisionDepartment(e.target.value)}
+                className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none ${t.input}`}
+              >
+                {PROVISION_DEPARTMENTS.map(dept => (
+                  <option key={dept} value={dept}>{dept}</option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className={`block text-[10px] font-bold tracking-wider uppercase mb-1.5 ${t.sub}`}>Tier</label>
+              <select
+                value={provisionTier}
+                onChange={e => setProvisionTier(Number(e.target.value))}
+                className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none ${t.input}`}
+              >
+                <option value={1}>Tier 1</option>
+                <option value={2}>Tier 2</option>
+                <option value={3}>Tier 3</option>
+              </select>
+            </div>
+            <div className="sm:col-span-4 flex items-center justify-between gap-3 pt-1">
+              <div>
+                {provisionError && <p className="text-xs font-medium text-rose-400">{provisionError}</p>}
+                {provisionSuccess && <p className="text-xs font-medium text-emerald-400">Invitation sent successfully.</p>}
+              </div>
+              <button
+                type="submit"
+                disabled={isProvisioning}
+                className="shrink-0 flex items-center gap-2 rounded-xl bg-indigo-600 text-white px-5 py-2.5 text-sm font-semibold shadow-sm hover:bg-indigo-500 transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
+              >
+                {isProvisioning && <Loader2 size={14} className="animate-spin" />}
+                {isProvisioning ? 'Provisioning…' : 'Provision Operator'}
+              </button>
+            </div>
+          </form>
+        </div>
+        </>
       )}
 
       {tab === 'ops' && (
