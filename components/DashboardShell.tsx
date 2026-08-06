@@ -132,12 +132,18 @@ export default function DashboardShell({ currentUser: initialUser, tasks: initia
   const isTier1 = isExecutive(currentUser);
 
   useEffect(() => {
-    if (currentView === 'vault' && !isTier1) {
+    // Both Tier 1 modules are gated here. 'finance' was previously absent
+    // from this guard even though its data is Tier 1-only at the database —
+    // so a forced currentView='finance' mounted the module and simply
+    // rendered empty tables, which reads as "no data" rather than "no
+    // access". Now it fails closed and logs, exactly like the Vault.
+    const TIER1_ONLY_VIEWS: ViewId[] = ['vault', 'finance'];
+    if (TIER1_ONLY_VIEWS.includes(currentView) && !isTier1) {
       setCurrentView('board');
       handleAddAuditEntry({
         id: `log-rbac-${Date.now()}`,
         type: 'ACCESS_DENIED',
-        message: `Blocked Executive Vault mount attempt by ${currentUser.name} (${currentUser.role})`,
+        message: `Blocked ${currentView === 'vault' ? 'Executive Vault' : 'Financial Ledger'} mount attempt by ${currentUser.name} (${currentUser.role})`,
         timestamp: new Date().toISOString(),
       });
     }
@@ -180,7 +186,6 @@ export default function DashboardShell({ currentUser: initialUser, tasks: initia
             currentUser={currentUser}
             tasks={tasks}
             dark={dark}
-            onAddTask={newTask => setTasks(prev => [...prev, newTask])}
             onUpdateTask={updatedTask => setTasks(prev => prev.map(t => t.id === updatedTask.id ? updatedTask : t))}
             onDeleteTask={taskId => setTasks(prev => prev.filter(t => t.id !== taskId))}
           />
@@ -204,12 +209,17 @@ export default function DashboardShell({ currentUser: initialUser, tasks: initia
             dark={dark}
             auditLog={auditLog}
             tasks={tasks}
-            onAddTask={newTask => setTasks(prev => [...prev, newTask])}
             onUpdateTask={updatedTask => setTasks(prev => prev.map(t => t.id === updatedTask.id ? updatedTask : t))}
             onDeleteTask={taskId => setTasks(prev => prev.filter(t => t.id !== taskId))}
           />
         )}
-        {currentView === 'finance' && (
+        {/* AUDIT FIX (gating asymmetry): this mounted on currentView alone,
+            while 'vault' next to it required isTier1. Now that the Financial
+            Ledger is Tier 1 only in Sidebar.tsx and behind tier-1 RLS, a
+            Tier 2/3 user could still force currentView='finance' via client
+            state and mount the module — the same L2 ghost door already
+            closed for the Vault. The useEffect above redirects them out. */}
+        {currentView === 'finance' && isTier1 && (
           <FinancialLedger currentUser={currentUser} dark={dark} />
         )}
       </main>

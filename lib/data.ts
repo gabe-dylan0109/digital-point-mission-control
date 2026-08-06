@@ -2,7 +2,7 @@
 // and it has been removed. The interface itself still lives in lib/types.ts
 // (ExecutiveVault declares its own local ClientDealRecord for the editable
 // table rows), so nothing about the type is lost.
-import type { User, Task, TaskStatus, Project, ArmoryAsset, Department, DMMessage, DMThread } from './types';
+import type { User, Task, TaskStatus, TaskPriority, Project, ArmoryAsset, Department, DMMessage, DMThread } from './types';
 
 /**
  * Closed department taxonomy (Sprint 1). Maps the canonical Department
@@ -183,7 +183,7 @@ export function normalizeTask(task: Task): Task {
  *   - priority (on the row) has no destination field on Task at all yet
  *     and is dropped here.
  */
-export function mapTaskRowToTask(row: { id: string; display_id: string; title: string; department: string; status: string; created_by: string; due_date?: string | null; assignee_id?: string | null }): Task {
+export function mapTaskRowToTask(row: { id: string; display_id: string; title: string; department: string; status: string; created_by: string; due_date?: string | null; assignee_id?: string | null; parent_task_id?: string | null; description?: string | null; priority?: string | null }): Task {
   return {
     id: row.display_id || row.id,
     title: row.title,
@@ -200,7 +200,15 @@ export function mapTaskRowToTask(row: { id: string; display_id: string; title: s
     // and the unassigned-count badge. Now reads the real FK column; null
     // (nobody assigned) is passed through honestly rather than masked.
     assigneeId: row.assignee_id ?? null,
-    parentTaskId: null,
+    // AUDIT FIX (static fallback over live data): this was hardcoded `null`
+    // even though public.tasks.parent_task_id exists and is populated. The
+    // consequence was not cosmetic — MissionBoard:213 and
+    // TimelineCalendar:110 both scope Tier 3's view with
+    // `parentTaskId !== null`, so with this permanently null EVERY Tier 3
+    // operator saw a completely empty board and calendar. Sub-task progress
+    // rollups (MissionBoard:757) and DepartmentOps' parent/child grouping
+    // were likewise always empty.
+    parentTaskId: row.parent_task_id ?? null,
     // BUG FIX (due_date lifecycle): this was hardcoded `undefined`, which
     // silently discarded a column that does exist on public.tasks — so even
     // a correctly-saved date rendered as blank/"unassigned" in the Task
@@ -208,6 +216,16 @@ export function mapTaskRowToTask(row: { id: string; display_id: string; title: s
     // normalised to `undefined` because Task.dueDate is `string | undefined`,
     // and every consumer already tests it with a truthy check.
     dueDate: row.due_date ?? undefined,
+    // AUDIT FIX (silent omission): public.tasks.description exists and
+    // TaskPanel has always rendered an editable textarea for it, but the
+    // mapper never read the column — so a saved description was invisible
+    // on every reload, and the field always appeared blank.
+    description: row.description ?? undefined,
+    // The column is NOT NULL with a 'MEDIUM' default, so the fallback here
+    // only ever engages if the row predates that default or carries an
+    // out-of-vocabulary value — it is a type-narrowing guard, not a mock
+    // substitute for live data.
+    priority: (row.priority as TaskPriority) ?? 'MEDIUM',
     projectId: undefined,
   };
 }

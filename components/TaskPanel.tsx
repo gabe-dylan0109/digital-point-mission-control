@@ -1,12 +1,19 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
-import type { Task, TaskComment, TaskStatus, User } from '../lib/types';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { Task, TaskComment, TaskStatus, TaskPriority, User } from '../lib/types';
+
+/** Canonical priority vocabulary — uppercase, matching the DB column. */
+const TASK_PRIORITIES: TaskPriority[] = ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'];
 import {
   USERS, DEPARTMENT_LABELS, normalizeTask, isExecutive,
   resolveTaskAttachments, selectLinkedSOPs, SOP_DOCUMENTS, tierAsString, type AuditLogEntry,
 } from '../lib/data';
-import { fetchAssignableProfiles, updateTaskAssignee, type AssignableProfileRow } from '../app/actions/task.actions';
+import {
+  fetchAssignableProfiles, updateTaskDetails,
+  fetchSubtasksForTask, createSubtask, updateSubtaskStatus, deleteSubtask,
+  type AssignableProfileRow, type UpdateTaskDetailsInput, type SubtaskRow,
+} from '../app/actions/task.actions';
 import {
   CircleDashed, Timer, Eye, CheckCircle2, X, AlertTriangle,
   Package, MessageSquare, Lock, Pin, Key, Database, ExternalLink, BookOpen,
@@ -156,6 +163,60 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
   const [assignableProfiles, setAssignableProfiles] = useState<AssignableProfileRow[]>([]);
   const [profilesError, setProfilesError] = useState<string | null>(null);
 
+  // ── Subtasks (public.subtasks) — true DB-backed CRUD ──────────────────
+  const [subtasks, setSubtasks] = useState<SubtaskRow[]>([]);
+  const [subtaskDraft, setSubtaskDraft] = useState('');
+  const [subtaskBusy, setSubtaskBusy] = useState(false);
+  const [subtaskError, setSubtaskError] = useState<string | null>(null);
+
+  const loadSubtasks = useCallback(async () => {
+    const result = await fetchSubtasksForTask(task.id);
+    if ('error' in result) {
+      setSubtaskError(result.error);
+      return;
+    }
+    setSubtaskError(null);
+    setSubtasks(result);
+  }, [task.id]);
+
+  useEffect(() => {
+    loadSubtasks();
+  }, [loadSubtasks]);
+
+  // Each mutation refetches rather than patching local state optimistically:
+  // the server action already calls revalidatePath, but this panel receives
+  // its subtasks from its own fetch rather than a server-rendered prop, so
+  // an explicit reload is what actually reflects the write on screen.
+  const handleAddSubtask = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const title = subtaskDraft.trim();
+    if (!title) return;
+    setSubtaskBusy(true);
+    const result = await createSubtask(task.id, title);
+    if ('error' in result) setSubtaskError(result.error);
+    else {
+      setSubtaskDraft('');
+      await loadSubtasks();
+    }
+    setSubtaskBusy(false);
+  };
+
+  const handleToggleSubtask = async (sub: SubtaskRow) => {
+    setSubtaskBusy(true);
+    const result = await updateSubtaskStatus(sub.id, !sub.is_completed);
+    if ('error' in result) setSubtaskError(result.error);
+    else await loadSubtasks();
+    setSubtaskBusy(false);
+  };
+
+  const handleDeleteSubtask = async (subtaskId: string) => {
+    setSubtaskBusy(true);
+    const result = await deleteSubtask(subtaskId);
+    if ('error' in result) setSubtaskError(result.error);
+    else await loadSubtasks();
+    setSubtaskBusy(false);
+  };
+
   useEffect(() => {
     let cancelled = false;
     fetchAssignableProfiles(draftTask.department)
@@ -231,15 +292,22 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
       }
     }
 
-    // Persist the reassignment. Previously this function only called
-    // onUpdate() — pure local React state — so a reassignment appeared to
-    // succeed and then silently reverted on the next refetch. Only fired
-    // when the assignee actually changed, to avoid a redundant write on
-    // every save of an unrelated field.
-    if (draftTask.assigneeId !== task.assigneeId) {
-      const result = await updateTaskAssignee(task.id, draftTask.assigneeId);
+    // Persist every changed field in one round trip. Previously this
+    // function only called onUpdate() — pure local React state — so
+    // assignee, description, due date and department edits all appeared to
+    // succeed and then silently reverted on the next refetch. Only changed
+    // keys are included, so an unrelated save cannot null out other fields.
+    const patch: UpdateTaskDetailsInput = {};
+    if (draftTask.assigneeId !== task.assigneeId) patch.assigneeId = draftTask.assigneeId;
+    if (draftTask.description !== task.description) patch.description = draftTask.description ?? null;
+    if (draftTask.dueDate !== task.dueDate) patch.dueDate = draftTask.dueDate ?? null;
+    if (draftTask.department !== task.department) patch.department = draftTask.department;
+    if (draftTask.priority !== task.priority) patch.priority = draftTask.priority;
+
+    if (Object.keys(patch).length > 0) {
+      const result = await updateTaskDetails(task.id, patch);
       if ('error' in result) {
-        console.error(`Failed to persist assignee for ${task.id}:`, result.error);
+        console.error(`Failed to persist task edits for ${task.id}:`, result.error);
       }
     }
 
@@ -504,6 +572,22 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
                 </div>
 
                 <div>
+                  {/* Priority — previously unreadable and unsettable from
+                      the UI: the column was written as a hardcoded 'MEDIUM'
+                      at creation and never mapped onto Task at all. */}
+                  <label className={`block text-xs font-medium mb-1.5 ${label}`}>Priority</label>
+                  <select
+                    value={draftTask.priority}
+                    onChange={e => updateDraft({ priority: e.target.value as TaskPriority })}
+                    className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none cursor-pointer ${input}`}
+                  >
+                    {TASK_PRIORITIES.map(p => (
+                      <option key={p} value={p}>{p}</option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
                   <label className={`block text-xs font-medium mb-1.5 ${label}`}>Due Date</label>
                   {/* Controlled off draftTask, not defaultValue off the
                       original `task` prop. Two reasons: (1) every other
@@ -533,6 +617,74 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
                     rows={4}
                     className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none resize-none ${input}`}
                   />
+                </div>
+
+                {/* ── Subtask checklist (public.subtasks) ─────────────────
+                    Fully DB-backed: every toggle, add and delete is an
+                    immediate Server Action write, independent of the
+                    panel's Save button (which persists the task's own
+                    fields). Nothing here lives in local-only state. */}
+                <div>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label className={`block text-xs font-medium ${label}`}>Checklist</label>
+                    {subtasks.length > 0 && (
+                      <span className={`text-[10px] font-mono ${label}`}>
+                        {subtasks.filter(s => s.is_completed).length}/{subtasks.length}
+                      </span>
+                    )}
+                  </div>
+
+                  {subtasks.length === 0 && (
+                    <p className={`text-xs mb-2 ${label}`}>No checklist items yet.</p>
+                  )}
+
+                  <div className="space-y-1 mb-2">
+                    {subtasks.map(sub => (
+                      <div
+                        key={sub.id}
+                        className={`flex items-center gap-2 rounded-xl border px-3 py-2 ${dark ? 'border-zinc-800' : 'border-zinc-400'}`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={sub.is_completed}
+                          disabled={subtaskBusy}
+                          onChange={() => handleToggleSubtask(sub)}
+                          className="shrink-0 cursor-pointer disabled:cursor-not-allowed"
+                        />
+                        <span className={`flex-1 text-sm truncate ${sub.is_completed ? 'line-through opacity-60' : ''}`}>
+                          {sub.title}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteSubtask(sub.id)}
+                          disabled={subtaskBusy}
+                          aria-label="Delete checklist item"
+                          className={`shrink-0 ${label} hover:text-red-400 transition-colors disabled:opacity-40`}
+                        >
+                          <X size={12} />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+
+                  <form onSubmit={handleAddSubtask} className="flex items-center gap-2">
+                    <input
+                      value={subtaskDraft}
+                      onChange={e => setSubtaskDraft(e.target.value)}
+                      disabled={subtaskBusy}
+                      placeholder="Add a checklist item..."
+                      className={`flex-1 rounded-xl border px-3.5 py-2 text-sm outline-none disabled:opacity-60 ${input}`}
+                    />
+                    <button
+                      type="submit"
+                      disabled={subtaskBusy || !subtaskDraft.trim()}
+                      className={`shrink-0 rounded-xl px-3 py-2 text-xs font-bold uppercase tracking-wide transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${dark ? 'bg-white text-black hover:bg-zinc-200' : 'bg-zinc-900 text-white hover:bg-zinc-800'}`}
+                    >
+                      Add
+                    </button>
+                  </form>
+
+                  {subtaskError && <p className="mt-1.5 text-xs font-medium text-rose-400">{subtaskError}</p>}
                 </div>
 
                 <div>

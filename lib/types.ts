@@ -1,6 +1,26 @@
 export type TaskStatus = 'backlog' | 'in_progress' | 'review' | 'deployed';
 
 /**
+ * Task priority — UPPERCASE, matching what public.tasks.priority actually
+ * stores (live column default is 'MEDIUM') and the CHECK constraint from
+ * 20260801234452_tasks_priority_patch.sql. Deliberately NOT Title-Case:
+ * that mismatch previously would have rejected every insert.
+ */
+export type TaskPriority = 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
+
+/** A lightweight checklist item on public.subtasks — distinct from a
+ *  delegated sub-task, which is a full Task row carrying its own assignee,
+ *  status and department via tasks.parent_task_id. The subtasks table has
+ *  only title + is_completed and cannot represent those. */
+export interface Subtask {
+  id: string;
+  taskId: string;
+  title: string;
+  isCompleted: boolean;
+  createdAt: string;
+}
+
+/**
  * Department — closed taxonomy (Sprint 1).
  * This union is EXHAUSTIVE. Do not invent new departments beyond this set.
  * 'unassigned' is the crash-proof fallback used by normalizeTask() for
@@ -89,6 +109,13 @@ export interface Task {
    */
   assigneeId: string | null;
   parentTaskId: string | null;
+  /**
+   * public.tasks.priority is NOT NULL with a 'MEDIUM' default, so this is
+   * required rather than optional. It previously had no home on this
+   * interface at all, which is why the column was written (hardcoded
+   * 'MEDIUM') but never read back or shown anywhere.
+   */
+  priority: TaskPriority;
   dueDate?: string;
   description?: string;
   externalUrl?: string;
@@ -149,13 +176,25 @@ export interface ArmoryAsset {
   department?: string;
 }
 
+export type ClientStage = 'NEGOTIATION' | 'PENDING' | 'CLOSED';
+
+/**
+ * Mirrors public.client_deals exactly (see
+ * 20260806191532_add_client_deals.sql). Previously this described a
+ * mock-only shape with no `ownerId` and no timestamps — ExecutiveVault had
+ * to declare its own local ClientDealRecord to add the owner field.
+ * ownerId is nullable because owner_id is ON DELETE SET NULL.
+ */
 export interface ClientDeal {
   id: string;
   client: string;
   deal: string;
   lastContacted: string;
   nextAction: string;
-  stage: 'NEGOTIATION' | 'PENDING' | 'CLOSED';
+  stage: ClientStage;
+  ownerId: string | null;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export type ViewId = 'board' | 'armory' | 'timeline' | 'messages' | 'vault' | 'ops' | 'finance';

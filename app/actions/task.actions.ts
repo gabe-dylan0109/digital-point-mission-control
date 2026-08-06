@@ -45,6 +45,13 @@ interface CreateTaskInput {
    * it, exactly as it did with dueDate.
    */
   assigneeId?: string | null;
+  description?: string | null;
+  /**
+   * Set when delegating: makes the new row a real child of an existing task
+   * via public.tasks.parent_task_id. This is what lets DepartmentOps'
+   * sub-task delegation persist instead of living in local state.
+   */
+  parentTaskId?: string | null;
 }
 
 /**
@@ -77,6 +84,12 @@ export interface TaskRow {
    */
   due_date: string | null;
   assignee_id: string | null;
+  // AUDIT FIX: both columns exist on public.tasks and are returned by
+  // fetchTasks()'s `.select('*')`, but were absent from this interface —
+  // which is what let mapTaskRowToTask silently substitute static values
+  // for them without a type error.
+  parent_task_id: string | null;
+  description: string | null;
 }
 
 /**
@@ -150,6 +163,8 @@ export async function createTask(
     // Empty string coerced to null for the same reason as due_date: '' is
     // not a valid uuid and would fail the FK/type check outright.
     assignee_id: data.assigneeId || null,
+    description: data.description?.trim() || null,
+    parent_task_id: data.parentTaskId || null,
   });
 
   if (error) {
@@ -190,20 +205,161 @@ export async function updateTaskStatus(
   return { success: true };
 }
 
+export interface UpdateTaskDetailsInput {
+  assigneeId?: string | null;
+  description?: string | null;
+  dueDate?: string | null;
+  department?: string;
+  priority?: string;
+}
+
 /**
- * Persists a reassignment. This action did not exist before: TaskPanel's
- * assignee dropdown wrote only to local React state via onUpdate(), so a
- * reassignment looked successful and then silently vanished on refresh —
- * the same class of phantom-write bug as the dropped due_date.
+ * Persists Task Panel edits. AUDIT FIX (un-persisted UI inputs): TaskPanel
+ * renders editable controls for assignee, description, due date and
+ * department, but handleSave only called onUpdate() — pure local React
+ * state. Every one of those edits appeared to succeed and then silently
+ * reverted on the next refetch. This is the single write path for all of
+ * them, so one save produces one round trip rather than four.
  *
- * Matched on display_id (the human-readable id the UI is built around),
- * consistent with updateTaskStatus. RLS on public.tasks remains the
- * enforcement point for whether this caller may modify this row; the
- * client-side tier checks in TaskPanel are UX, not security.
+ * Only keys explicitly present on the input are written, so a caller
+ * changing one field cannot accidentally null out the others. Matched on
+ * display_id, consistent with updateTaskStatus. RLS on public.tasks remains
+ * the enforcement point for whether this caller may modify this row — the
+ * tier checks in TaskPanel are UX, not security.
  */
-export async function updateTaskAssignee(
+export async function updateTaskDetails(
   displayId: string,
-  assigneeId: string | null
+  patch: UpdateTaskDetailsInput
+): Promise<{ success: true } | { error: string }> {
+  const supabase = getSupabaseServerClient();
+
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) {
+    throw new Error('Unauthorized');
+  }
+
+  const payload: Record<string, string | null> = {};
+  if ('assigneeId' in patch) payload.assignee_id = patch.assigneeId || null;
+  if ('description' in patch) payload.description = patch.description?.trim() || null;
+  if ('dueDate' in patch) payload.due_date = patch.dueDate || null;
+  if ('department' in patch && patch.department) payload.department = patch.department;
+  if ('priority' in patch && patch.priority) payload.priority = patch.priority;
+
+  // Nothing to write — return success rather than issuing an UPDATE with an
+  // empty payload, which PostgREST rejects.
+  if (Object.keys(payload).length === 0) {
+    return { success: true };
+  }
+
+  const { error } = await supabase
+    .from('tasks')
+    .update(payload)
+    .eq('display_id', displayId);
+
+  if (error) {
+    return { error: error.message };
+  }
+
+  revalidatePath('/');
+  return { success: true };
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// Subtasks — true CRUD against public.subtasks
+//
+// NOTE ON THE TWO SUB-TASK MODELS, because they are easy to conflate:
+//   • public.subtasks  — lightweight checklist items (title + is_completed)
+//     hanging off ONE task. Modelled here.
+//   • tasks.parent_task_id — a delegated sub-task that is itself a full
+//     task row with its own assignee, status, department and due date.
+//     public.subtasks has none of those columns and cannot represent it;
+//     that path goes through createTask({ parentTaskId }) instead.
+// ─────────────────────────────────────────────────────────────────────────
+
+export interface SubtaskRow {
+  id: string;
+  task_id: string;
+  title: string;
+  is_completed: boolean;
+  created_at: string;
+}
+
+/**
+ * task_id is the raw tasks.id UUID — NOT display_id. Every other action in
+ * this file matches on display_id because the frontend Task.id *is*
+ * display_id, but public.subtasks.task_id is a real FK to tasks(id), so the
+ * caller must resolve the UUID. fetchSubtasksForTask() below does that
+ * lookup so callers can keep passing the display id they already hold.
+ */
+export async function fetchSubtasksForTask(
+  displayId: string
+): Promise<SubtaskRow[] | { error: string }> {
+  const supabase = getSupabaseServerClient();
+
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) {
+    throw new Error('Unauthorized');
+  }
+
+  const { data: parent, error: parentError } = await supabase
+    .from('tasks')
+    .select('id')
+    .eq('display_id', displayId)
+    .maybeSingle<{ id: string }>();
+
+  if (parentError) return { error: parentError.message };
+  // No parent row visible to this caller (nonexistent, or filtered by RLS)
+  // — an empty checklist is the correct, non-throwing answer.
+  if (!parent) return [];
+
+  const { data, error } = await supabase
+    .from('subtasks')
+    .select('*')
+    .eq('task_id', parent.id)
+    .order('created_at', { ascending: true })
+    .returns<SubtaskRow[]>();
+
+  if (error) return { error: error.message };
+  return data;
+}
+
+export async function createSubtask(
+  displayId: string,
+  title: string
+): Promise<{ success: true } | { error: string }> {
+  const supabase = getSupabaseServerClient();
+
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) {
+    throw new Error('Unauthorized');
+  }
+
+  const trimmed = title.trim();
+  if (!trimmed) return { error: 'Subtask title is required.' };
+
+  const { data: parent, error: parentError } = await supabase
+    .from('tasks')
+    .select('id')
+    .eq('display_id', displayId)
+    .maybeSingle<{ id: string }>();
+
+  if (parentError) return { error: parentError.message };
+  if (!parent) return { error: 'Parent task not found.' };
+
+  // is_completed omitted — the column defaults to false server-side.
+  const { error } = await supabase
+    .from('subtasks')
+    .insert({ task_id: parent.id, title: trimmed });
+
+  if (error) return { error: error.message };
+
+  revalidatePath('/');
+  return { success: true };
+}
+
+export async function updateSubtaskStatus(
+  subtaskId: string,
+  isCompleted: boolean
 ): Promise<{ success: true } | { error: string }> {
   const supabase = getSupabaseServerClient();
 
@@ -213,13 +369,29 @@ export async function updateTaskAssignee(
   }
 
   const { error } = await supabase
-    .from('tasks')
-    .update({ assignee_id: assigneeId || null })
-    .eq('display_id', displayId);
+    .from('subtasks')
+    .update({ is_completed: isCompleted })
+    .eq('id', subtaskId);
 
-  if (error) {
-    return { error: error.message };
+  if (error) return { error: error.message };
+
+  revalidatePath('/');
+  return { success: true };
+}
+
+export async function deleteSubtask(
+  subtaskId: string
+): Promise<{ success: true } | { error: string }> {
+  const supabase = getSupabaseServerClient();
+
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) {
+    throw new Error('Unauthorized');
   }
+
+  const { error } = await supabase.from('subtasks').delete().eq('id', subtaskId);
+
+  if (error) return { error: error.message };
 
   revalidatePath('/');
   return { success: true };

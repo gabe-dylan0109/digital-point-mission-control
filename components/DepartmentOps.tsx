@@ -9,7 +9,7 @@ import {
   deriveDepartmentMetrics,
   tierAsString,
 } from '../lib/data';
-import { mintSubTaskId } from '../utils/taskUtils';
+import { createTask } from '../app/actions/task.actions';
 import {
   CircleDashed, Timer, Eye,
   AlertTriangle, TrendingUp, Layers, CalendarClock, Trash2,
@@ -93,14 +93,17 @@ interface DepartmentOpsProps {
   currentUser: User;
   tasks: Task[];
   dark: boolean;
-  onAddTask: (t: Task) => void;
+  // onAddTask removed: sub-task delegation now writes directly to
+  // public.tasks via the createTask Server Action, so there is no local-only
+  // task to hand back up to the shell. Leaving the prop would have implied a
+  // client-state creation path that no longer exists.
   onUpdateTask?: (t: Task) => void;
   onDeleteTask?: (id: string) => void;
 }
 
 // ─── Component ────────────────────────────────────────────────────────────────
 
-export default function DepartmentOps({ currentUser, tasks, dark, onAddTask, onUpdateTask, onDeleteTask }: DepartmentOpsProps) {
+export default function DepartmentOps({ currentUser, tasks, dark, onUpdateTask, onDeleteTask }: DepartmentOpsProps) {
   const exec = isExecutive(currentUser);
 
   // For Tier 1 executives: allow switching the viewed department
@@ -111,6 +114,8 @@ export default function DepartmentOps({ currentUser, tasks, dark, onAddTask, onU
   const [subTaskTitle, setSubTaskTitle]           = useState('');
   const [subTaskAssigneeId, setSubTaskAssigneeId] = useState('');
   const [subTaskDueDate, setSubTaskDueDate]       = useState('');
+  const [isDelegating, setIsDelegating]           = useState(false);
+  const [subTaskError, setSubTaskError]           = useState<string | null>(null);
 
   // ── L3 Silo — MUST go through selectVisibleTasks ──────────────────────────
   // selectVisibleTasks enforces Tier 2 users to only see their own dept tasks.
@@ -375,26 +380,42 @@ export default function DepartmentOps({ currentUser, tasks, dark, onAddTask, onU
                       {/* Inline Sub-Task Creation form — Tier 2 Dept Leads only */}
                       {!exec && (
                         <form
-                          onSubmit={(e) => {
+                          onSubmit={async (e) => {
                             e.preventDefault();
                             if (!subTaskTitle.trim() || !subTaskAssigneeId) return;
 
-                            const newTask: Task = {
-                              // DP-BUG-03: a delegated sub-task inherits the
-                              // parent's own ID as its namespace (DP-004 ->
-                              // DP-004.1) — it must never mint a fresh
-                              // department-based prefix of its own.
-                              id: mintSubTaskId(tasks, parent.id),
-                              parentTaskId: parent.id,
+                            // PERSISTENCE DOCTRINE: this previously built a
+                            // Task object in memory via mintSubTaskId() and
+                            // handed it to onAddTask() — local React state
+                            // only, so every delegated sub-task vanished on
+                            // refresh. It now writes a real public.tasks row
+                            // with parent_task_id set, which is what makes it
+                            // a genuine child of `parent`.
+                            //
+                            // Trade-off, flagged rather than hidden: the old
+                            // dotted namespace (DP-004 -> DP-004.1) is gone.
+                            // display_id is now allocated by the database-aware
+                            // sequential generator in createTask, so a
+                            // delegated sub-task gets an ordinary id. The
+                            // parent link is carried by parent_task_id — a real
+                            // FK — instead of by string convention.
+                            setSubTaskError(null);
+                            setIsDelegating(true);
+                            const result = await createTask({
+                              title: subTaskTitle.trim(),
                               department: activeDepartment,
-                              title: subTaskTitle,
+                              priority: 'MEDIUM',
                               assigneeId: subTaskAssigneeId,
-                              status: 'backlog',
-                              projectId: parent.projectId,
                               dueDate: subTaskDueDate || undefined,
-                            };
+                              parentTaskId: parent.id,
+                            });
+                            setIsDelegating(false);
 
-                            onAddTask(newTask);
+                            if ('error' in result) {
+                              setSubTaskError(result.error);
+                              return;
+                            }
+
                             setSubTaskTitle('');
                             setSubTaskAssigneeId('');
                             setSubTaskDueDate('');
@@ -453,12 +474,15 @@ export default function DepartmentOps({ currentUser, tasks, dark, onAddTask, onU
                           </select>
                           <button
                             type="submit"
-                            disabled={selectedTaskId !== parent.id || !subTaskTitle.trim() || !subTaskAssigneeId}
+                            disabled={isDelegating || selectedTaskId !== parent.id || !subTaskTitle.trim() || !subTaskAssigneeId}
                             className="text-[10px] font-bold px-3 py-1 rounded-lg bg-indigo-600 text-white hover:bg-indigo-500 transition-colors disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
                           >
-                            Add
+                            {isDelegating ? 'Saving…' : 'Add'}
                           </button>
                         </form>
+                      )}
+                      {subTaskError && selectedTaskId === parent.id && (
+                        <p className="mt-1 text-[10px] font-medium text-rose-400">{subTaskError}</p>
                       )}
 
                     </div>

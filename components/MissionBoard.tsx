@@ -2,7 +2,10 @@
 
 import { useState, useMemo, useEffect, useRef } from 'react';
 import dynamic from 'next/dynamic';
-import type { Task, TaskStatus, User } from '../lib/types';
+import type { Task, TaskStatus, TaskPriority, User } from '../lib/types';
+
+/** Canonical priority vocabulary — uppercase, matching the DB column. */
+const TASK_PRIORITIES: TaskPriority[] = ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'];
 import {
   DEPARTMENTS, fmtDate, isExecutive, selectVisibleTasks, deriveExecutiveMetrics,
   applyFilters, searchVisibleTasks, EMPTY_TASK_FILTERS, tierAsString, type AuditLogEntry, type TaskFilterState,
@@ -120,6 +123,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
   const [draftAssignee, setDraftAssignee] = useState(currentUser.id);
   const [draftDueDate, setDraftDueDate] = useState('');
   const [draftDepartment, setDraftDepartment] = useState(currentUser.department);
+  const [draftPriority, setDraftPriority] = useState<TaskPriority>('MEDIUM');
   const [isCreatingTask, setIsCreatingTask] = useState(false);
   const [newTaskError, setNewTaskError] = useState<string | null>(null);
   const [newTaskEntered, setNewTaskEntered] = useState(false);
@@ -385,7 +389,8 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
     const result = await createTask({
       title: draftTitle,
       department: draftDepartment,
-      priority: 'MEDIUM',
+      // Now the user's actual selection rather than a hardcoded constant.
+      priority: draftPriority,
       // BUG FIX (due_date lifecycle): draftDueDate is validated as required
       // by the guard at the top of this handler, yet was never included in
       // this payload — the form collected the date and then threw it away.
@@ -926,6 +931,21 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
                 >
                   {DEPARTMENTS.filter(d => d !== 'COMPANY-WIDE').map(dept => (
                     <option key={dept} value={dept}>{dept}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                {/* Priority was previously hardcoded to 'MEDIUM' at the
+                    createTask() call with no way for a user to choose it —
+                    the column was written but never actually captured. */}
+                <label className={`block text-xs font-bold mb-2 ${t.sub}`}>Priority</label>
+                <select
+                  value={draftPriority}
+                  onChange={e => setDraftPriority(e.target.value as TaskPriority)}
+                  className={`w-full rounded-2xl border px-4 py-3 text-sm outline-none ${t.input}`}
+                >
+                  {TASK_PRIORITIES.map(p => (
+                    <option key={p} value={p}>{p}</option>
                   ))}
                 </select>
               </div>

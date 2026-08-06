@@ -49,13 +49,24 @@ function StatusPill({ status }: { status: LedgerStatus }) {
 // different one (bare `₵`), so the Ledger and the Executive Vault disagreed
 // on how to render the same amount. Both now use lib/data.ts's ghs().
 
+// AUDIT FIX (unguarded parsers): both of these fed `new Date(...)` straight
+// into toLocaleDateString(). An unparseable value yields an Invalid Date,
+// which does NOT throw — it renders the literal text "Invalid Date" into the
+// UI, a silent failure that looks like real content. monthLabel was the
+// worse of the two: its result is used as a Map key for the cash-flow
+// chart, so a bad date would have produced an "Invalid Date" bar sitting
+// alongside the real months.
 function formatDate(iso: string | null): string {
   if (!iso) return '—';
-  return new Date(iso).toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' });
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) return '—';
+  return parsed.toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' });
 }
 
 function monthLabel(iso: string): string {
-  return new Date(iso).toLocaleDateString('en-US', { month: 'short', year: '2-digit' });
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) return 'Unknown';
+  return parsed.toLocaleDateString('en-US', { month: 'short', year: '2-digit' });
 }
 
 export default function FinancialLedger({ dark, currentUser }: FinancialLedgerProps) {

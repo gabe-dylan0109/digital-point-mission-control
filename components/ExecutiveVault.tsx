@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo, useEffect, useCallback } from 'react';
 import dynamic from 'next/dynamic';
 import type { Task, TaskStatus } from '../lib/types';
 import {
@@ -9,9 +9,17 @@ import {
 } from '../lib/data';
 import TaskPanel from './TaskPanel';
 import type { User } from '../lib/types';
-import { mintTaskId } from '../utils/taskUtils';
+// mintTaskId import removed — Exec Ops task ids are now allocated by the
+// database-aware generator inside the createTask Server Action, not minted
+// client-side.
 import { provisionOperator } from '../app/actions/admin.actions';
 import { fetchFinancialOverview, TRANSACTION_TYPE } from '../app/actions/finance.actions';
+import { createTask, fetchAssignableProfiles, type AssignableProfileRow } from '../app/actions/task.actions';
+import {
+  fetchClientDeals, createClientDeal, updateClientDeal, deleteClientDeal,
+  type UpdateClientDealInput,
+} from '../app/actions/crm.actions';
+import type { ClientDeal } from '../lib/types';
 
 // ExecutiveVault itself is a plain static import in app/page.tsx (unlike
 // MissionBoard's TopologyGraph, which is already lazy-loaded there) — a
@@ -91,12 +99,14 @@ interface ExecutiveVaultProps {
    * this prop instead.
    */
   tasks: Task[];
-  onAddTask: (t: Task) => void;
+  // onAddTask removed: Exec Ops task creation now writes to public.tasks via
+  // the createTask Server Action, so there is no local-only task to hand
+  // back up to the shell.
   onUpdateTask: (t: Task) => void;
   onDeleteTask: (id: string) => void;
 }
 
-export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks, onAddTask, onUpdateTask, onDeleteTask }: ExecutiveVaultProps) {
+export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks, onUpdateTask, onDeleteTask }: ExecutiveVaultProps) {
   const [tab, setTab] = useState<VaultTab>('treasury');
 
   // OBS-02 — Vault sub-tab performance governance. Flips true the instant a
@@ -119,15 +129,11 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
   type ClientStage = 'NEGOTIATION' | 'PENDING' | 'CLOSED';
   type VaultAccessStatus = 'GRANTED' | 'DENIED';
 
-  interface ClientDealRecord {
-    id: string;
-    client: string;
-    deal: string;
-    lastContacted: string;
-    nextAction: string;
-    stage: ClientStage;
-    ownerId: string;
-  }
+  // ClientDealRecord removed — this local interface existed only because the
+  // shared ClientDeal type in lib/types.ts predated the database and lacked
+  // an ownerId. ClientDeal now mirrors public.client_deals exactly (including
+  // nullable ownerId and timestamps), so the duplicate is gone and there is
+  // one shape for this entity across the app.
 
   interface AccessRecord {
     id: string;
@@ -161,7 +167,29 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
   // session-local and will not survive a refresh. That is flagged in the
   // empty-state copy rather than left for a user to discover.
   const [complianceRecords, setComplianceRecords] = useState<ComplianceRecord[]>([]);
-  const [clientDeals, setClientDeals] = useState<ClientDealRecord[]>([]);
+  // DB-backed. This array is a MIRROR of public.client_deals, never the
+  // source of truth: it is populated only by loadClientDeals() and every
+  // mutation goes through a Server Action first. It exists so inline text
+  // editing stays responsive — the alternative, a network round trip per
+  // keystroke, is unusable. Text edits persist on blur; selects and delete
+  // persist immediately.
+  const [clientDeals, setClientDeals] = useState<ClientDeal[]>([]);
+  const [crmBusy, setCrmBusy] = useState(false);
+  const [crmError, setCrmError] = useState<string | null>(null);
+
+  const loadClientDeals = useCallback(async () => {
+    const result = await fetchClientDeals();
+    if ('error' in result) {
+      setCrmError(result.error);
+      return;
+    }
+    setCrmError(null);
+    setClientDeals(result);
+  }, []);
+
+  useEffect(() => {
+    loadClientDeals();
+  }, [loadClientDeals]);
   const [accessRecords, setAccessRecords] = useState<AccessRecord[]>([]);
 
   // ── Global War Chest — live, replacing the hardcoded GLOBAL_WAR_CHEST ──
@@ -237,30 +265,53 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
     setIsProvisioning(false);
   };
 
-  // Executive Ops state — Tier 1 users derived dynamically via isExecutive(),
-  // the same canonical tier check used everywhere else, instead of a
-  // hardcoded id list that would silently drift the moment a new Tier 1
-  // user is added. Memoized with an empty dep array (USERS is a static
-  // top-level import, never changes at runtime) so this keeps a stable
-  // reference across renders — required for it to be safely listed as a
-  // dependency of filteredExecTasks below without defeating its memoization.
-  const executiveUsers = useMemo(() => USERS.filter(isExecutive).map(u => u.id), []);
+  // executiveUsers removed: it derived Tier 1 ids from the mock USERS roster
+  // ('u-dylan' etc.), which can never match a live profiles UUID, and its
+  // only consumer — the exec-board assignee filter — has been dropped for
+  // exactly that reason.
   const [execProject, setExecProject] = useState(PROJECTS[0].id);
   const [execSearch, setExecSearch] = useState('');
   const [selectedExecTask, setSelectedExecTask] = useState<Task | null>(null);
   const [showNewExecTask, setShowNewExecTask] = useState(false);
   const [draftExecTitle, setDraftExecTitle] = useState('');
   const [draftExecDueDate, setDraftExecDueDate] = useState('');
-  const [draftExecAssignee, setDraftExecAssignee] = useState('u-dylan');
+  // Default was the hardcoded mock id 'u-dylan' — not a UUID, so persisting
+  // it would violate the assignee_id FK to profiles(id). Starts empty and is
+  // populated from the live roster fetched below.
+  const [draftExecAssignee, setDraftExecAssignee] = useState('');
+  const [execProfiles, setExecProfiles] = useState<AssignableProfileRow[]>([]);
+  const [isCreatingExecTask, setIsCreatingExecTask] = useState(false);
+  const [execTaskError, setExecTaskError] = useState<string | null>(null);
+
+  // Live operator roster for the Assign To dropdown, replacing the mock
+  // USERS-derived list whose ids could never satisfy the foreign key.
+  useEffect(() => {
+    let cancelled = false;
+    fetchAssignableProfiles('Executive Ops')
+      .then(result => {
+        if (cancelled || 'error' in result) return;
+        setExecProfiles(result);
+        setDraftExecAssignee(prev => prev || result[0]?.id || '');
+      })
+      .catch(() => { /* dropdown stays empty; submit is guarded below */ });
+    return () => { cancelled = true; };
+  }, []);
   const [draggedExecTaskId, setDraggedExecTaskId] = useState<string | null>(null);
   const [dragOverExecCol, setDragOverExecCol] = useState<TaskStatus | null>(null);
 
   // Kanban board derives strictly from the global `tasks` prop — no local
   // shadow copy. Executive Ops tasks scoped to the currently viewed project,
   // same rule the old execTasks state applied.
+  // projectId scoping REMOVED. mapTaskRowToTask sets projectId to undefined
+  // for every live row (public.tasks has no project_id column), so
+  // `t.projectId === execProject` could never match a database-backed task —
+  // the same defect already fixed on the Mission Board. Left in place, it
+  // would have made every task persisted below invisible the moment it
+  // round-tripped through the server. Department is the real scope for this
+  // board.
   const visibleExecTasks = useMemo(
-    () => tasks.filter(t => t.department === 'Executive Ops' && t.projectId === execProject),
-    [tasks, execProject]
+    () => tasks.filter(t => t.department === 'Executive Ops'),
+    [tasks]
   );
 
   const handleDropOnExecColumn = (newStatus: TaskStatus) => {
@@ -272,27 +323,43 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
     setDragOverExecCol(null);
   };
 
-  const handleNewExecTask = (e: React.FormEvent) => {
+  /**
+   * ZERO-TECH-DEBT: this previously minted a client-side id and pushed a
+   * Task object into local React state via onAddTask() — the created task
+   * never touched the network and vanished on refresh. It now writes a real
+   * public.tasks row through the createTask Server Action, which calls
+   * revalidatePath('/') so the row returns through the normal server prop.
+   *
+   * `status` is not sent: public.tasks.status is NOT NULL defaulting to
+   * 'backlog', which is exactly the intended initial state — passing it
+   * would duplicate a database default rather than add information.
+   * `projectId` is likewise not sent: no project_id column exists.
+   */
+  const handleNewExecTask = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!draftExecTitle.trim() || !draftExecDueDate.trim()) return;
-    const newTask: Task = {
-      id: mintTaskId(tasks, 'Executive Ops'),
-      title: draftExecTitle,
-      status: 'backlog',
+
+    setExecTaskError(null);
+    setIsCreatingExecTask(true);
+    const result = await createTask({
+      title: draftExecTitle.trim(),
       department: 'Executive Ops',
-      assigneeId: draftExecAssignee,
-      parentTaskId: null,
+      priority: 'MEDIUM',
+      assigneeId: draftExecAssignee || null,
       dueDate: draftExecDueDate,
-      // Must match the project currently being viewed (execProject), not a
-      // hardcoded project — the Kanban board below filters strictly by
-      // `t.projectId === execProject`, so a task minted under any other
-      // project id would save correctly but render in zero visible columns.
-      projectId: execProject,
-    };
-    onAddTask(newTask);
+    });
+    setIsCreatingExecTask(false);
+
+    if ('error' in result) {
+      setExecTaskError(result.error);
+      return;
+    }
+
+    // Form state cleared only on confirmed success — a failed save keeps the
+    // user's input so they can retry rather than silently losing it.
     setDraftExecTitle('');
     setDraftExecDueDate('');
-    setDraftExecAssignee('u-dylan');
+    setDraftExecAssignee(execProfiles[0]?.id ?? '');
     setShowNewExecTask(false);
   };
 
@@ -309,13 +376,19 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
   const filteredExecTasks = useMemo(() => {
     // assigneeId is nullable now — an unassigned task has no executive owner
     // by definition, so it is excluded rather than coerced.
-    let list = visibleExecTasks.filter(t => t.assigneeId !== null && executiveUsers.includes(t.assigneeId));
+    // The "assignee must be an executive" filter is gone: executiveUsers was
+    // derived from the mock USERS roster (ids like 'u-dylan'), which can
+    // never match a live profiles UUID — so it silently emptied this board
+    // for every database-backed task. The department scope above is the
+    // real boundary, and the Vault itself is already Tier 1-gated at both
+    // the sidebar (L1) and mount (L2).
+    let list = visibleExecTasks;
     if (execSearch.trim()) {
       const q = execSearch.toLowerCase();
       list = list.filter(tk => tk.title.toLowerCase().includes(q) || tk.id.toLowerCase().includes(q));
     }
     return list;
-  }, [visibleExecTasks, execSearch, executiveUsers]);
+  }, [visibleExecTasks, execSearch]);
 
   const reviewExecCount = useMemo(() => filteredExecTasks.filter(tk => tk.status === 'review').length, [filteredExecTasks]);
 
@@ -335,19 +408,47 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
     setComplianceRecords(prev => prev.filter(record => record.id !== id));
   };
 
-  const addClientDeal = () => {
-    setClientDeals(prev => [
-      ...prev,
-      { id: `d-${Date.now()}`, client: '', deal: '', lastContacted: '', nextAction: '', stage: 'NEGOTIATION', ownerId: currentUser.id },
-    ]);
+  // ── CRM handlers — all network-backed ────────────────────────────────
+  // The former versions of these three mutated the local array only: a deal
+  // added here was a "sticky note" that vanished on refresh. The client-side
+  // id generator (`d-${Date.now()}`) is gone; ids now come from the database.
+
+  const addClientDeal = async () => {
+    setCrmBusy(true);
+    setCrmError(null);
+    const result = await createClientDeal();
+    if ('error' in result) setCrmError(result.error);
+    else await loadClientDeals();
+    setCrmBusy(false);
   };
 
-  const updateClientDeal = (id: string, field: keyof ClientDealRecord, value: string) => {
+  /** Updates the local mirror only — used for responsive typing. Persistence
+   *  happens in persistClientDeal() on blur. */
+  const patchClientDealLocal = (id: string, field: keyof ClientDeal, value: string) => {
     setClientDeals(prev => prev.map(record => record.id === id ? { ...record, [field]: value } : record));
   };
 
-  const removeClientDeal = (id: string) => {
-    setClientDeals(prev => prev.filter(record => record.id !== id));
+  /** Writes one field to the database. Called on blur for free-text inputs
+   *  and immediately for selects (where there is no meaningful "done
+   *  typing" moment). */
+  const persistClientDeal = async (id: string, patch: UpdateClientDealInput) => {
+    setCrmError(null);
+    const result = await updateClientDeal(id, patch);
+    if ('error' in result) {
+      setCrmError(result.error);
+      // Re-sync from the server so the UI cannot keep showing a value that
+      // was rejected — the mirror must never diverge silently.
+      await loadClientDeals();
+    }
+  };
+
+  const removeClientDeal = async (id: string) => {
+    setCrmBusy(true);
+    setCrmError(null);
+    const result = await deleteClientDeal(id);
+    if ('error' in result) setCrmError(result.error);
+    else await loadClientDeals();
+    setCrmBusy(false);
   };
 
   const updateAccessRecord = (id: string, field: keyof AccessRecord, value: string) => {
@@ -490,41 +591,55 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
           </div>
           {clientDeals.length === 0 && (
             <div className={`px-6 py-10 text-center text-sm ${t.sub}`}>
-              No active client deals. Session-local until a backing table exists.
+              No active client deals.
             </div>
           )}
           {clientDeals.map(record => {
-            const owner = USERS.find(u => u.id === record.ownerId);
+            // Owner resolves against the LIVE profiles roster — matching on
+            // the mock USERS array could never succeed now that owner_id is
+            // a real profiles UUID.
+            const ownerProfile = execProfiles.find(p => p.id === record.ownerId);
             return (
             <div key={record.id} className={`grid grid-cols-[1.1fr_1fr_1fr_1fr_0.8fr_0.9fr] gap-4 px-6 py-4 items-center border-b last:border-0 ${t.row}`}>
+              {/* Free-text cells: edit the local mirror on change for
+                  responsiveness, write to the database on blur. */}
               <input
                 value={record.client}
-                onChange={e => updateClientDeal(record.id, 'client', e.target.value)}
+                onChange={e => patchClientDealLocal(record.id, 'client', e.target.value)}
+                onBlur={e => persistClientDeal(record.id, { client: e.target.value })}
                 className={`w-full rounded-xl border px-3.5 py-2 text-sm outline-none ${t.input}`}
                 placeholder="Client"
               />
               <input
                 value={record.deal}
-                onChange={e => updateClientDeal(record.id, 'deal', e.target.value)}
+                onChange={e => patchClientDealLocal(record.id, 'deal', e.target.value)}
+                onBlur={e => persistClientDeal(record.id, { deal: e.target.value })}
                 className={`w-full rounded-xl border px-3.5 py-2 text-sm outline-none ${t.input}`}
                 placeholder="Deal"
               />
               <input
                 value={record.lastContacted}
-                onChange={e => updateClientDeal(record.id, 'lastContacted', e.target.value)}
+                onChange={e => patchClientDealLocal(record.id, 'lastContacted', e.target.value)}
+                onBlur={e => persistClientDeal(record.id, { lastContacted: e.target.value })}
                 className={`w-full rounded-xl border px-3.5 py-2 text-sm outline-none ${t.input}`}
                 placeholder="Last contacted"
               />
               <input
                 value={record.nextAction}
-                onChange={e => updateClientDeal(record.id, 'nextAction', e.target.value)}
+                onChange={e => patchClientDealLocal(record.id, 'nextAction', e.target.value)}
+                onBlur={e => persistClientDeal(record.id, { nextAction: e.target.value })}
                 className={`w-full rounded-xl border px-3.5 py-2 text-sm outline-none ${t.input}`}
                 placeholder="Next action"
               />
               <div className="flex items-center gap-2">
+                {/* Selects persist immediately — there is no "finished
+                    typing" moment to wait for. */}
                 <select
                   value={record.stage}
-                  onChange={e => updateClientDeal(record.id, 'stage', e.target.value)}
+                  onChange={e => {
+                    patchClientDealLocal(record.id, 'stage', e.target.value);
+                    persistClientDeal(record.id, { stage: e.target.value });
+                  }}
                   className={`w-full rounded-xl border px-3.5 py-2 text-sm outline-none ${t.input}`}
                 >
                   {STAGE_OPTIONS.map(option => (
@@ -534,20 +649,32 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
                 <button
                   type="button"
                   onClick={() => removeClientDeal(record.id)}
-                  className={`text-zinc-400 hover:text-red-400 transition-colors`}
+                  disabled={crmBusy}
+                  className={`text-zinc-400 hover:text-red-400 transition-colors disabled:opacity-40 disabled:cursor-not-allowed`}
                 >
                   <X size={18} />
                 </button>
               </div>
               <div className="flex items-center gap-2">
-                <Avatar user={owner} />
+                {/* Avatar takes the mock User shape; the live profile has no
+                    initials/color columns, so it is rendered from the
+                    resolved full_name instead of a fabricated User object. */}
+                <div className={`w-8 h-8 rounded-full shrink-0 grid place-items-center text-[10px] font-bold ${dark ? 'bg-zinc-800 text-zinc-300' : 'bg-zinc-300 text-zinc-700'}`}>
+                  {(ownerProfile?.full_name ?? '—').slice(0, 2).toUpperCase()}
+                </div>
                 <select
-                  value={record.ownerId}
-                  onChange={e => updateClientDeal(record.id, 'ownerId', e.target.value)}
+                  value={record.ownerId ?? ''}
+                  onChange={e => {
+                    patchClientDealLocal(record.id, 'ownerId', e.target.value);
+                    persistClientDeal(record.id, { ownerId: e.target.value || null });
+                  }}
                   className={`w-full rounded-xl border px-3.5 py-2 text-sm outline-none ${t.input}`}
                 >
-                  {USERS.map(user => (
-                    <option key={user.id} value={user.id}>{user.name}</option>
+                  {/* owner_id is ON DELETE SET NULL, so unowned is a real,
+                      representable state and needs a selectable option. */}
+                  <option value="">— Unowned —</option>
+                  {execProfiles.map(p => (
+                    <option key={p.id} value={p.id}>{p.full_name}</option>
                   ))}
                 </select>
               </div>
@@ -558,10 +685,12 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
             <button
               type="button"
               onClick={addClientDeal}
-              className={`flex items-center gap-2 text-sm font-medium ${t.sub} hover:text-white transition-colors`}
+              disabled={crmBusy}
+              className={`flex items-center gap-2 text-sm font-medium ${t.sub} hover:text-white transition-colors disabled:opacity-40 disabled:cursor-not-allowed`}
             >
-              <Plus size={14} /> Add deal
+              <Plus size={14} /> {crmBusy ? 'Saving…' : 'Add deal'}
             </button>
+            {crmError && <p className="mt-2 text-xs font-medium text-rose-400">{crmError}</p>}
           </div>
         </div>
       )}
@@ -903,8 +1032,12 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
                   onChange={e => setDraftExecAssignee(e.target.value)}
                   className={`w-full rounded-2xl border px-4 py-3 text-sm outline-none ${t.input}`}
                 >
-                  {USERS.filter(u => executiveUsers.includes(u.id)).map(u => (
-                    <option key={u.id} value={u.id}>{u.name} — {u.role}</option>
+                  {/* Live profiles, not the mock USERS roster — those ids
+                      ('u-dylan') are not UUIDs and would be rejected by the
+                      assignee_id foreign key. */}
+                  {execProfiles.length === 0 && <option value="">No operators available</option>}
+                  {execProfiles.map(p => (
+                    <option key={p.id} value={p.id}>{p.full_name}</option>
                   ))}
                 </select>
               </div>
@@ -915,7 +1048,8 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
                     setShowNewExecTask(false);
                     setDraftExecTitle('');
                     setDraftExecDueDate('');
-                    setDraftExecAssignee('u-dylan');
+                    setDraftExecAssignee(execProfiles[0]?.id ?? '');
+                    setExecTaskError(null);
                   }}
                   className={`rounded-2xl border px-5 py-3 text-sm transition-colors ${dark ? 'border-zinc-600 text-zinc-300 hover:bg-zinc-800/80' : 'border-zinc-400 text-zinc-700 hover:bg-zinc-300'}`}
                 >
@@ -923,11 +1057,15 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
                 </button>
                 <button
                   type="submit"
-                  className={`rounded-2xl px-5 py-3 text-sm font-semibold transition-colors ${dark ? 'bg-zinc-900 text-white hover:bg-zinc-800' : 'bg-zinc-100 text-black hover:bg-zinc-200'}`}
+                  disabled={isCreatingExecTask}
+                  className={`rounded-2xl px-5 py-3 text-sm font-semibold transition-colors disabled:opacity-60 disabled:cursor-not-allowed ${dark ? 'bg-zinc-900 text-white hover:bg-zinc-800' : 'bg-zinc-100 text-black hover:bg-zinc-200'}`}
                 >
-                  Create Task
+                  {isCreatingExecTask ? 'Creating…' : 'Create Task'}
                 </button>
               </div>
+              {execTaskError && (
+                <p className="text-xs font-medium text-rose-400">{execTaskError}</p>
+              )}
             </form>
           </div>
         </div>
