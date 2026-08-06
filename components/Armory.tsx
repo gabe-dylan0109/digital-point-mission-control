@@ -1,9 +1,12 @@
 'use client';
 
-import { ARMORY_ASSETS } from '../lib/data';
+import {
+  fetchArmoryAssets, createArmoryAsset, deleteArmoryAsset,
+} from '../app/actions/armory.actions';
+import type { ArmoryAsset } from '../lib/types';
 import type { User } from '../lib/types';
 import { Package, Pin, Key, Database, ExternalLink, X, BookOpen } from 'lucide-react';
-import { useState } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import KnowledgeVault from './KnowledgeVault';
 
 interface ArmoryProps {
@@ -31,14 +34,63 @@ const ICON_MAP = {
 
 export default function Armory({ dark }: ArmoryProps) {
   const [armoryTab, setArmoryTab] = useState<ArmoryTab>('assets');
-  // Local mutable copy — ARMORY_ASSETS itself stays the read-only seed
-  // export in lib/data.ts, matching how every other "+ New X" form in this
-  // app (tasks, deals, compliance records) seeds a useState from a lib/data
-  // constant rather than mutating the import directly.
-  const [assets, setAssets] = useState(ARMORY_ASSETS);
+  // DB-backed mirror of public.armory_assets — populated only by
+  // loadAssets(); every mutation goes through a Server Action first. This
+  // replaces a useState seeded from the ARMORY_ASSETS mock array, where a
+  // newly added asset lived purely in memory and vanished on refresh.
+  const [assets, setAssets] = useState<ArmoryAsset[]>([]);
+  const [isLoadingAssets, setIsLoadingAssets] = useState(true);
+  const [assetError, setAssetError] = useState<string | null>(null);
+  const [assetBusy, setAssetBusy] = useState(false);
+
   const [showNewAsset, setShowNewAsset] = useState(false);
   const [assetLabel, setAssetLabel] = useState('');
   const [assetMetadata, setAssetMetadata] = useState('');
+
+  const loadAssets = useCallback(async () => {
+    const result = await fetchArmoryAssets();
+    if ('error' in result) {
+      setAssetError(result.error);
+    } else {
+      setAssetError(null);
+      setAssets(result);
+    }
+    setIsLoadingAssets(false);
+  }, []);
+
+  useEffect(() => {
+    loadAssets();
+  }, [loadAssets]);
+
+  const handleCreateAsset = async () => {
+    if (!assetLabel.trim()) return;
+    setAssetBusy(true);
+    setAssetError(null);
+    const result = await createArmoryAsset({
+      title: assetLabel,
+      subtitle: assetMetadata,
+    });
+    if ('error' in result) {
+      setAssetError(result.error);
+    } else {
+      // Form cleared only on confirmed success — a failed save keeps the
+      // user's input so they can retry rather than silently losing it.
+      setShowNewAsset(false);
+      setAssetLabel('');
+      setAssetMetadata('');
+      await loadAssets();
+    }
+    setAssetBusy(false);
+  };
+
+  const handleDeleteAsset = async (id: string) => {
+    setAssetBusy(true);
+    setAssetError(null);
+    const result = await deleteArmoryAsset(id);
+    if ('error' in result) setAssetError(result.error);
+    else await loadAssets();
+    setAssetBusy(false);
+  };
 
   const t = {
     bg: dark ? 'bg-bgApp text-zinc-300' : 'bg-zinc-50 text-zinc-600',
@@ -111,6 +163,17 @@ export default function Armory({ dark }: ArmoryProps) {
               {asset.icon === 'external' && (
                 <ExternalLink size={14} className={`absolute top-4 right-4 ${t.sub} opacity-0 group-hover:opacity-100 transition-opacity`} />
               )}
+              {/* Delete lives inside an <a>, so the click must be stopped
+                  from both navigating and bubbling to the card's href. */}
+              <button
+                type="button"
+                onClick={e => { e.preventDefault(); e.stopPropagation(); handleDeleteAsset(asset.id); }}
+                disabled={assetBusy}
+                aria-label={`Delete ${asset.title || 'asset'}`}
+                className={`absolute bottom-4 right-4 ${t.sub} hover:text-red-400 opacity-0 group-hover:opacity-100 transition-opacity disabled:opacity-30`}
+              >
+                <X size={14} />
+              </button>
               <div className="flex items-start gap-3">
                 <Icon size={16} className={t.sub} />
                 <div>
@@ -122,6 +185,16 @@ export default function Armory({ dark }: ArmoryProps) {
           );
         })}
       </div>
+
+      {isLoadingAssets && (
+        <p className={`text-sm mt-4 ${t.sub}`}>Loading assets…</p>
+      )}
+      {!isLoadingAssets && assets.length === 0 && (
+        <p className={`text-sm mt-4 ${t.sub}`}>No shared assets yet.</p>
+      )}
+      {assetError && (
+        <p className="text-sm mt-4 font-medium text-rose-400">{assetError}</p>
+      )}
 
       {showNewAsset && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
@@ -170,25 +243,15 @@ export default function Armory({ dark }: ArmoryProps) {
 
               <button
                 type="button"
-                onClick={() => {
-                  if (!assetLabel.trim()) return;
-                  setAssets(prev => [
-                    ...prev,
-                    {
-                      id: `asset-${Date.now()}`,
-                      title: assetLabel,
-                      subtitle: assetMetadata,
-                      icon: 'pin',
-                    },
-                  ]);
-                  setShowNewAsset(false);
-                  setAssetLabel('');
-                  setAssetMetadata('');
-                }}
-                className={`w-full rounded-3xl py-3 text-sm font-semibold transition-colors ${dark ? 'bg-zinc-900 text-white hover:bg-zinc-800' : 'bg-zinc-100 text-black hover:bg-zinc-200'}`}
+                onClick={handleCreateAsset}
+                disabled={assetBusy || !assetLabel.trim()}
+                className={`w-full rounded-3xl py-3 text-sm font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${dark ? 'bg-zinc-900 text-white hover:bg-zinc-800' : 'bg-zinc-100 text-black hover:bg-zinc-200'}`}
               >
-                Add Asset
+                {assetBusy ? 'Saving…' : 'Add Asset'}
               </button>
+              {assetError && (
+                <p className="text-xs font-medium text-rose-400">{assetError}</p>
+              )}
             </div>
           </div>
         </div>

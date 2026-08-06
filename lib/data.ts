@@ -47,12 +47,10 @@ export const PROJECTS: Project[] = [
   { id: 'gov-ai', label: 'Gov AI Tender', tag: 'GOV' },
 ];
 
-export const ARMORY_ASSETS: ArmoryAsset[] = [
-  { id: 'a1', title: 'Figma Component Library', subtitle: 'DP-DS v2.4 • 214 components', icon: 'pin', pinned: true, department: 'Design' },
-  { id: 'a2', title: 'Brand Guidelines', subtitle: 'Monochrome mandate • PDF 8.2 MB', icon: 'external', url: 'https://example.com/brand-guidelines.pdf', department: 'Comms & PR' },
-  { id: 'a3', title: 'API Environment Variables', subtitle: 'Staging + Production • Vault-sealed', icon: 'key', department: 'Software' },
-  { id: 'a4', title: 'Supabase Schema Reference', subtitle: 'ERD + RLS policy map', icon: 'database', department: 'Software' },
-];
+// ARMORY_ASSETS (mock seed: Figma library, brand guidelines, API env vars,
+// schema reference) removed — public.armory_assets is now the source of
+// truth, read via fetchArmoryAssets(). resolveTaskAttachments() below no
+// longer closes over a module-level array; callers pass the live assets in.
 
 // ownerId is an intersection here rather than a ClientDeal field (lib/types.ts
 // is not in this task's file scope) — it references USERS ids for the
@@ -368,12 +366,18 @@ export type ResolvedAttachment =
  * 'restricted' (caller must not leak the asset's title/subtitle for
  * these — id only).
  */
-export function resolveTaskAttachments(currentUser: User, task: Task): ResolvedAttachment[] {
+/**
+ * `assets` is now injected by the caller rather than read from a module-level
+ * mock array — the caller fetches the live public.armory_assets rows. Passing
+ * an empty array is legitimate (nothing fetched yet / no assets exist) and
+ * correctly resolves every attachment to 'missing' rather than throwing.
+ */
+export function resolveTaskAttachments(currentUser: User, task: Task, assets: ArmoryAsset[]): ResolvedAttachment[] {
   const ids = task.attachmentIds ?? [];
-  const visibleIds = new Set(selectVisibleArmoryAssets(currentUser, ARMORY_ASSETS).map(a => a.id));
+  const visibleIds = new Set(selectVisibleArmoryAssets(currentUser, assets).map(a => a.id));
 
   return ids.map(id => {
-    const asset = ARMORY_ASSETS.find(a => a.id === id);
+    const asset = assets.find(a => a.id === id);
     if (!asset) return { status: 'missing', id };
     if (!visibleIds.has(id)) return { status: 'restricted', id };
     return { status: 'ok', id, asset };

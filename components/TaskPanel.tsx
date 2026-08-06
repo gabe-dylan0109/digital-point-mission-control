@@ -1,7 +1,8 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { Task, TaskComment, TaskStatus, TaskPriority, User } from '../lib/types';
+import type { Task, TaskComment, TaskStatus, TaskPriority, User, ArmoryAsset } from '../lib/types';
+import { fetchArmoryAssets } from '../app/actions/armory.actions';
 
 /** Canonical priority vocabulary — uppercase, matching the DB column. */
 const TASK_PRIORITIES: TaskPriority[] = ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'];
@@ -138,9 +139,26 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
   // ── Files tab — resolve attachmentIds by reference against ARMORY_ASSETS,
   // respecting the same silo rule as task visibility. Never throws on a
   // stale/unresolvable id.
+  // Live public.armory_assets, replacing the module-level ARMORY_ASSETS mock
+  // that resolveTaskAttachments() used to close over. Fetched once per panel
+  // mount; an empty array simply resolves every attachment to 'missing',
+  // which is the correct answer while the fetch is in flight.
+  const [armoryAssets, setArmoryAssets] = useState<ArmoryAsset[]>([]);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchArmoryAssets()
+      .then(result => {
+        if (cancelled || 'error' in result) return;
+        setArmoryAssets(result);
+      })
+      .catch(() => { /* Files tab degrades to 'missing'; no throw */ });
+    return () => { cancelled = true; };
+  }, []);
+
   const resolvedAttachments = useMemo(
-    () => resolveTaskAttachments(currentUser, draftTask),
-    [currentUser, draftTask]
+    () => resolveTaskAttachments(currentUser, draftTask, armoryAssets),
+    [currentUser, draftTask, armoryAssets]
   );
 
   // Linked SOPs — Knowledge Vault docs relevant to this task's department,

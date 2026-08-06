@@ -165,15 +165,26 @@ export interface DMThread {
   unread: number;                    // unread count from the current viewer's perspective
 }
 
+export type ArmoryIcon = 'pin' | 'key' | 'database' | 'external';
+
+/**
+ * Mirrors public.armory_assets (see 20260806223658_add_armory_assets.sql).
+ * `url` and `department` are nullable rather than optional now that they are
+ * real nullable columns — an omitted key and an explicit NULL are the same
+ * thing at the database, and making that explicit stops a construction site
+ * from silently leaving a field unset.
+ */
 export interface ArmoryAsset {
   id: string;
   title: string;
   subtitle: string;
-  icon: 'pin' | 'key' | 'database' | 'external';
-  url?: string;
-  pinned?: boolean;
-  /** Sprint 12 — legacy Title-Case department label, silo-scoped like Task.department. Missing = Tier-1 exclusive, mirroring selectVisibleTasks(). */
-  department?: string;
+  icon: ArmoryIcon;
+  url: string | null;
+  pinned: boolean;
+  /** Title-Case department label, silo-scoped like Task.department. NULL = Tier-1 exclusive, mirroring selectVisibleTasks(). */
+  department: string | null;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export type ComplianceStatus = 'UPCOMING' | 'DUE SOON' | 'COMPLIANT' | 'OVERDUE';
