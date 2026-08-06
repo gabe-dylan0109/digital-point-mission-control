@@ -1,9 +1,12 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useMemo, useRef } from 'react';
+import Image from 'next/image';
+import { createBrowserClient } from '@supabase/ssr';
 import type { User } from '../lib/types';
 import { selectDirectory } from '../lib/data';
-import { X } from 'lucide-react';
+import { updateProfile } from '../app/actions/profile.actions';
+import { X, Loader2, Upload } from 'lucide-react';
 
 interface ProfileModalProps {
   user: User;
@@ -12,12 +15,107 @@ interface ProfileModalProps {
   onUpdate: (user: User) => void;
 }
 
+/**
+ * next/image with a state-driven error fallback. The old raw <img> tags used
+ * `onError` to reassign `e.currentTarget.src` to a transparent 1px GIF —
+ * that mutation pattern doesn't work with next/image, which owns its own
+ * src/srcset internally. Swapping to a rendered initials chip on error is
+ * both compatible and better UX than an invisible pixel.
+ *
+ * Every avatar src in this app currently resolves to a LOCAL /headshots/*
+ * path (app/page.tsx sets currentUser.avatarUrl to undefined, and the
+ * remaining seed users use local paths), so no next.config.mjs
+ * images.remotePatterns entry is needed today. That changes the moment
+ * avatars are served from Supabase Storage — see the chat summary.
+ */
+function Avatar({
+  src,
+  alt,
+  size,
+  initials,
+  className = '',
+}: {
+  src: string;
+  alt: string;
+  size: number;
+  initials: string;
+  className?: string;
+}) {
+  const [errored, setErrored] = useState(false);
+
+  if (errored) {
+    return (
+      <div
+        style={{ width: size, height: size }}
+        className={`rounded-full bg-zinc-800 text-zinc-300 grid place-items-center font-bold shrink-0 ${className}`}
+      >
+        {initials}
+      </div>
+    );
+  }
+
+  return (
+    <Image
+      src={src}
+      alt={alt}
+      width={size}
+      height={size}
+      onError={() => setErrored(true)}
+      className={`rounded-full object-cover ${className}`}
+    />
+  );
+}
+
+function deriveInitials(name: string): string {
+  const initials = name.trim().split(/\s+/).slice(0, 2).map(part => part[0]?.toUpperCase() ?? '').join('');
+  return initials || '??';
+}
+
 export default function ProfileModal({ user, dark, onClose, onUpdate }: ProfileModalProps) {
   const [activeTab, setActiveTab]         = useState<'profile' | 'directory'>('profile');
-  const [passwordFields, setPasswordFields] = useState({ current: '', next: '' });
 
   // Lightbox state — toggled by clicking the profile avatar
   const [showLightbox, setShowLightbox]   = useState(false);
+
+  // ── Display name (public.profiles.full_name) ──────────────────────────
+  // Seeded from the live currentUser this modal already receives as a prop
+  // — app/page.tsx resolved it server-side from the real profiles row, so
+  // no separate client-side fetch-on-mount is needed to "default to the
+  // user's actual data"; it already is that data.
+  const [displayName, setDisplayName] = useState(user.name);
+  const [emergencyContact, setEmergencyContact] = useState(user.emergencyContact ?? '');
+  const [isSavingProfile, setIsSavingProfile] = useState(false);
+  const [profileError, setProfileError] = useState<string | null>(null);
+  const [profileSaved, setProfileSaved] = useState(false);
+
+  // ── Avatar (Supabase Storage `avatars` bucket) ────────────────────────
+  // Holds the pending public URL after a successful upload. It is not
+  // persisted until "Save Profile" runs — so an upload followed by closing
+  // the modal changes nothing on the profile row (the orphaned object stays
+  // in the bucket, overwritten on the next upload since the path is stable).
+  const [avatarUrl, setAvatarUrl] = useState<string | null>(user.avatarUrl ?? null);
+  const [isUploadingAvatar, setIsUploadingAvatar] = useState(false);
+  const [avatarError, setAvatarError] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // ── Password change (Supabase Auth) ───────────────────────────────────
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [isChangingPassword, setIsChangingPassword] = useState(false);
+  const [passwordError, setPasswordError] = useState<string | null>(null);
+  const [passwordChanged, setPasswordChanged] = useState(false);
+
+  // Browser-side client, used only for auth.updateUser() — the password
+  // change is an Auth operation against the caller's own live session, so
+  // it belongs on the browser SDK rather than a Server Action. Same
+  // construction DashboardShell.tsx already uses for signOut().
+  const supabase = useMemo(
+    () => createBrowserClient(
+      process.env.NEXT_PUBLIC_SUPABASE_URL!,
+      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
+    ),
+    []
+  );
 
   const directory      = selectDirectory(user);
   const canViewDirectory = directory !== null;
@@ -26,10 +124,150 @@ export default function ProfileModal({ user, dark, onClose, onUpdate }: ProfileM
   const input = dark ? 'bg-bgInput border-zinc-800 text-white' : 'bg-zinc-50 border-zinc-200 text-zinc-900';
   const label = dark ? 'text-zinc-500' : 'text-zinc-400';
 
+  const handleAvatarSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const inputEl = e.target;
+    const file = inputEl.files?.[0];
+    if (!file) return;
 
+    // Clear the input's value immediately (the File reference above is
+    // already captured, so this is safe). Without it, <input type="file">
+    // only fires onChange when the selection CHANGES — so picking the same
+    // file again after a rejection ("too large", "not an image") or a failed
+    // upload would silently do nothing, leaving the user clicking with no
+    // feedback and no way to retry short of picking a different file.
+    inputEl.value = '';
 
-  const handlePasswordChange = () => {
-    setPasswordFields({ current: '', next: '' });
+    setAvatarError(null);
+    setProfileSaved(false);
+
+    if (!file.type.startsWith('image/')) {
+      setAvatarError('Please choose an image file.');
+      return;
+    }
+    if (file.size > 2 * 1024 * 1024) {
+      setAvatarError('Image must be 2MB or smaller.');
+      return;
+    }
+
+    setIsUploadingAvatar(true);
+
+    // Path is <uid>/avatar.<ext> — the leading folder must equal auth.uid()
+    // to satisfy the storage RLS policies in migration
+    // 20260806124838_profile_avatar_contact.sql.
+    //
+    // Extension is derived from the file's MIME type, not its filename.
+    // Filename extensions are attacker/user-controlled and frequently wrong
+    // (a .jpeg that is really a PNG, or "photo" with no extension at all);
+    // file.type is what the browser actually sniffed, and it is the same
+    // value passed as contentType below, so path and stored metadata can
+    // never disagree. It also collapses the .jpg/.jpeg spelling variants
+    // that would otherwise produce two distinct objects for one user.
+    //
+    // Upsert on a stable path means re-uploading the SAME image type
+    // overwrites in place. Switching type (PNG then JPEG) does leave the
+    // previous object behind — harmless storage residue, not a correctness
+    // or access issue, since profiles.avatar_url only ever points at the
+    // most recent one.
+    const MIME_EXT: Record<string, string> = {
+      'image/png': 'png',
+      'image/jpeg': 'jpg',
+      'image/webp': 'webp',
+      'image/gif': 'gif',
+      'image/avif': 'avif',
+    };
+    const ext = MIME_EXT[file.type] ?? 'png';
+    const path = `${user.id}/avatar.${ext}`;
+
+    const { error: uploadError } = await supabase.storage
+      .from('avatars')
+      .upload(path, file, { upsert: true, contentType: file.type });
+
+    if (uploadError) {
+      setIsUploadingAvatar(false);
+      setAvatarError(uploadError.message);
+      return;
+    }
+
+    const { data } = supabase.storage.from('avatars').getPublicUrl(path);
+    // Cache-buster: the object path is intentionally stable across
+    // re-uploads, so without a changing query string the browser (and
+    // next/image's cache) would keep serving the previous image.
+    setAvatarUrl(`${data.publicUrl}?v=${Date.now()}`);
+    setIsUploadingAvatar(false);
+  };
+
+  const handleSaveProfile = async () => {
+    setProfileError(null);
+    setProfileSaved(false);
+    setIsSavingProfile(true);
+    try {
+      const result = await updateProfile({
+        fullName: displayName,
+        avatarUrl,
+        emergencyContact,
+      });
+      if ('error' in result) {
+        setProfileError(result.error);
+      } else {
+        setProfileSaved(true);
+        // Sync the in-memory User so the Sidebar/board reflect the changes
+        // immediately, without waiting on the revalidatePath round trip.
+        onUpdate({
+          ...user,
+          name: displayName.trim(),
+          avatarUrl: avatarUrl ?? undefined,
+          emergencyContact: emergencyContact.trim(),
+        });
+      }
+    } catch (err) {
+      setProfileError(err instanceof Error ? err.message : 'Failed to save profile.');
+    }
+    setIsSavingProfile(false);
+  };
+
+  // UX Integrity: while an upload or a profile write is in flight, every
+  // input in the profile form is frozen — not just the submit button. A
+  // disabled button alone still lets a user edit the display name mid-save,
+  // which would silently discard that edit (the payload was captured when
+  // the request started) or re-open the form dirty against a value that was
+  // never sent. Freezing the inputs makes the in-flight state honest.
+  const isProfileBusy = isSavingProfile || isUploadingAvatar;
+
+  // Any of the three fields differing from the persisted User marks the form
+  // dirty — previously this only tracked the display name, which would have
+  // left the Save button disabled after changing only the avatar or contact.
+  const isDirty =
+    displayName.trim() !== user.name ||
+    (avatarUrl ?? null) !== (user.avatarUrl ?? null) ||
+    emergencyContact.trim() !== (user.emergencyContact ?? '');
+
+  const handlePasswordChange = async () => {
+    setPasswordError(null);
+    setPasswordChanged(false);
+
+    // Supabase's own default minimum is 6 characters; checked here so the
+    // user gets an immediate, specific message instead of a round-trip
+    // rejection.
+    if (newPassword.length < 6) {
+      setPasswordError('Password must be at least 6 characters.');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setPasswordError('Passwords do not match.');
+      return;
+    }
+
+    setIsChangingPassword(true);
+    const { error } = await supabase.auth.updateUser({ password: newPassword });
+    setIsChangingPassword(false);
+
+    if (error) {
+      setPasswordError(error.message);
+      return;
+    }
+    setPasswordChanged(true);
+    setNewPassword('');
+    setConfirmPassword('');
   };
 
   return (
@@ -80,14 +318,14 @@ export default function ProfileModal({ user, dark, onClose, onUpdate }: ProfileM
                   title="View photo"
                   className="shrink-0 rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-white/60 transition-opacity hover:opacity-80"
                 >
-                  <img
-                    src={user.avatarUrl ?? `/headshots/${user.name}.png`}
+                  <Avatar
+                    // Renders the pending upload immediately, before it has
+                    // been persisted by "Save Profile".
+                    src={avatarUrl ?? `/headshots/${user.name}.png`}
                     alt={user.name}
-                    className="w-20 h-20 rounded-full object-cover"
-                    onError={(e) => {
-                      e.currentTarget.onerror = null;
-                      e.currentTarget.src = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
-                    }}
+                    size={80}
+                    initials={user.initials || deriveInitials(user.name)}
+                    className="text-lg"
                   />
                 </button>
 
@@ -116,8 +354,47 @@ export default function ProfileModal({ user, dark, onClose, onUpdate }: ProfileM
                     <span className="w-1.5 h-1.5 rounded-full bg-indigo-500 shrink-0" />
                     <span>{user.department} Department</span>
                   </div>
+
+                  {/* Avatar upload — the file input itself stays visually
+                      hidden (browsers don't allow styling it) and is driven
+                      by this button via the ref. */}
+                  <div className="mt-2 flex items-center gap-3">
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      accept="image/*"
+                      onChange={handleAvatarSelect}
+                      disabled={isProfileBusy}
+                      className="hidden"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      disabled={isProfileBusy}
+                      className={`flex items-center gap-1.5 text-xs font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${dark ? 'text-indigo-400 hover:text-indigo-300' : 'text-indigo-600 hover:text-indigo-500'}`}
+                    >
+                      {isUploadingAvatar
+                        ? <><Loader2 size={12} className="animate-spin" /> Uploading…</>
+                        : <><Upload size={12} /> Change photo</>}
+                    </button>
+                  </div>
+                  {avatarError && <p className="mt-1 text-xs font-medium text-rose-400">{avatarError}</p>}
                 </div>
 
+              </div>
+
+              {/* ── Display Name ─────────────────────────────────────── */}
+              <div className="space-y-2">
+                <label className={`block text-[10px] font-bold tracking-wider uppercase ${label}`}>
+                  Display Name
+                </label>
+                <input
+                  value={displayName}
+                  onChange={e => { setDisplayName(e.target.value); setProfileSaved(false); }}
+                  disabled={isProfileBusy}
+                  placeholder="Your full name"
+                  className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none disabled:opacity-60 disabled:cursor-not-allowed ${input}`}
+                />
               </div>
 
               <div className="grid grid-cols-2 gap-4">
@@ -130,48 +407,90 @@ export default function ProfileModal({ user, dark, onClose, onUpdate }: ProfileM
                   </div>
                 </div>
                 <div>
+                  {/* Now persisted to public.profiles.emergency_contact via
+                      the same "Save Profile" action as the other fields —
+                      no longer session-only. */}
                   <label className={`block text-[10px] font-bold tracking-wider uppercase mb-1.5 ${label}`}>
                     Emergency Contact
                   </label>
                   <input
-                    value={user.emergencyContact || ''}
-                    onChange={e => onUpdate({ ...user, emergencyContact: e.target.value })}
-                    className={`w-full border-b pb-2 text-sm outline-none bg-transparent ${dark ? 'text-white border-zinc-700' : 'text-zinc-900 border-zinc-200'}`}
+                    value={emergencyContact}
+                    onChange={e => { setEmergencyContact(e.target.value); setProfileSaved(false); }}
+                    disabled={isProfileBusy}
+                    placeholder="+233 …"
+                    className={`w-full border-b pb-2 text-sm outline-none bg-transparent disabled:opacity-60 disabled:cursor-not-allowed ${dark ? 'text-white border-zinc-700' : 'text-zinc-900 border-zinc-200'}`}
                   />
                 </div>
               </div>
 
-              <div className="space-y-4">
-                <div>
-                  <label className={`block text-[10px] font-bold tracking-wider uppercase mb-1.5 ${label}`}>
-                    Current Password
-                  </label>
-                  <input
-                    type="password"
-                    value={passwordFields.current}
-                    onChange={e => setPasswordFields(prev => ({ ...prev, current: e.target.value }))}
-                    disabled
-                    className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none cursor-not-allowed ${input}`}
-                  />
+              {/* Single save for all three persisted fields (display name,
+                  avatar, emergency contact) — placed after the last of them
+                  rather than beside the first, so it doesn't read as
+                  belonging only to the field above it. */}
+              <div className="flex items-center justify-between gap-3">
+                <div className="min-h-[1rem]">
+                  {profileError && <p className="text-xs font-medium text-rose-400">{profileError}</p>}
+                  {profileSaved && <p className="text-xs font-medium text-emerald-400">Profile updated.</p>}
                 </div>
+                <button
+                  type="button"
+                  onClick={handleSaveProfile}
+                  disabled={isProfileBusy || !displayName.trim() || !isDirty}
+                  className="shrink-0 flex items-center gap-2 rounded-xl bg-indigo-600 text-white px-4 py-2 text-sm font-semibold hover:bg-indigo-500 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  {isSavingProfile && <Loader2 size={14} className="animate-spin" />}
+                  {isSavingProfile ? 'Saving…' : 'Save Profile'}
+                </button>
+              </div>
+
+              {/* ── Change Password ─────────────────────────────────────
+                  The old disabled "Current Password" field has been removed
+                  rather than wired up: supabase.auth.updateUser({ password })
+                  authenticates via the caller's existing session and never
+                  verifies a supplied current password. Collecting one and
+                  silently ignoring it would imply a re-authentication check
+                  that does not happen. "Confirm New Password" replaces it —
+                  a field that does real validation work. */}
+              <div className={`space-y-4 pt-2 border-t ${dark ? 'border-zinc-800' : 'border-zinc-200'}`}>
                 <div>
                   <label className={`block text-[10px] font-bold tracking-wider uppercase mb-1.5 ${label}`}>
                     New Password
                   </label>
                   <input
                     type="password"
-                    value={passwordFields.next}
-                    onChange={e => setPasswordFields(prev => ({ ...prev, next: e.target.value }))}
-                    disabled
-                    className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none cursor-not-allowed ${input}`}
+                    value={newPassword}
+                    onChange={e => { setNewPassword(e.target.value); setPasswordChanged(false); }}
+                    disabled={isChangingPassword}
+                    autoComplete="new-password"
+                    placeholder="At least 6 characters"
+                    className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none disabled:opacity-60 disabled:cursor-not-allowed ${input}`}
                   />
                 </div>
+                <div>
+                  <label className={`block text-[10px] font-bold tracking-wider uppercase mb-1.5 ${label}`}>
+                    Confirm New Password
+                  </label>
+                  <input
+                    type="password"
+                    value={confirmPassword}
+                    onChange={e => { setConfirmPassword(e.target.value); setPasswordChanged(false); }}
+                    disabled={isChangingPassword}
+                    autoComplete="new-password"
+                    className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none disabled:opacity-60 disabled:cursor-not-allowed ${input}`}
+                  />
+                </div>
+
+                {passwordError && <p className="text-xs font-medium text-rose-400">{passwordError}</p>}
+                {passwordChanged && <p className="text-xs font-medium text-emerald-400">Password updated successfully.</p>}
+
                 <button
                   type="button"
                   onClick={handlePasswordChange}
-                  className="w-full rounded-2xl bg-white text-black py-3 text-sm font-semibold uppercase tracking-wide hover:bg-zinc-200 transition-colors"
+                  disabled={isChangingPassword || !newPassword || !confirmPassword}
+                  className="w-full flex items-center justify-center gap-2 rounded-2xl bg-white text-black py-3 text-sm font-semibold uppercase tracking-wide hover:bg-zinc-200 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                 >
-                  Update Password
+                  {isChangingPassword && <Loader2 size={14} className="animate-spin" />}
+                  {isChangingPassword ? 'Updating…' : 'Update Password'}
                 </button>
               </div>
             </>
@@ -189,14 +508,12 @@ export default function ProfileModal({ user, dark, onClose, onUpdate }: ProfileM
               {directory.map(directoryUser => (
                 <div key={directoryUser.id} className={`rounded-2xl border p-4 ${dark ? 'border-zinc-800' : 'border-zinc-200'}`}>
                   <div className="flex items-center gap-4 mb-3">
-                    <img
+                    <Avatar
                       src={directoryUser.avatarUrl ?? `/headshots/${directoryUser.name}.png`}
                       alt={directoryUser.name}
-                      className="rounded-full object-cover h-12 w-12"
-                      onError={(e) => {
-                        e.currentTarget.onerror = null;
-                        e.currentTarget.src = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
-                      }}
+                      size={48}
+                      initials={directoryUser.initials || deriveInitials(directoryUser.name)}
+                      className="text-xs"
                     />
                     <div>
                       <div className={`text-sm font-semibold ${dark ? 'text-white' : 'text-zinc-900'}`}>
@@ -258,14 +575,12 @@ export default function ProfileModal({ user, dark, onClose, onUpdate }: ProfileM
             className="relative animate-in fade-in zoom-in-95 duration-200"
             onClick={e => e.stopPropagation()}
           >
-            <img
-              src={user.avatarUrl ?? `/headshots/${user.name}.png`}
+            <Avatar
+              src={avatarUrl ?? `/headshots/${user.name}.png`}
               alt={user.name}
-              className="w-64 h-64 rounded-full object-cover shadow-2xl ring-1 ring-white/20"
-              onError={(e) => {
-                e.currentTarget.onerror = null;
-                e.currentTarget.src = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
-              }}
+              size={256}
+              initials={user.initials || deriveInitials(user.name)}
+              className="shadow-2xl ring-1 ring-white/20 text-5xl"
             />
             <button
               onClick={() => setShowLightbox(false)}
