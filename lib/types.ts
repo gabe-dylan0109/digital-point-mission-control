@@ -176,6 +176,29 @@ export interface ArmoryAsset {
   department?: string;
 }
 
+export type ComplianceStatus = 'UPCOMING' | 'DUE SOON' | 'COMPLIANT' | 'OVERDUE';
+
+/**
+ * Mirrors public.compliance_records (see
+ * 20260806222134_add_compliance_records.sql). Moved here from lib/data.ts,
+ * where it sat beside the mock seed array it described.
+ *
+ * `amount` is a NUMBER, not the string it used to be. The old shape stored
+ * display text like '₵6,120' — unsummable, unsortable, and uncomparable.
+ * Parsing happens once in the Server Action; formatting is applied on the
+ * way out via ghs().
+ */
+export interface ComplianceRecord {
+  id: string;
+  obligation: string;
+  authority: string;
+  due: string;
+  amount: number;
+  status: ComplianceStatus;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export type ClientStage = 'NEGOTIATION' | 'PENDING' | 'CLOSED';
 
 /**

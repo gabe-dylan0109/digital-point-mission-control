@@ -65,16 +65,10 @@ export const ARMORY_ASSETS: ArmoryAsset[] = [
 // Moved out of ExecutiveVault.tsx (Sprint 01 debt cleanup) — every other
 // Executive Vault mock dataset (CLIENT_DEALS, ARMORY_ASSETS, USERS) was
 // already centralized here; this was the one exception.
-export type ComplianceStatus = 'UPCOMING' | 'DUE SOON' | 'COMPLIANT' | 'OVERDUE';
-
-export interface ComplianceRecord {
-  id: string;
-  obligation: string;
-  authority: string;
-  due: string;
-  amount: string;
-  status: ComplianceStatus;
-}
+// ComplianceRecord / ComplianceStatus moved to lib/types.ts alongside every
+// other DB-backed entity shape, now that public.compliance_records exists.
+// They lived here only because they described the mock seed array that used
+// to sit directly below them.
 
 // INITIAL_COMPLIANCE_RECORDS (fabricated GRA/SSNIT/Registrar General
 // obligations with invented cedi amounts) removed for the V1 clean slate —

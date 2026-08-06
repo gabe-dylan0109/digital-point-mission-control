@@ -5,7 +5,7 @@ import dynamic from 'next/dynamic';
 import type { Task, TaskStatus } from '../lib/types';
 import {
   PROJECTS, USERS, fmtDate, ghs, isExecutive,
-  DEPARTMENT_LABELS, type AuditLogEntry, type ComplianceRecord, type ComplianceStatus,
+  DEPARTMENT_LABELS, type AuditLogEntry,
 } from '../lib/data';
 import TaskPanel from './TaskPanel';
 import type { User } from '../lib/types';
@@ -19,7 +19,11 @@ import {
   fetchClientDeals, createClientDeal, updateClientDeal, deleteClientDeal,
   type UpdateClientDealInput,
 } from '../app/actions/crm.actions';
-import type { ClientDeal } from '../lib/types';
+import {
+  fetchComplianceRecords, createComplianceRecord, updateComplianceRecord, deleteComplianceRecord,
+  type UpdateComplianceRecordInput,
+} from '../app/actions/compliance.actions';
+import type { ClientDeal, ComplianceRecord, ComplianceStatus } from '../lib/types';
 
 // ExecutiveVault itself is a plain static import in app/page.tsx (unlike
 // MissionBoard's TopologyGraph, which is already lazy-loaded there) — a
@@ -166,7 +170,27 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
   // None of the three has a backing table yet, so entries added here are
   // session-local and will not survive a refresh. That is flagged in the
   // empty-state copy rather than left for a user to discover.
+  // DB-backed mirror of public.compliance_records — same pattern as
+  // clientDeals below: populated only by loadComplianceRecords(), every
+  // mutation goes through a Server Action first. Local state exists solely
+  // so inline typing stays responsive; it is never the source of truth.
   const [complianceRecords, setComplianceRecords] = useState<ComplianceRecord[]>([]);
+  const [complianceBusy, setComplianceBusy] = useState(false);
+  const [complianceError, setComplianceError] = useState<string | null>(null);
+
+  const loadComplianceRecords = useCallback(async () => {
+    const result = await fetchComplianceRecords();
+    if ('error' in result) {
+      setComplianceError(result.error);
+      return;
+    }
+    setComplianceError(null);
+    setComplianceRecords(result);
+  }, []);
+
+  useEffect(() => {
+    loadComplianceRecords();
+  }, [loadComplianceRecords]);
   // DB-backed. This array is a MIRROR of public.client_deals, never the
   // source of truth: it is populated only by loadClientDeals() and every
   // mutation goes through a Server Action first. It exists so inline text
@@ -393,20 +417,55 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
   const reviewExecCount = useMemo(() => filteredExecTasks.filter(tk => tk.status === 'review').length, [filteredExecTasks]);
 
 
-  const addComplianceRecord = () => {
-    setComplianceRecords(prev => [
-      ...prev,
-      { id: `c-${Date.now()}`, obligation: '', authority: '', due: '', amount: '', status: 'UPCOMING' },
-    ]);
+  // ── Compliance handlers — all network-backed ─────────────────────────
+  // These three previously mutated the local array only, with a client-side
+  // id (`c-${Date.now()}`); an obligation entered here vanished on refresh.
+  // Note the local mutator below is deliberately NOT named
+  // updateComplianceRecord — that identifier is now the imported Server
+  // Action, and shadowing it would have silently turned every database write
+  // into a local no-op.
+
+  const addComplianceRecord = async () => {
+    setComplianceBusy(true);
+    setComplianceError(null);
+    const result = await createComplianceRecord();
+    if ('error' in result) setComplianceError(result.error);
+    else await loadComplianceRecords();
+    setComplianceBusy(false);
   };
 
-  const updateComplianceRecord = (id: string, field: keyof ComplianceRecord, value: string) => {
+  /** Updates the local mirror only — used for responsive typing. */
+  const patchComplianceLocal = (id: string, field: keyof ComplianceRecord, value: string) => {
     setComplianceRecords(prev => prev.map(record => record.id === id ? { ...record, [field]: value } : record));
   };
 
-  const removeComplianceRecord = (id: string) => {
-    setComplianceRecords(prev => prev.filter(record => record.id !== id));
+  /** Writes one field to the database. Blur for free text, immediate for selects. */
+  const persistCompliance = async (id: string, patch: UpdateComplianceRecordInput) => {
+    setComplianceError(null);
+    const result = await updateComplianceRecord(id, patch);
+    if ('error' in result) {
+      setComplianceError(result.error);
+    }
+    // Always re-sync: on failure to discard a value the database rejected,
+    // on success to pick up the server's canonical parse of `amount` (the
+    // user may have typed '6,120' — the stored value is 6120).
+    await loadComplianceRecords();
   };
+
+  const removeComplianceRecord = async (id: string) => {
+    setComplianceBusy(true);
+    setComplianceError(null);
+    const result = await deleteComplianceRecord(id);
+    if ('error' in result) setComplianceError(result.error);
+    else await loadComplianceRecords();
+    setComplianceBusy(false);
+  };
+
+  // `amount` is a number in state but the cell is a free-text input, so a
+  // partially-typed value ('6,1') has no valid numeric representation while
+  // the user is mid-keystroke. Drafts hold the raw string per row until
+  // blur, at which point the Server Action parses it.
+  const [amountDrafts, setAmountDrafts] = useState<Record<string, string>>({});
 
   // ── CRM handlers — all network-backed ────────────────────────────────
   // The former versions of these three mutated the local array only: a deal
@@ -706,39 +765,57 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
           </div>
           {complianceRecords.length === 0 && (
             <div className={`px-6 py-10 text-center text-sm ${t.sub}`}>
-              No compliance records pending. Session-local until a backing table exists.
+              No compliance records pending.
             </div>
           )}
           {complianceRecords.map(record => (
             <div key={record.id} className={`grid grid-cols-[2fr_1fr_1fr_1fr_1fr] gap-4 px-6 py-4 items-center border-b last:border-0 ${t.row}`}>
               <input
                 value={record.obligation}
-                onChange={e => updateComplianceRecord(record.id, 'obligation', e.target.value)}
+                onChange={e => patchComplianceLocal(record.id, 'obligation', e.target.value)}
+                onBlur={e => persistCompliance(record.id, { obligation: e.target.value })}
                 className={`w-full rounded-xl border px-3.5 py-2 text-sm outline-none ${t.input}`}
                 placeholder="Obligation name"
               />
               <input
                 value={record.authority}
-                onChange={e => updateComplianceRecord(record.id, 'authority', e.target.value)}
+                onChange={e => patchComplianceLocal(record.id, 'authority', e.target.value)}
+                onBlur={e => persistCompliance(record.id, { authority: e.target.value })}
                 className={`w-full rounded-xl border px-3.5 py-2 text-sm outline-none ${t.input}`}
                 placeholder="Authority"
               />
               <input
                 value={record.due}
-                onChange={e => updateComplianceRecord(record.id, 'due', e.target.value)}
+                onChange={e => patchComplianceLocal(record.id, 'due', e.target.value)}
+                onBlur={e => persistCompliance(record.id, { due: e.target.value })}
                 className={`w-full rounded-xl border px-3.5 py-2 text-sm outline-none ${t.input}`}
                 placeholder="Due date"
               />
+              {/* Amount is numeric in state but free-text in the cell, so the
+                  draft holds the raw string while typing and the Server
+                  Action parses it on blur. */}
               <input
-                value={record.amount}
-                onChange={e => updateComplianceRecord(record.id, 'amount', e.target.value)}
+                value={amountDrafts[record.id] ?? String(record.amount)}
+                onChange={e => setAmountDrafts(prev => ({ ...prev, [record.id]: e.target.value }))}
+                onBlur={async e => {
+                  const raw = e.target.value;
+                  setAmountDrafts(prev => {
+                    const next = { ...prev };
+                    delete next[record.id];
+                    return next;
+                  });
+                  await persistCompliance(record.id, { amount: raw });
+                }}
                 className={`w-full rounded-xl border px-3.5 py-2 text-sm outline-none ${t.input}`}
                 placeholder="Amount"
               />
               <div className="flex items-center gap-2">
                 <select
                   value={record.status}
-                  onChange={e => updateComplianceRecord(record.id, 'status', e.target.value)}
+                  onChange={e => {
+                    patchComplianceLocal(record.id, 'status', e.target.value);
+                    persistCompliance(record.id, { status: e.target.value });
+                  }}
                   className={`w-full rounded-xl border px-3.5 py-2 text-sm outline-none ${t.input}`}
                 >
                   {STATUS_OPTIONS.map(option => (
@@ -748,7 +825,8 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
                 <button
                   type="button"
                   onClick={() => removeComplianceRecord(record.id)}
-                  className={`text-zinc-400 hover:text-red-400 transition-colors`}
+                  disabled={complianceBusy}
+                  className={`text-zinc-400 hover:text-red-400 transition-colors disabled:opacity-40 disabled:cursor-not-allowed`}
                 >
                   <X size={18} />
                 </button>
@@ -759,10 +837,12 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
             <button
               type="button"
               onClick={addComplianceRecord}
-              className={`flex items-center gap-2 text-sm font-medium ${t.sub} hover:text-white transition-colors`}
+              disabled={complianceBusy}
+              className={`flex items-center gap-2 text-sm font-medium ${t.sub} hover:text-white transition-colors disabled:opacity-40 disabled:cursor-not-allowed`}
             >
-              <Plus size={14} /> Add obligation
+              <Plus size={14} /> {complianceBusy ? 'Saving…' : 'Add obligation'}
             </button>
+            {complianceError && <p className="mt-2 text-xs font-medium text-rose-400">{complianceError}</p>}
           </div>
         </div>
       )}
