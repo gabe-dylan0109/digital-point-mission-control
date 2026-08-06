@@ -23,6 +23,9 @@ import {
   fetchComplianceRecords, createComplianceRecord, updateComplianceRecord, deleteComplianceRecord,
   type UpdateComplianceRecordInput,
 } from '../app/actions/compliance.actions';
+import {
+  fetchAccessRecords, updateUserAccess, type VaultAccessStatus,
+} from '../app/actions/access.actions';
 import type { ClientDeal, ComplianceRecord, ComplianceStatus } from '../lib/types';
 
 // ExecutiveVault itself is a plain static import in app/page.tsx (unlike
@@ -131,7 +134,9 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
   const [revenue, setRevenue] = useState(100000);
 
   type ClientStage = 'NEGOTIATION' | 'PENDING' | 'CLOSED';
-  type VaultAccessStatus = 'GRANTED' | 'DENIED';
+  // VaultAccessStatus is imported from access.actions.ts (the same union the
+  // database CHECK constraint enforces) rather than redeclared locally, so
+  // the UI, the Server Action and the column can never drift apart.
 
   // ClientDealRecord removed — this local interface existed only because the
   // shared ClientDeal type in lib/types.ts predated the database and lacked
@@ -214,7 +219,41 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
   useEffect(() => {
     loadClientDeals();
   }, [loadClientDeals]);
+  // DB-backed mirror of the access-control columns on public.profiles.
+  // Populated only by loadAccessRecords(); every change goes through the
+  // updateUserAccess Server Action, which re-verifies Tier 1 server-side.
   const [accessRecords, setAccessRecords] = useState<AccessRecord[]>([]);
+  const [accessBusyId, setAccessBusyId] = useState<string | null>(null);
+  const [accessError, setAccessError] = useState<string | null>(null);
+
+  const loadAccessRecords = useCallback(async () => {
+    const result = await fetchAccessRecords();
+    if ('error' in result) {
+      setAccessError(result.error);
+      return;
+    }
+    setAccessError(null);
+    setAccessRecords(result.map(row => ({
+      id: row.id,
+      member: row.full_name || 'Unnamed',
+      // profiles has no `role` column — derived from the two that exist,
+      // matching how app/page.tsx builds currentUser.role.
+      role: `Tier ${row.tier} · ${row.department ?? 'Unassigned'}`,
+      initials: (row.full_name || '??').trim().split(/\s+/).slice(0, 2)
+        .map(part => part[0]?.toUpperCase() ?? '').join('') || '??',
+      // Falls back to the tier-derived label when clearance was never
+      // explicitly set. Flagged as a DISPLAY default only — it is not written
+      // back to the database, so an unset clearance stays unset.
+      clearance: row.clearance ?? `Tier ${row.tier}`,
+      // Same: an unset vault_access displays from tier (only Tier 1 has the
+      // Vault) rather than inventing a stored decision.
+      vaultAccess: row.vault_access ?? (row.tier === 1 ? 'GRANTED' : 'DENIED'),
+    })));
+  }, []);
+
+  useEffect(() => {
+    loadAccessRecords();
+  }, [loadAccessRecords]);
 
   // ── Global War Chest — live, replacing the hardcoded GLOBAL_WAR_CHEST ──
   // The former constant (a static 142,500 in lib/data.ts) displayed the same
@@ -510,8 +549,35 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
     setCrmBusy(false);
   };
 
-  const updateAccessRecord = (id: string, field: keyof AccessRecord, value: string) => {
+  /**
+   * Persists a clearance / vault-access change. This previously mutated the
+   * local array only — a security decision that looked applied and silently
+   * evaporated on refresh, which is the most dangerous possible failure mode
+   * for an access-control panel.
+   *
+   * The optimistic local patch is applied first for responsiveness, then
+   * reconciled: on failure the mirror is reloaded from the server so the UI
+   * can never keep displaying a permission the database refused.
+   */
+  const updateAccessRecord = async (id: string, field: 'clearance' | 'vaultAccess', value: string) => {
+    setAccessError(null);
+    setAccessBusyId(id);
     setAccessRecords(prev => prev.map(record => record.id === id ? { ...record, [field]: value } : record));
+
+    const result = await updateUserAccess(
+      id,
+      field === 'clearance'
+        ? { clearance: value }
+        : { vaultAccess: value as VaultAccessStatus }
+    );
+
+    if ('error' in result) {
+      setAccessError(result.error);
+    }
+    // Reload either way: on failure to discard the rejected optimistic value,
+    // on success to confirm what the database actually stored.
+    await loadAccessRecords();
+    setAccessBusyId(null);
   };
 
   const t = {
@@ -855,8 +921,11 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
           </div>
           {accessRecords.length === 0 && (
             <div className={`px-6 py-10 text-center text-sm ${t.sub}`}>
-              No operator access logs. Provision an operator below to populate this roster.
+              No personnel records. Provision an operator below to populate this roster.
             </div>
+          )}
+          {accessError && (
+            <div className="px-6 py-3 text-xs font-medium text-rose-400">{accessError}</div>
           )}
           {accessRecords.map(record => {
             const user = USERS.find(u => u.id === record.id);
@@ -870,11 +939,22 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
                 <span className={`text-sm font-semibold ${t.text}`}>{record.member}</span>
               </div>
               <span className={`text-sm ${t.sub}`}>{record.role}</span>
+              {/* Both selects lock while this row's write is in flight —
+                  without it, rapid changes could land out of order and leave
+                  the panel showing a permission the database never stored. */}
               <select
                 value={record.clearance}
                 onChange={e => updateAccessRecord(record.id, 'clearance', e.target.value)}
-                className={`w-full rounded-xl border px-3.5 py-2 text-sm outline-none ${t.input}`}
+                disabled={accessBusyId === record.id}
+                className={`w-full rounded-xl border px-3.5 py-2 text-sm outline-none disabled:opacity-50 disabled:cursor-not-allowed ${t.input}`}
               >
+                {/* The stored value may not be in CLEARANCE_OPTIONS (it is a
+                    free text column). Surfacing it as an extra option keeps
+                    the select controlled instead of silently displaying the
+                    first entry while holding a different value. */}
+                {!CLEARANCE_OPTIONS.includes(record.clearance) && (
+                  <option value={record.clearance}>{record.clearance}</option>
+                )}
                 {CLEARANCE_OPTIONS.map(option => (
                   <option key={option} value={option}>{option}</option>
                 ))}
@@ -882,7 +962,8 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
               <select
                 value={record.vaultAccess}
                 onChange={e => updateAccessRecord(record.id, 'vaultAccess', e.target.value)}
-                className={`w-full rounded-xl border px-3.5 py-2 text-sm font-bold outline-none ${t.input}`}
+                disabled={accessBusyId === record.id}
+                className={`w-full rounded-xl border px-3.5 py-2 text-sm font-bold outline-none disabled:opacity-50 disabled:cursor-not-allowed ${t.input}`}
               >
                 {VAULT_ACCESS_OPTIONS.map(option => (
                   <option key={option} value={option}>{option}</option>
