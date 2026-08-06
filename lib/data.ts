@@ -1,4 +1,8 @@
-import type { User, Task, TaskStatus, Project, ArmoryAsset, ClientDeal, Department, DMMessage, DMThread } from './types';
+// ClientDeal is no longer imported here — CLIENT_DEALS was the only consumer
+// and it has been removed. The interface itself still lives in lib/types.ts
+// (ExecutiveVault declares its own local ClientDealRecord for the editable
+// table rows), so nothing about the type is lost.
+import type { User, Task, TaskStatus, Project, ArmoryAsset, Department, DMMessage, DMThread } from './types';
 
 /**
  * Closed department taxonomy (Sprint 1). Maps the canonical Department
@@ -53,11 +57,10 @@ export const ARMORY_ASSETS: ArmoryAsset[] = [
 // ownerId is an intersection here rather than a ClientDeal field (lib/types.ts
 // is not in this task's file scope) — it references USERS ids for the
 // Client Intelligence "Owner" column added in ExecutiveVault.tsx.
-export const CLIENT_DEALS: (ClientDeal & { ownerId: string })[] = [
-  { id: 'c1', client: "Laryea's Dairy", deal: 'Yogurt App — Phase 2', lastContacted: 'Jul 08, 2026', nextAction: 'Send revised SOW by Jul', stage: 'NEGOTIATION', ownerId: 'u-rodney' },
-  { id: 'c2', client: 'KPMG Advisory', deal: 'Fintech Dashboard Audit', lastContacted: 'Jul 03, 2026', nextAction: 'Follow-up call — partner', stage: 'PENDING', ownerId: 'u-kelvin' },
-  { id: 'c3', client: 'Ministry of Communicat...', deal: 'Gov AI Tender', lastContacted: 'Jun 26, 2026', nextAction: 'Await evaluation commit', stage: 'PENDING', ownerId: 'u-nadia' },
-];
+// CLIENT_DEALS (fabricated client pipeline — Laryea's Dairy, KPMG Advisory,
+// Ministry of Communications) removed for the V1 clean slate. ExecutiveVault's
+// Client Intelligence table now starts empty. The ClientDeal type is retained;
+// it still describes the shape rows will take once a backing table exists.
 
 // Moved out of ExecutiveVault.tsx (Sprint 01 debt cleanup) — every other
 // Executive Vault mock dataset (CLIENT_DEALS, ARMORY_ASSETS, USERS) was
@@ -73,12 +76,11 @@ export interface ComplianceRecord {
   status: ComplianceStatus;
 }
 
-export const INITIAL_COMPLIANCE_RECORDS: ComplianceRecord[] = [
-  { id: 'c-1', obligation: 'Corporate Income Tax (Q3)', authority: 'GRA', due: 'Sep 30, 2026', amount: '₵6,120', status: 'UPCOMING' },
-  { id: 'c-2', obligation: 'SSNIT Contributions — July', authority: 'SSNIT', due: 'Aug 14, 2026', amount: '₵2,340', status: 'UPCOMING' },
-  { id: 'c-3', obligation: 'Annual Returns Filing', authority: 'Registrar General', due: 'Filed', amount: '₵450', status: 'COMPLIANT' },
-  { id: 'c-4', obligation: 'VAT Return — June', authority: 'GRA', due: 'Jul 28, 2026', amount: '₵3,810', status: 'DUE SOON' },
-];
+// INITIAL_COMPLIANCE_RECORDS (fabricated GRA/SSNIT/Registrar General
+// obligations with invented cedi amounts) removed for the V1 clean slate —
+// inventing statutory tax liabilities is the single most dangerous category
+// of mock data in this app. ExecutiveVault's Statutory Compliance table now
+// starts empty. The ComplianceRecord/ComplianceStatus types are retained.
 
 export const REVENUE_SHARES = [
   { role: 'Corporate War Chest', share: 20 },
@@ -116,8 +118,18 @@ export function isExecutive(user: User): boolean {
   return tierAsString(user.tier).includes('Tier 1');
 }
 
-export function fmtDate(d: string): string {
-  return new Date(d).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+/**
+ * Safe date formatter. Previously this passed straight to `new Date(d)` with
+ * no guard: an empty string, null, or malformed value produced an Invalid
+ * Date, and toLocaleDateString() renders that as the literal text
+ * "Invalid Date" in the UI rather than throwing — a silent failure that
+ * looks like real content. Now returns an em-dash placeholder instead.
+ */
+export function fmtDate(d: string | null | undefined): string {
+  if (!d) return '—';
+  const parsed = new Date(d);
+  if (Number.isNaN(parsed.getTime())) return '—';
+  return parsed.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
 }
 
 /**
@@ -171,7 +183,7 @@ export function normalizeTask(task: Task): Task {
  *   - priority (on the row) has no destination field on Task at all yet
  *     and is dropped here.
  */
-export function mapTaskRowToTask(row: { id: string; display_id: string; title: string; department: string; status: string; created_by: string }): Task {
+export function mapTaskRowToTask(row: { id: string; display_id: string; title: string; department: string; status: string; created_by: string; due_date?: string | null; assignee_id?: string | null }): Task {
   return {
     id: row.display_id || row.id,
     title: row.title,
@@ -182,9 +194,20 @@ export function mapTaskRowToTask(row: { id: string; display_id: string; title: s
     // translate from. Passed straight through; no lookup table.
     status: row.status as TaskStatus,
     department: row.department,
-    assigneeId: row.created_by,
+    // FALLBACK REMOVED: this previously read `row.created_by`, which made
+    // every task look assigned to whoever created it — a fabrication that
+    // silently drove Tier 3's "My Desk" filter, the assignee filter chips,
+    // and the unassigned-count badge. Now reads the real FK column; null
+    // (nobody assigned) is passed through honestly rather than masked.
+    assigneeId: row.assignee_id ?? null,
     parentTaskId: null,
-    dueDate: undefined,
+    // BUG FIX (due_date lifecycle): this was hardcoded `undefined`, which
+    // silently discarded a column that does exist on public.tasks — so even
+    // a correctly-saved date rendered as blank/"unassigned" in the Task
+    // modal. Now passed through. `null` (column set but empty) is
+    // normalised to `undefined` because Task.dueDate is `string | undefined`,
+    // and every consumer already tests it with a truthy check.
+    dueDate: row.due_date ?? undefined,
     projectId: undefined,
   };
 }
@@ -346,8 +369,30 @@ export function resolveTaskAttachments(currentUser: User, task: Task): ResolvedA
 }
 
 /** GHS formatter — every financial figure flows through this single point. */
+/**
+ * THE single currency formatter for this application. Output is exactly
+ * `GH₵0.00` — Bank of Ghana symbol, two decimal places, locale grouping.
+ *
+ * This replaces two divergent implementations that previously coexisted:
+ * this function (bare `₵`, zero decimals, hand-concatenated) and a separate
+ * Intl-based one local to FinancialLedger.tsx (`GH₵`, zero decimals) — so
+ * the same amount rendered differently depending on which screen you were
+ * looking at. FinancialLedger now imports this one.
+ *
+ * Intl.NumberFormat rather than string interpolation so negatives place the
+ * sign correctly (`-GH₵500.00`, not `GH₵-500.00`) and grouping stays
+ * locale-correct. Non-finite input coerces to 0 rather than rendering
+ * "GH₵NaN".
+ */
+const GHS_FORMATTER = new Intl.NumberFormat('en-GH', {
+  style: 'currency',
+  currency: 'GHS',
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+
 export function ghs(amount: number): string {
-  return `₵${Number(amount || 0).toLocaleString('en-GH', { maximumFractionDigits: 0 })}`;
+  return GHS_FORMATTER.format(Number.isFinite(amount) ? amount : 0);
 }
 
 // ─── Knowledge Vault / SOP Wiki ─────────────────────────────────────────────

@@ -6,7 +6,7 @@ import {
   USERS, DEPARTMENT_LABELS, normalizeTask, isExecutive,
   resolveTaskAttachments, selectLinkedSOPs, SOP_DOCUMENTS, tierAsString, type AuditLogEntry,
 } from '../lib/data';
-import { fetchAssignableProfiles, type AssignableProfileRow } from '../app/actions/task.actions';
+import { fetchAssignableProfiles, updateTaskAssignee, type AssignableProfileRow } from '../app/actions/task.actions';
 import {
   CircleDashed, Timer, Eye, CheckCircle2, X, AlertTriangle,
   Package, MessageSquare, Lock, Pin, Key, Database, ExternalLink, BookOpen,
@@ -212,19 +212,37 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
     setDraftTask(prev => ({ ...prev, ...patch }));
   };
 
-  const handleSave = () => {
+  const handleSave = async () => {
     // Defense: Guard clause against unauthorized mutation. assignableProfiles
     // is already server-filtered to the caller's own department for a
     // non-executive (see fetchAssignableProfiles), so checking membership
     // against it directly reproduces the same "hard exclusion" the old
     // selectAssignableUsers()-based check enforced, without recomputing it
-    // client-side.
+    // client-side. Unassigning (null) is always permitted — it grants no
+    // access to anyone.
     if (!isExecutive(currentUser)) {
-      if (draftTask.assigneeId !== task.assigneeId && !assignableProfiles.find(p => p.id === draftTask.assigneeId)) {
+      if (
+        draftTask.assigneeId !== task.assigneeId &&
+        draftTask.assigneeId !== null &&
+        !assignableProfiles.find(p => p.id === draftTask.assigneeId)
+      ) {
         console.error('ACCESS_DENIED: Unauthorized reassignment attempt');
         return;
       }
     }
+
+    // Persist the reassignment. Previously this function only called
+    // onUpdate() — pure local React state — so a reassignment appeared to
+    // succeed and then silently reverted on the next refetch. Only fired
+    // when the assignee actually changed, to avoid a redundant write on
+    // every save of an unrelated field.
+    if (draftTask.assigneeId !== task.assigneeId) {
+      const result = await updateTaskAssignee(task.id, draftTask.assigneeId);
+      if ('error' in result) {
+        console.error(`Failed to persist assignee for ${task.id}:`, result.error);
+      }
+    }
+
     onUpdate(draftTask);
     onClose();
   };
@@ -401,14 +419,23 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
                   {isExecutive(currentUser) ? (
                     <>
                       <select
-                        value={draftTask.assigneeId}
-                        onChange={e => updateDraft({ assigneeId: e.target.value })}
+                        // `?? ''` keeps this a controlled select now that
+                        // assigneeId is nullable — a null value would make
+                        // React treat it as uncontrolled and warn. The
+                        // explicit Unassigned option below maps back to null.
+                        value={draftTask.assigneeId ?? ''}
+                        onChange={e => updateDraft({ assigneeId: e.target.value || null })}
                         disabled={assignableProfiles.length === 0}
                         className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none cursor-pointer disabled:cursor-not-allowed disabled:opacity-60 ${input}`}
                       >
                         {assignableProfiles.length === 0 && !profilesError && (
-                          <option value={draftTask.assigneeId}>Loading…</option>
+                          <option value={draftTask.assigneeId ?? ''}>Loading…</option>
                         )}
+                        {/* Explicit unassign path — assignee_id is nullable
+                            at the database, so "nobody" is a real,
+                            selectable state rather than something only
+                            reachable by never having set it. */}
+                        <option value="">— Unassigned —</option>
                         {assignableProfiles.map(p => (
                           // No `role` column exists on public.profiles (verified
                           // against the live schema) — department stands in as
@@ -478,9 +505,19 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
 
                 <div>
                   <label className={`block text-xs font-medium mb-1.5 ${label}`}>Due Date</label>
+                  {/* Controlled off draftTask, not defaultValue off the
+                      original `task` prop. Two reasons: (1) every other
+                      field in this panel reads from draftTask, so this was
+                      the lone inconsistency; (2) defaultValue only seeds the
+                      input on mount — if React reuses this input instance
+                      when the panel switches to a different task, the date
+                      shown would be the previous task's, while all the
+                      sibling fields updated correctly. `?? ''` keeps it a
+                      controlled input when no date is set (undefined would
+                      make React treat it as uncontrolled). */}
                   <input
                     type="date"
-                    defaultValue={task.dueDate}
+                    value={draftTask.dueDate ?? ''}
                     onChange={e => updateDraft({ dueDate: e.target.value })}
                     disabled={!canEditDueDate}
                     className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none ${canEditDueDate ? 'cursor-pointer' : 'cursor-not-allowed opacity-60'} ${input}`}

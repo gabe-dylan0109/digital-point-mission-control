@@ -386,6 +386,14 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
       title: draftTitle,
       department: draftDepartment,
       priority: 'MEDIUM',
+      // BUG FIX (due_date lifecycle): draftDueDate is validated as required
+      // by the guard at the top of this handler, yet was never included in
+      // this payload — the form collected the date and then threw it away.
+      dueDate: draftDueDate,
+      // Same fix for the assignee: the operator dropdown below has always
+      // been populated from live profiles, but its selection was discarded
+      // at this boundary because public.tasks had nowhere to put it.
+      assigneeId: draftAssignee,
     });
     setIsCreatingTask(false);
 

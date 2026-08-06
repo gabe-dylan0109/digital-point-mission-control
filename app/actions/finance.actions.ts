@@ -5,10 +5,7 @@ import { cookies } from 'next/headers';
 import { revalidatePath } from 'next/cache';
 
 // Not exported — a 'use server' file may only export async functions, and
-// this is just shared setup, not an action of its own. Mirrors the exact
-// client-construction pattern already used in middleware.ts,
-// app/actions/auth.actions.ts, and app/actions/task.actions.ts (cookies() is
-// synchronous in this project's pinned Next.js 14, so no `await` on it).
+// this is just shared setup, not an action of its own.
 function getSupabaseServerClient() {
   const cookieStore = cookies();
   return createServerClient(
@@ -27,82 +24,72 @@ function getSupabaseServerClient() {
   );
 }
 
-type LedgerStatus = 'Paid' | 'Pending' | 'Overdue';
+export type LedgerStatus = 'Paid' | 'Pending' | 'Overdue';
 
 /**
- * Row shapes mirror supabase/migrations/20260801140000_financial_ledger.sql
- * column-for-column. Declared locally (no generated Supabase Database type
- * exists in this project) so query results are explicitly typed instead of
- * `.select('*')`'s implicit `any` — this project's constitution forbids
- * implicit `any`, same rationale as task.actions.ts's TaskRow.
+ * transaction_type vocabulary for public.financials.
+ *
+ * The live column is plain `text` with no CHECK constraint and the table is
+ * currently EMPTY (verified), so no existing data constrains these values —
+ * they are established here as the canonical set. 'receivable' / 'payable'
+ * is used rather than 'income' / 'expense' because it maps 1:1 onto the
+ * Accounts Receivable / Accounts Payable sections the ledger UI already
+ * renders. If a different vocabulary is preferred, change it here and add a
+ * matching CHECK constraint — this constant is the single source of truth
+ * for both the writes and the read-side split below.
  */
-export interface InvoiceRow {
+export const TRANSACTION_TYPE = {
+  receivable: 'receivable',
+  payable: 'payable',
+} as const;
+
+/**
+ * Row shapes mirror the LIVE schema, re-introspected immediately before this
+ * rewrite. public.invoices and public.expenses NO LONGER EXIST — they have
+ * been consolidated into public.financials, and public.project_budgets was
+ * recreated with allocated_amount / spent_amount (previously total_budget /
+ * amount_spent). Every field below is verified against the live table.
+ */
+export interface FinancialRow {
   id: string;
-  description: string;
-  client: string;
+  transaction_type: string;
+  category: string | null;
+  entity_name: string;
   amount: number;
   status: LedgerStatus;
   due_date: string | null;
-  created_by: string | null;
   created_at: string;
-}
-
-export interface ExpenseRow {
-  id: string;
-  item: string;
-  vendor: string;
-  amount: number;
-  status: LedgerStatus;
-  expense_date: string | null;
-  created_by: string | null;
-  created_at: string;
+  updated_at: string;
 }
 
 export interface ProjectBudgetRow {
   id: string;
   project_name: string;
-  total_budget: number;
-  amount_spent: number;
-  created_by: string | null;
+  allocated_amount: number;
+  spent_amount: number;
   created_at: string;
 }
 
 export interface FinancialOverview {
-  invoices: InvoiceRow[];
-  expenses: ExpenseRow[];
+  financials: FinancialRow[];
   projectBudgets: ProjectBudgetRow[];
 }
 
-export interface CreateInvoiceInput {
-  description: string;
-  client: string;
+export interface CreateFinancialEntryInput {
+  transactionType: string;
+  entityName: string;
+  category?: string | null;
   amount: number;
   status: LedgerStatus;
   dueDate?: string;
 }
 
-export interface CreateExpenseInput {
-  item: string;
-  vendor: string;
-  amount: number;
-  status: LedgerStatus;
-  expenseDate?: string;
-}
-
 /**
- * App-level gate on top of (not instead of) the migration's RLS policies —
- * the migration's `is_finance_authorized()` already restricts SELECT/
- * INSERT/UPDATE/DELETE on these three tables to profiles.tier IN (1, 2), so
- * a rejected insert would fail at the database regardless. This check exists
- * so an unauthorized write fails fast with a clear "Unauthorized" message
- * instead of surfacing whatever raw Postgres RLS-denial error bubbles up,
- * per this task's explicit directive that both the UI and the Server
- * Actions must restrict finance writes to Tier 1/Tier 2. Unlike
- * fetchFinancialOverview's read path (which deliberately adds no
- * tier/department filtering beyond RLS, matching fetchTasks' established
- * "RLS is the sole enforcement point" convention), this is a binary
- * allow/deny gate on the action itself, not row-level filtering — the two
- * are not in tension.
+ * App-level gate on top of (not instead of) RLS. Aligned to tier === 1 to
+ * match the database policies on public.financials and
+ * public.project_budgets exactly — an app gate that is LOOSER than the RLS
+ * policy produces the worst failure mode: the UI accepts the action, then
+ * the write silently returns zero affected rows.
  */
 async function assertFinanceAuthorized(
   supabase: ReturnType<typeof getSupabaseServerClient>,
@@ -114,16 +101,11 @@ async function assertFinanceAuthorized(
     .eq('id', userId)
     .single<{ tier: number }>();
 
-  if (!profile || (profile.tier !== 1 && profile.tier !== 2)) {
+  if (!profile || profile.tier !== 1) {
     throw new Error('Unauthorized');
   }
 }
 
-/**
- * Fires all three table reads concurrently via Promise.all rather than
- * sequential awaits — none of the three queries depends on another's
- * result, so there's no reason to pay their round-trip latencies serially.
- */
 export async function fetchFinancialOverview(): Promise<FinancialOverview | { error: string }> {
   const supabase = getSupabaseServerClient();
 
@@ -132,25 +114,22 @@ export async function fetchFinancialOverview(): Promise<FinancialOverview | { er
     throw new Error('Unauthorized');
   }
 
-  const [invoicesResult, expensesResult, budgetsResult] = await Promise.all([
-    supabase.from('invoices').select('*').order('created_at', { ascending: false }).returns<InvoiceRow[]>(),
-    supabase.from('expenses').select('*').order('created_at', { ascending: false }).returns<ExpenseRow[]>(),
+  const [financialsResult, budgetsResult] = await Promise.all([
+    supabase.from('financials').select('*').order('created_at', { ascending: false }).returns<FinancialRow[]>(),
     supabase.from('project_budgets').select('*').order('created_at', { ascending: false }).returns<ProjectBudgetRow[]>(),
   ]);
 
-  if (invoicesResult.error) return { error: invoicesResult.error.message };
-  if (expensesResult.error) return { error: expensesResult.error.message };
+  if (financialsResult.error) return { error: financialsResult.error.message };
   if (budgetsResult.error) return { error: budgetsResult.error.message };
 
   return {
-    invoices: invoicesResult.data,
-    expenses: expensesResult.data,
+    financials: financialsResult.data,
     projectBudgets: budgetsResult.data,
   };
 }
 
-export async function createInvoice(
-  data: CreateInvoiceInput
+export async function createFinancialEntry(
+  data: CreateFinancialEntryInput
 ): Promise<{ success: true } | { error: string }> {
   const supabase = getSupabaseServerClient();
 
@@ -161,42 +140,27 @@ export async function createInvoice(
 
   await assertFinanceAuthorized(supabase, user.id);
 
-  const { error } = await supabase.from('invoices').insert({
-    description: data.description,
-    client: data.client,
-    amount: data.amount,
-    status: data.status,
-    due_date: data.dueDate ?? null,
-    created_by: user.id,
-  });
-
-  if (error) {
-    return { error: error.message };
+  const validTypes: string[] = [TRANSACTION_TYPE.receivable, TRANSACTION_TYPE.payable];
+  if (!validTypes.includes(data.transactionType)) {
+    return { error: 'Invalid transaction type.' };
+  }
+  if (!data.entityName.trim()) {
+    return { error: 'Entity name is required.' };
+  }
+  if (!Number.isFinite(data.amount) || data.amount <= 0) {
+    return { error: 'Amount must be greater than 0.' };
   }
 
-  revalidatePath('/');
-  return { success: true };
-}
-
-export async function createExpense(
-  data: CreateExpenseInput
-): Promise<{ success: true } | { error: string }> {
-  const supabase = getSupabaseServerClient();
-
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) {
-    throw new Error('Unauthorized');
-  }
-
-  await assertFinanceAuthorized(supabase, user.id);
-
-  const { error } = await supabase.from('expenses').insert({
-    item: data.item,
-    vendor: data.vendor,
+  // created_by is NOT set — public.financials has no such column (verified
+  // against the live schema). Adding it would fail the whole insert with
+  // PGRST204.
+  const { error } = await supabase.from('financials').insert({
+    transaction_type: data.transactionType,
+    entity_name: data.entityName.trim(),
+    category: data.category?.trim() || null,
     amount: data.amount,
     status: data.status,
-    expense_date: data.expenseDate ?? null,
-    created_by: user.id,
+    due_date: data.dueDate || null,
   });
 
   if (error) {

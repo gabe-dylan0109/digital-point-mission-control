@@ -31,6 +31,20 @@ interface CreateTaskInput {
   title: string;
   department: string;
   priority: string;
+  /**
+   * BUG FIX (due_date lifecycle): this field did not exist, so the New Task
+   * form's collected due date was not merely dropped at the call site — it
+   * was impossible to pass at all without a type error. public.tasks.due_date
+   * is a `date` column (verified live), so the expected wire format is
+   * 'YYYY-MM-DD', exactly what <input type="date"> produces.
+   */
+  dueDate?: string;
+  /**
+   * Real FK into public.profiles(id). Null/omitted means genuinely
+   * unassigned — the New Task form previously collected this and discarded
+   * it, exactly as it did with dueDate.
+   */
+  assigneeId?: string | null;
 }
 
 /**
@@ -54,6 +68,15 @@ export interface TaskRow {
   status: string;
   created_by: string;
   created_at: string;
+  /**
+   * BUG FIX (due_date lifecycle): omitting this from the row type was the
+   * READ-side half of the disappearing-date bug. fetchTasks() does
+   * `.select('*')`, so the column was always present in the raw response —
+   * it was this interface (and mapTaskRowToTask's hardcoded `undefined`)
+   * that discarded it before it could reach the UI.
+   */
+  due_date: string | null;
+  assignee_id: string | null;
 }
 
 /**
@@ -120,6 +143,13 @@ export async function createTask(
     department: data.department,
     priority: data.priority,
     created_by: user.id,
+    // Empty string coerced to null: Postgres rejects '' for a `date` column
+    // with 22007 (invalid input syntax), so an untouched date picker would
+    // otherwise fail the whole insert rather than simply leaving it unset.
+    due_date: data.dueDate || null,
+    // Empty string coerced to null for the same reason as due_date: '' is
+    // not a valid uuid and would fail the FK/type check outright.
+    assignee_id: data.assigneeId || null,
   });
 
   if (error) {
@@ -150,6 +180,41 @@ export async function updateTaskStatus(
   const { error } = await supabase
     .from('tasks')
     .update({ status: newStatus })
+    .eq('display_id', displayId);
+
+  if (error) {
+    return { error: error.message };
+  }
+
+  revalidatePath('/');
+  return { success: true };
+}
+
+/**
+ * Persists a reassignment. This action did not exist before: TaskPanel's
+ * assignee dropdown wrote only to local React state via onUpdate(), so a
+ * reassignment looked successful and then silently vanished on refresh —
+ * the same class of phantom-write bug as the dropped due_date.
+ *
+ * Matched on display_id (the human-readable id the UI is built around),
+ * consistent with updateTaskStatus. RLS on public.tasks remains the
+ * enforcement point for whether this caller may modify this row; the
+ * client-side tier checks in TaskPanel are UX, not security.
+ */
+export async function updateTaskAssignee(
+  displayId: string,
+  assigneeId: string | null
+): Promise<{ success: true } | { error: string }> {
+  const supabase = getSupabaseServerClient();
+
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) {
+    throw new Error('Unauthorized');
+  }
+
+  const { error } = await supabase
+    .from('tasks')
+    .update({ assignee_id: assigneeId || null })
     .eq('display_id', displayId);
 
   if (error) {

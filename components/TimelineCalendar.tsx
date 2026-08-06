@@ -155,7 +155,9 @@ export default function TimelineCalendar({ currentUser, tasks, setTasks, dark }:
                 <span className={`text-xs font-medium ${t.sub}`}>{cell.date}</span>
                 <div className="mt-1 space-y-1">
                   {dayTasks.map(tk => {
-                    const user = getUserById(tk.assigneeId);
+                    // Nullable assigneeId: an unassigned task simply has no
+                    // avatar to resolve, rather than resolving to a wrong one.
+                    const user = tk.assigneeId ? getUserById(tk.assigneeId) : undefined;
                     const isDragging = draggedTaskId === tk.id;
                     return (
                       <button

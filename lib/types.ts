@@ -79,7 +79,15 @@ export interface Task {
   title: string;
   status: TaskStatus;
   department: string;
-  assigneeId: string;
+  /**
+   * Nullable as of the assignee migration: public.tasks.assignee_id is a
+   * real, nullable FK to profiles(id), so "nobody is assigned" is now a
+   * representable state rather than being masked by the old created_by
+   * fallback. Kept required-but-nullable (not optional) so every
+   * construction site must state its intent explicitly — an omitted field
+   * would silently read as unassigned.
+   */
+  assigneeId: string | null;
   parentTaskId: string | null;
   dueDate?: string;
   description?: string;

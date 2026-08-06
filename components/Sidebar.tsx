@@ -27,11 +27,21 @@ const NAV_ITEMS: { id: ViewId; label: string; icon: React.ElementType; execOnly?
   { id: 'armory', label: 'The Armory', icon: Package },
   { id: 'timeline', label: 'Timeline / Calendar', icon: Calendar },
   { id: 'messages', label: 'Messages', icon: MessageSquare },
-  // Not execOnly — Tier 2 department heads see this too, per the Financial
-  // Ledger's stated Tier 1 + Tier 2 audience. Visibility gated below in the
-  // same Tier-3-exclusion check 'ops' already uses, not the execOnly flag
-  // (which would additionally hide it from Tier 2).
-  { id: 'finance', label: 'Financial Ledger', icon: DollarSign },
+  // execOnly — Tier 1 ONLY. This closes the "ghost door": the RLS policies
+  // on public.financials and public.project_budgets both gate on
+  // get_user_tier() = 1, so a Tier 2 user who could still see this nav item
+  // would open the ledger and be served empty arrays by the database —
+  // indistinguishable from "no data recorded yet", since RLS filters rows
+  // rather than returning an error. Hiding the entry makes the UI agree
+  // with what the database will actually authorise.
+  //
+  // Gated via execOnly (which resolves through isExecutive()/tierAsString())
+  // rather than a literal `currentUser.tier === 1`: User.tier is typed
+  // `number | string` in lib/types.ts — real profiles rows carry the integer
+  // 1, but legacy seed users carry the descriptive string
+  // 'Tier 1 — Executive', which a strict === 1 would silently reject.
+  // isExecutive() is this codebase's canonical check and handles both.
+  { id: 'finance', label: 'Financial Ledger', icon: DollarSign, execOnly: true },
   { id: 'vault', label: 'Executive Vault', icon: Lock, execOnly: true },
 ];
 

@@ -2,14 +2,13 @@
 
 import { useState, useEffect, useCallback, useMemo, type FormEvent } from 'react';
 import type { User } from '../lib/types';
-import { tierAsString } from '../lib/data';
+import { tierAsString, ghs } from '../lib/data';
 import {
   fetchFinancialOverview,
-  createInvoice,
-  createExpense,
+  createFinancialEntry,
+  TRANSACTION_TYPE,
   type FinancialOverview,
-  type InvoiceRow,
-  type ExpenseRow,
+  type FinancialRow,
 } from '../app/actions/finance.actions';
 import { Plus, X, BarChart3, PieChart, Loader2 } from 'lucide-react';
 
@@ -45,18 +44,10 @@ function StatusPill({ status }: { status: LedgerStatus }) {
   );
 }
 
-// Intl.NumberFormat('en-GH', { currency: 'GHS' }) renders as "GH₵" — the
-// Bank of Ghana's official cedi symbol — not a hand-rolled "$"-style
-// template, so plural/negative/grouping rules stay locale-correct.
-const GHS_FORMATTER = new Intl.NumberFormat('en-GH', {
-  style: 'currency',
-  currency: 'GHS',
-  maximumFractionDigits: 0,
-});
-
-function ghs(n: number): string {
-  return GHS_FORMATTER.format(n);
-}
+// Currency formatting is NOT defined locally any more — this file used to
+// carry its own Intl formatter (zero decimals) while lib/data.ts carried a
+// different one (bare `₵`), so the Ledger and the Executive Vault disagreed
+// on how to render the same amount. Both now use lib/data.ts's ghs().
 
 function formatDate(iso: string | null): string {
   if (!iso) return '—';
@@ -123,9 +114,22 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
   // stable across renders — otherwise every render hands the useMemo hooks
   // below a "new" array and defeats their memoization (react-hooks/
   // exhaustive-deps flags exactly this).
-  const invoices: InvoiceRow[] = useMemo(() => overview?.invoices ?? [], [overview]);
-  const expenses: ExpenseRow[] = useMemo(() => overview?.expenses ?? [], [overview]);
+  //
+  // public.invoices and public.expenses no longer exist; both are now rows
+  // in public.financials discriminated by transaction_type. The two derived
+  // arrays below preserve the existing Accounts Receivable / Accounts
+  // Payable sections exactly, with no layout change.
+  const allFinancials: FinancialRow[] = useMemo(() => overview?.financials ?? [], [overview]);
   const projectBudgets = useMemo(() => overview?.projectBudgets ?? [], [overview]);
+
+  const invoices = useMemo(
+    () => allFinancials.filter(f => f.transaction_type === TRANSACTION_TYPE.receivable),
+    [allFinancials]
+  );
+  const expenses = useMemo(
+    () => allFinancials.filter(f => f.transaction_type === TRANSACTION_TYPE.payable),
+    [allFinancials]
+  );
 
   // "Cash flow" = money that has actually moved, not what's merely
   // invoiced/billed — Pending and Overdue invoices are receivables, not yet
@@ -155,7 +159,7 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
       map.set(key, entry);
     });
     expenses.filter(e => e.status === 'Paid').forEach(e => {
-      const dateStr = e.expense_date ?? e.created_at;
+      const dateStr = e.due_date ?? e.created_at;
       const key = monthLabel(dateStr);
       const order = new Date(dateStr).getTime();
       const entry = map.get(key) ?? { revenue: 0, expenses: 0, order };
@@ -215,21 +219,27 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
 
     setSubmitting(true);
     try {
+      // Both branches now write to the single public.financials table,
+      // discriminated by transaction_type. The invoice/expense toggle in
+      // the modal is preserved exactly — it selects the type rather than
+      // choosing between two tables.
       const result =
         entryType === 'invoice'
-          ? await createInvoice({
-              description: invoiceForm.description.trim(),
-              client: invoiceForm.client.trim(),
+          ? await createFinancialEntry({
+              transactionType: TRANSACTION_TYPE.receivable,
+              category: invoiceForm.description.trim(),
+              entityName: invoiceForm.client.trim(),
               amount: amountValue,
               status: invoiceForm.status,
               dueDate: invoiceForm.dueDate || undefined,
             })
-          : await createExpense({
-              item: expenseForm.item.trim(),
-              vendor: expenseForm.vendor.trim(),
+          : await createFinancialEntry({
+              transactionType: TRANSACTION_TYPE.payable,
+              category: expenseForm.item.trim(),
+              entityName: expenseForm.vendor.trim(),
               amount: amountValue,
               status: expenseForm.status,
-              expenseDate: expenseForm.expenseDate || undefined,
+              dueDate: expenseForm.expenseDate || undefined,
             });
 
       if ('error' in result) {
@@ -239,7 +249,7 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
       }
 
       closeModal();
-      // createInvoice/createExpense call revalidatePath('/'), but this
+      // createFinancialEntry calls revalidatePath('/'), but this
       // component's data arrives via a direct client-side Server Action
       // call rather than a server-rendered prop, so route revalidation
       // alone won't refresh it — an explicit refetch is what actually
@@ -395,8 +405,8 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
                   {invoices.map(inv => (
                     <div key={inv.id} className={`grid grid-cols-[2fr_1fr_1fr] gap-3 items-center py-3 border-b last:border-0 ${rowBorder}`}>
                       <div className="min-w-0">
-                        <p className={`text-sm font-semibold truncate ${text}`}>{inv.description}</p>
-                        <p className={`text-xs truncate ${sub}`}>{inv.client} · Due {formatDate(inv.due_date)}</p>
+                        <p className={`text-sm font-semibold truncate ${text}`}>{inv.category || 'Uncategorised'}</p>
+                        <p className={`text-xs truncate ${sub}`}>{inv.entity_name} · Due {formatDate(inv.due_date)}</p>
                       </div>
                       <span className={`text-sm font-bold text-right ${text}`}>{ghs(Number(inv.amount))}</span>
                       <div className="flex justify-end">
@@ -421,8 +431,8 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
                   {expenses.map(exp => (
                     <div key={exp.id} className={`grid grid-cols-[2fr_1fr_1fr] gap-3 items-center py-3 border-b last:border-0 ${rowBorder}`}>
                       <div className="min-w-0">
-                        <p className={`text-sm font-semibold truncate ${text}`}>{exp.item}</p>
-                        <p className={`text-xs truncate ${sub}`}>{exp.vendor} · {formatDate(exp.expense_date)}</p>
+                        <p className={`text-sm font-semibold truncate ${text}`}>{exp.category || 'Uncategorised'}</p>
+                        <p className={`text-xs truncate ${sub}`}>{exp.entity_name} · {formatDate(exp.due_date)}</p>
                       </div>
                       <span className={`text-sm font-bold text-right ${text}`}>{ghs(Number(exp.amount))}</span>
                       <div className="flex justify-end">
@@ -443,8 +453,8 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
             ) : (
               <div className="space-y-5">
                 {projectBudgets.map((p, idx) => {
-                  const total = Number(p.total_budget);
-                  const spent = Number(p.amount_spent);
+                  const total = Number(p.allocated_amount);
+                  const spent = Number(p.spent_amount);
                   const pct = total > 0 ? Math.min(100, Math.round((spent / total) * 100)) : 0;
                   const colors = BUDGET_COLORS[idx % BUDGET_COLORS.length];
                   return (

@@ -4,13 +4,14 @@ import { useState, useMemo, useEffect } from 'react';
 import dynamic from 'next/dynamic';
 import type { Task, TaskStatus } from '../lib/types';
 import {
-  PROJECTS, GLOBAL_WAR_CHEST, CLIENT_DEALS, USERS, fmtDate, ghs, isExecutive, tierAsString,
-  INITIAL_COMPLIANCE_RECORDS, DEPARTMENT_LABELS, type AuditLogEntry, type ComplianceRecord, type ComplianceStatus,
+  PROJECTS, USERS, fmtDate, ghs, isExecutive,
+  DEPARTMENT_LABELS, type AuditLogEntry, type ComplianceRecord, type ComplianceStatus,
 } from '../lib/data';
 import TaskPanel from './TaskPanel';
 import type { User } from '../lib/types';
 import { mintTaskId } from '../utils/taskUtils';
 import { provisionOperator } from '../app/actions/admin.actions';
+import { fetchFinancialOverview, TRANSACTION_TYPE } from '../app/actions/finance.actions';
 
 // ExecutiveVault itself is a plain static import in app/page.tsx (unlike
 // MissionBoard's TopologyGraph, which is already lazy-loaded there) — a
@@ -148,31 +149,62 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
   const CLEARANCE_OPTIONS = ['Tier 1 — Executive', 'Tier 2 — Department Head', 'Tier 2 — Comms & PR', 'Tier 3 — Employee'];
   const VAULT_ACCESS_OPTIONS: VaultAccessStatus[] = ['GRANTED', 'DENIED'];
 
-  const initialClientDeals: ClientDealRecord[] = CLIENT_DEALS.map(deal => ({
-    id: deal.id,
-    client: deal.client,
-    deal: deal.deal,
-    lastContacted: deal.lastContacted,
-    nextAction: deal.nextAction,
-    stage: deal.stage as ClientStage,
-    ownerId: deal.ownerId,
-  }));
+  // Clean Slate: all three of these seeded from hardcoded mock arrays —
+  // CLIENT_DEALS (fabricated client pipeline), INITIAL_COMPLIANCE_RECORDS
+  // (fabricated GRA/SSNIT obligations with invented amounts), and a
+  // USERS-derived roster that listed nine fake operators with fake clearance
+  // levels on a Tier 1 access-control screen. All now start empty. Each
+  // table's "+ Add" affordance still works, so these remain live working
+  // surfaces — they just no longer ship pre-populated with fiction.
+  //
+  // None of the three has a backing table yet, so entries added here are
+  // session-local and will not survive a refresh. That is flagged in the
+  // empty-state copy rather than left for a user to discover.
+  const [complianceRecords, setComplianceRecords] = useState<ComplianceRecord[]>([]);
+  const [clientDeals, setClientDeals] = useState<ClientDealRecord[]>([]);
+  const [accessRecords, setAccessRecords] = useState<AccessRecord[]>([]);
 
-  const initialAccessRecords: AccessRecord[] = USERS.map(user => ({
-    id: user.id,
-    member: user.name,
-    role: user.role,
-    initials: user.initials,
-    // Normalized to the descriptive string form: AccessRecord.clearance is
-    // string (matches the CLEARANCE_OPTIONS dropdown below, which only has
-    // descriptive-string entries), but user.tier is now number | string.
-    clearance: tierAsString(user.tier),
-    vaultAccess: tierAsString(user.tier).includes('Tier 1') ? 'GRANTED' : 'DENIED',
-  }));
+  // ── Global War Chest — live, replacing the hardcoded GLOBAL_WAR_CHEST ──
+  // The former constant (a static 142,500 in lib/data.ts) displayed the same
+  // figure regardless of what the database actually held, which is exactly
+  // the class of number that masks an integration failure: it looks healthy
+  // whether the finance backend works or not. It now derives from
+  // public.financials and resolves to zero when there is nothing to sum.
+  const [warChest, setWarChest] = useState(0);
+  const [warChestError, setWarChestError] = useState<string | null>(null);
 
-  const [complianceRecords, setComplianceRecords] = useState<ComplianceRecord[]>(INITIAL_COMPLIANCE_RECORDS);
-  const [clientDeals, setClientDeals] = useState<ClientDealRecord[]>(initialClientDeals);
-  const [accessRecords, setAccessRecords] = useState<AccessRecord[]>(initialAccessRecords);
+  useEffect(() => {
+    let cancelled = false;
+    fetchFinancialOverview()
+      .then(result => {
+        if (cancelled) return;
+        if ('error' in result) {
+          // Fails to zero, not to a stale or invented figure.
+          setWarChestError(result.error);
+          setWarChest(0);
+          return;
+        }
+        setWarChestError(null);
+        // Realised cash only: settled receivables minus settled payables.
+        // Pending/Overdue rows are claims, not money that has moved, so
+        // counting them would overstate the balance.
+        const settled = result.financials.filter(f => f.status === 'Paid');
+        const inflow = settled
+          .filter(f => f.transaction_type === TRANSACTION_TYPE.receivable)
+          .reduce((sum, f) => sum + Number(f.amount), 0);
+        const outflow = settled
+          .filter(f => f.transaction_type === TRANSACTION_TYPE.payable)
+          .reduce((sum, f) => sum + Number(f.amount), 0);
+        setWarChest(inflow - outflow);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setWarChestError('Unable to load treasury data.');
+          setWarChest(0);
+        }
+      });
+    return () => { cancelled = true; };
+  }, []);
 
   // DP-DIR-009 — Provision New Operator form state. Local useState + a plain
   // onSubmit handler, matching every other form in this app (FinancialLedger,
@@ -275,7 +307,9 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
   };
 
   const filteredExecTasks = useMemo(() => {
-    let list = visibleExecTasks.filter(t => executiveUsers.includes(t.assigneeId));
+    // assigneeId is nullable now — an unassigned task has no executive owner
+    // by definition, so it is excluded rather than coerced.
+    let list = visibleExecTasks.filter(t => t.assigneeId !== null && executiveUsers.includes(t.assigneeId));
     if (execSearch.trim()) {
       const q = execSearch.toLowerCase();
       list = list.filter(tk => tk.title.toLowerCase().includes(q) || tk.id.toLowerCase().includes(q));
@@ -397,7 +431,10 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
         <div className="space-y-8">
           <div>
             <p className={`text-[10px] font-bold tracking-widest uppercase mb-2 ${t.sub}`}>Global War Chest (All-Time)</p>
-            <p className={`text-5xl font-mono font-bold tracking-tighter ${t.text}`}>{ghs(GLOBAL_WAR_CHEST)}</p>
+            <p className={`text-5xl font-mono font-bold tracking-tighter ${t.text}`}>{ghs(warChest)}</p>
+            {warChestError
+              ? <p className="mt-1 text-xs font-medium text-rose-400">{warChestError}</p>
+              : warChest === 0 && <p className={`mt-1 text-xs ${t.sub}`}>No settled transactions recorded.</p>}
           </div>
 
           <div className={`rounded-xl border p-6 grid grid-cols-1 md:grid-cols-2 gap-6 ${t.card}`}>
@@ -451,6 +488,11 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
           <div className={`grid grid-cols-[1.1fr_1fr_1fr_1fr_0.8fr_0.9fr] gap-4 px-6 py-3 text-[10px] font-bold tracking-widest uppercase ${t.sub} border-b ${t.row}`}>
             <span>Client</span><span>Deal</span><span>Last Contacted</span><span>Next Action</span><span>Stage</span><span>Owner</span>
           </div>
+          {clientDeals.length === 0 && (
+            <div className={`px-6 py-10 text-center text-sm ${t.sub}`}>
+              No active client deals. Session-local until a backing table exists.
+            </div>
+          )}
           {clientDeals.map(record => {
             const owner = USERS.find(u => u.id === record.ownerId);
             return (
@@ -533,6 +575,11 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
             <span>Amount</span>
             <span>Status</span>
           </div>
+          {complianceRecords.length === 0 && (
+            <div className={`px-6 py-10 text-center text-sm ${t.sub}`}>
+              No compliance records pending. Session-local until a backing table exists.
+            </div>
+          )}
           {complianceRecords.map(record => (
             <div key={record.id} className={`grid grid-cols-[2fr_1fr_1fr_1fr_1fr] gap-4 px-6 py-4 items-center border-b last:border-0 ${t.row}`}>
               <input
@@ -597,6 +644,11 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
           <div className={`grid grid-cols-[1fr_1fr_1.5fr_1fr] gap-4 px-6 py-3 text-[10px] font-bold tracking-widest uppercase ${t.sub} border-b ${t.row}`}>
             <span>Member</span><span>Role</span><span>Clearance</span><span>Vault Access</span>
           </div>
+          {accessRecords.length === 0 && (
+            <div className={`px-6 py-10 text-center text-sm ${t.sub}`}>
+              No operator access logs. Provision an operator below to populate this roster.
+            </div>
+          )}
           {accessRecords.map(record => {
             const user = USERS.find(u => u.id === record.id);
             const userColor = user?.color || 'bg-zinc-500';
