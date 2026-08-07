@@ -66,6 +66,12 @@ function Avatar({
   );
 }
 
+/**
+ * Avatar upload ceiling — 50 MiB. Must equal file_size_limit on the `avatars`
+ * bucket (migration 20260807210000_secure_armory_expand_avatars.sql).
+ */
+const AVATAR_MAX_BYTES = 52428800;
+
 function deriveInitials(name: string): string {
   const initials = name.trim().split(/\s+/).slice(0, 2).map(part => part[0]?.toUpperCase() ?? '').join('');
   return initials || '??';
@@ -144,8 +150,17 @@ export default function ProfileModal({ user, dark, onClose, onUpdate }: ProfileM
       setAvatarError('Please choose an image file.');
       return;
     }
-    if (file.size > 2 * 1024 * 1024) {
-      setAvatarError('Image must be 2MB or smaller.');
+    // 50 MB, matching file_size_limit on the `avatars` bucket as set by
+    // migration 20260807210000_secure_armory_expand_avatars.sql. Raised from
+    // 2 MB so headshots can be uploaded uncompressed at full resolution.
+    //
+    // This check exists for fast, readable feedback — it is NOT the
+    // enforcement point. The bucket re-checks server-side, so a client that
+    // bypassed this still cannot exceed the ceiling. The two values must be
+    // kept in step: a client cap ABOVE the bucket's would let a user wait out
+    // a long upload only to receive an opaque 413 at the end.
+    if (file.size > AVATAR_MAX_BYTES) {
+      setAvatarError('Image must be 50MB or smaller.');
       return;
     }
 

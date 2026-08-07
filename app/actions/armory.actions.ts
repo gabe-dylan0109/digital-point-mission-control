@@ -140,7 +140,59 @@ export async function fetchArmoryAssets(): Promise<ArmoryAsset[] | { error: stri
     .returns<ArmoryAssetRow[]>();
 
   if (error) return { error: error.message };
-  return data.map(mapRowToArmoryAsset);
+
+  const assets = data.map(mapRowToArmoryAsset);
+
+  // ── Signed-URL hydration ──────────────────────────────────────────────────
+  // armory_assets.url holds one of two things, and they must be told apart:
+  //   * an EXTERNAL link  ("https://figma.com/...") — passed through untouched
+  //   * an INTERNAL path  ("<uid>/1234-brief.pdf")  — signed, 1-hour expiry
+  //
+  // The http(s) prefix is the discriminator. Signing an external link would
+  // produce a signed URL for an object that does not exist; passing an
+  // internal path through unsigned would render a dead href against a private
+  // bucket. Note the check is on the ORIGINAL row value — signing happens
+  // once, here, immediately before the rows cross to the client.
+  // The storage path is captured alongside the asset rather than read back off
+  // asset.url, because asset.url is overwritten with the signed URL below —
+  // and it is typed `string | null`, so it cannot double as the non-null path.
+  const internal: { asset: ArmoryAsset; path: string }[] = [];
+  for (const asset of assets) {
+    const raw = asset.url;
+    if (typeof raw === 'string' && raw.length > 0 && !/^https?:\/\//i.test(raw)) {
+      internal.push({ asset, path: raw });
+    }
+  }
+
+  if (internal.length > 0) {
+    // Batch call rather than one createSignedUrl() per row: this is a list
+    // endpoint, and per-row signing would be a round trip per asset (N+1)
+    // every time the Armory is opened. Same native Storage API, same 1-hour
+    // expiry, one request.
+    const { data: signed, error: signError } = await supabase.storage
+      .from(ARMORY_BUCKET)
+      .createSignedUrls(internal.map(entry => entry.path), ARMORY_SIGNED_URL_TTL_SECONDS);
+
+    if (signError) return { error: `Could not sign asset URLs: ${signError.message}` };
+
+    const byPath = new Map<string, string>();
+    for (const entry of signed ?? []) {
+      // Each entry carries its own per-object error; a single unsignable
+      // object must not fail the whole listing.
+      if (entry.path && entry.signedUrl && !entry.error) {
+        byPath.set(entry.path, entry.signedUrl);
+      }
+    }
+
+    for (const { asset, path } of internal) {
+      // Unsignable (deleted object, revoked access) resolves to null, not to
+      // the raw path. The card renders href="#" for null and degrades
+      // honestly, whereas a bare path would render as a broken relative link.
+      asset.url = byPath.get(path) ?? null;
+    }
+  }
+
+  return assets;
 }
 
 // NOT exported. Every export from a 'use server' file becomes a
@@ -151,8 +203,11 @@ export async function fetchArmoryAssets(): Promise<ArmoryAsset[] | { error: stri
 /** Must match file_size_limit on the armory_assets bucket (25 MiB). */
 const ARMORY_MAX_FILE_BYTES = 26214400;
 
-/** Storage bucket holding Armory binaries. */
+/** Storage bucket holding Armory binaries. Private — see migration 20260807210000. */
 const ARMORY_BUCKET = 'armory_assets';
+
+/** Signed-URL lifetime, seconds. 1 hour, per the Zero-Trust doctrine. */
+const ARMORY_SIGNED_URL_TTL_SECONDS = 3600;
 
 /**
  * createArmoryAsset — accepts FormData so a binary file can cross the Server
@@ -231,11 +286,15 @@ export async function createArmoryAsset(
 
     if (uploadError) return { error: `Upload failed: ${uploadError.message}` };
 
-    const { data: publicUrlData } = supabase.storage
-      .from(ARMORY_BUCKET)
-      .getPublicUrl(uploaded.path);
-
-    url = publicUrlData.publicUrl;
+    // The raw STORAGE PATH is persisted, not a URL. The armory_assets bucket
+    // is private (migration 20260807210000), so getPublicUrl() would return a
+    // link the CDN refuses to serve — storing it would bake a permanently
+    // broken URL into the row. fetchArmoryAssets() mints a short-lived signed
+    // URL from this path on every read instead.
+    //
+    // A path is also the durable representation: signed URLs expire, so
+    // persisting one would rot after an hour. The path never does.
+    url = uploaded.path;
 
     // A hosted file is a link out of the app, so it carries the 'external'
     // icon unless the caller explicitly chose another. NOTE: the file's MIME
