@@ -1,8 +1,13 @@
 'use client';
 
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import type { User, DMThread, DMMessage, Task } from '../lib/types';
-import { makeThreadId, sendMessage, selectMessageableUsers, isExecutive, selectVisibleTasks } from '../lib/data';
+import { selectMessageableUsers, isExecutive, selectVisibleTasks } from '../lib/data';
+import { createBrowserClient } from '@supabase/ssr';
+import {
+  fetchThreads, sendDM, markThreadRead,
+  openOrCreateThread as openOrCreateThreadAction,
+} from '../app/actions/dm.actions';
 import { Search, Filter, Info, Plus, Smile, ArrowUp, MessageSquarePlus, X, Send, Check } from 'lucide-react';
 
 // ─── Display helpers ──────────────────────────────────────────────────────────
@@ -74,21 +79,44 @@ function AvatarOrImg({
 
 interface MessagesViewProps {
   user: User;
-  dmThreads: DMThread[];
-  setDmThreads: React.Dispatch<React.SetStateAction<DMThread[]>>;
+  // dmThreads / setDmThreads removed: threads are fetched from the database
+  // by this component and kept live over a WebSocket, so there is no longer
+  // any conversation state for the shell to own or hand down.
   dark: boolean;
   tasks: Task[];
 }
 
-export default function MessagesView({ user, dmThreads, setDmThreads, dark, tasks }: MessagesViewProps) {
-  // Derive the threads this user participates in, sorted by most-recent message.
-  const myThreads = dmThreads
-    .filter(t => t.participantIds.includes(user.id))
-    .sort((a, b) => {
-      const aLast = a.messages[a.messages.length - 1]?.createdAt ?? '';
-      const bLast = b.messages[b.messages.length - 1]?.createdAt ?? '';
-      return bLast.localeCompare(aLast);
-    });
+export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
+  // DB-backed. Threads arrive from fetchThreads() already scoped to this user
+  // by RLS and ordered by dm_threads.updated_at, so the previous
+  // client-side participant filter and last-message sort are gone — they were
+  // reimplementing in the browser what the database now guarantees.
+  const [dmThreads, setDmThreads] = useState<DMThread[]>([]);
+  const [threadsError, setThreadsError] = useState<string | null>(null);
+  const [isSending, setIsSending] = useState(false);
+  const myThreads = dmThreads;
+
+  const supabase = useMemo(
+    () => createBrowserClient(
+      process.env.NEXT_PUBLIC_SUPABASE_URL!,
+      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
+    ),
+    []
+  );
+
+  const loadThreads = useCallback(async () => {
+    const result = await fetchThreads();
+    if ('error' in result) {
+      setThreadsError(result.error);
+      return;
+    }
+    setThreadsError(null);
+    setDmThreads(result);
+  }, []);
+
+  useEffect(() => {
+    loadThreads();
+  }, [loadThreads]);
 
   const [activeThreadId, setActiveThreadId]   = useState<string | null>(null);
   const [inputText, setInputText]             = useState('');
@@ -157,33 +185,105 @@ export default function MessagesView({ user, dmThreads, setDmThreads, dark, task
 
   // ── Actions ──────────────────────────────────────────────────────────────
 
-  const openOrCreateThread = (target: User) => {
-    const tid = makeThreadId(user.id, target.id);
-    const exists = dmThreads.find(t => t.threadId === tid);
-    if (!exists) {
-      const newThread: DMThread = {
-        threadId: tid,
-        participantIds: [user.id, target.id].sort() as [string, string],
-        messages: [],
-        unread: 0,
-      };
-      setDmThreads(prev => [newThread, ...prev]);
+  // ── Realtime: live INSERTs on dm_messages ────────────────────────────
+  // Subscribed per active thread (the server-side `filter` keeps the socket
+  // from shipping traffic for conversations that aren't open). Realtime
+  // respects RLS, so a non-participant receives nothing at all rather than
+  // events they must discard client-side.
+  useEffect(() => {
+    if (!activeThreadId) return;
+
+    const channel = supabase
+      .channel(`dm-thread-${activeThreadId}`)
+      .on(
+        'postgres_changes',
+        {
+          event: 'INSERT',
+          schema: 'public',
+          table: 'dm_messages',
+          filter: `thread_id=eq.${activeThreadId}`,
+        },
+        payload => {
+          const row = payload.new as {
+            id: string; thread_id: string; sender_id: string; content: string; created_at: string;
+          };
+          // Mapped inline rather than via a shared helper: every export from
+          // a 'use server' file is a Server Action, so importing the mapper
+          // would cost a network round trip per received message.
+          const incoming: DMMessage = {
+            id: row.id,
+            threadId: row.thread_id,
+            authorId: row.sender_id,
+            body: row.content,
+            createdAt: row.created_at,
+          };
+
+          setDmThreads(prev => prev.map(t => {
+            if (t.threadId !== incoming.threadId) return t;
+            // De-duplicate by primary key. Postgres can deliver an event more
+            // than once (reconnects, overlapping subscriptions), and the
+            // sender receives their own INSERT too — appending blind would
+            // show doubled messages.
+            if (t.messages.some(m => m.id === incoming.id)) return t;
+            return {
+              ...t,
+              messages: [...t.messages, incoming],
+              // The open thread is being read right now, and an echo of the
+              // viewer's own message is never unread.
+              unread: incoming.authorId === user.id ? t.unread : t.unread,
+            };
+          }));
+        }
+      )
+      .subscribe();
+
+    // Tearing the channel down on thread change / unmount prevents a leaked
+    // socket per conversation opened.
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [supabase, activeThreadId, user.id]);
+
+  const openOrCreateThread = async (target: User) => {
+    setThreadsError(null);
+    // Thread identity is resolved by the database now. The old
+    // makeThreadId() derived it by sorting two ids into a string key, which
+    // cannot work against uuid primary keys.
+    const result = await openOrCreateThreadAction(target.id);
+    if ('error' in result) {
+      setThreadsError(result.error);
+      return;
     }
-    setActiveThreadId(tid);
+    await loadThreads();
+    setActiveThreadId(result.threadId);
     setIsComposing(false);
   };
 
-  const markRead = (threadId: string) => {
-    setDmThreads(prev =>
-      prev.map(t => t.threadId === threadId ? { ...t, unread: 0 } : t)
-    );
+  const markRead = async (threadId: string) => {
+    // Clear locally first so the badge responds instantly, then persist the
+    // read marker to dm_participants.last_read_at.
+    setDmThreads(prev => prev.map(t => t.threadId === threadId ? { ...t, unread: 0 } : t));
+    await markThreadRead(threadId);
   };
 
-  const handleSend = (e: React.FormEvent) => {
+  const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!inputText.trim() || !activeThreadId) return;
-    setDmThreads(prev => sendMessage(prev, user.id, activeThreadId, inputText.trim()));
+    const body = inputText.trim();
+    if (!body || !activeThreadId || isSending) return;
+
+    setIsSending(true);
+    setThreadsError(null);
+    // Input cleared optimistically — the sender's own message arrives back
+    // through the same Realtime INSERT event every other participant
+    // receives, so there is no separate local append to reconcile.
     setInputText('');
+    const result = await sendDM(activeThreadId, body);
+    if ('error' in result) {
+      setThreadsError(result.error);
+      // Restore the text so a failed send doesn't silently discard it.
+      setInputText(body);
+    }
+    setIsSending(false);
   };
 
   // ── Theme tokens ─────────────────────────────────────────────────────────
@@ -318,6 +418,11 @@ export default function MessagesView({ user, dmThreads, setDmThreads, dark, task
 
             {/* Thread rows */}
             <div className="flex-1 overflow-y-auto mt-1 pb-2">
+              {threadsError && (
+                <div className="text-rose-400 text-xs font-medium text-center mt-4 p-4">
+                  {threadsError}
+                </div>
+              )}
               {filteredThreads.length === 0 ? (
                 <div className="text-zinc-500 text-sm text-center mt-10 p-4">
                   {filter !== 'All' ? `No ${filter.toLowerCase()} conversations.` : 'Start a new conversation →'}

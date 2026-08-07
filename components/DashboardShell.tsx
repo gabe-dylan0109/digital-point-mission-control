@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import { createBrowserClient } from '@supabase/ssr';
-import type { User, Task, DMThread, ViewId } from '../lib/types';
+import type { User, Task, ViewId } from '../lib/types';
 import { isExecutive, type AuditLogEntry } from '../lib/data';
 import { fetchAuditLogs, logSystemAction } from '../app/actions/audit.actions';
 
@@ -57,7 +57,9 @@ export default function DashboardShell({ currentUser: initialUser, tasks: initia
   const [currentUser, setCurrentUser] = useState<User>(initialUser);
   const [currentView, setCurrentView] = useState<ViewId>('board');
   const [tasks, setTasks] = useState<Task[]>(initialTasks);
-  const [dmThreads, setDmThreads] = useState<DMThread[]>([]);
+  // dmThreads state removed entirely — MessagesView owns its own DB-backed,
+  // Realtime-subscribed conversation state. Holding a copy here would have
+  // meant two sources of truth racing the same WebSocket.
   // DB-backed mirror of public.audit_logs — populated only by
   // loadAuditLog(); entries are appended via the logSystemAction Server
   // Action, never pushed locally. This replaces a useState array that made
@@ -233,8 +235,6 @@ export default function DashboardShell({ currentUser: initialUser, tasks: initia
         {currentView === 'messages' && (
           <MessagesView
             user={currentUser}
-            dmThreads={dmThreads}
-            setDmThreads={setDmThreads}
             dark={dark}
             tasks={tasks}
           />

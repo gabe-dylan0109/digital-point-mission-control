@@ -149,6 +149,13 @@ export interface Project {
  * @property body      Message content (replaces legacy `text`).
  * @property createdAt ISO-8601 timestamp string.
  */
+/**
+ * Mirrors public.dm_messages. Field names stay authorId/body (rather than
+ * sender_id/content) because the mapping layer translates them once and the
+ * whole Messages UI already reads these names — renaming would be churn with
+ * no correctness gain. `threadId` is now a real uuid, not the old
+ * sorted-participant-pair string key.
+ */
 export interface DMMessage {
   id: string;
   threadId: string;
@@ -157,12 +164,27 @@ export interface DMMessage {
   createdAt: string;
 }
 
+/** One row of public.dm_participants. */
+export interface DMParticipant {
+  threadId: string;
+  userId: string;
+  joinedAt: string;
+  lastReadAt: string | null;
+}
+
 /** A bilateral DM thread between exactly two participants. */
 export interface DMThread {
-  threadId: string;                  // deterministic sorted-pair key
-  participantIds: [string, string];  // [smaller-id, larger-id]
+  /** public.dm_threads.id — a uuid. Was previously a sorted-pair string key. */
+  threadId: string;
+  /**
+   * Now a plain array rather than a 2-tuple: dm_participants imposes no
+   * two-person ceiling, so typing it as a pair would have been a fiction the
+   * schema does not enforce.
+   */
+  participantIds: string[];
   messages: DMMessage[];
-  unread: number;                    // unread count from the current viewer's perspective
+  /** Derived per-viewer from dm_participants.last_read_at — not a column. */
+  unread: number;
 }
 
 export type ArmoryIcon = 'pin' | 'key' | 'database' | 'external';
