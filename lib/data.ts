@@ -20,27 +20,20 @@ export const DEPARTMENT_LABELS: Record<Department, string> = {
 };
 
 
-export const AVATAR_MAP: Record<string, string> = {
-  'u-dylan': 'DY',
-  'u-duke': 'DK',
-  'u-rodney': 'RD',
-  'u-nadia': 'NA',
-  'u-kenneth': 'KN',
-  'u-kelvin': 'KV',
-};
+// AVATAR_MAP deleted with USERS — it was keyed by the same 'u-*' slugs, so it
+// could never resolve a real profile UUID. Initials are now derived from
+// profiles.full_name at the point of use.
 
-export const USERS: User[] = [
-  { id: 'u-dylan',   name: 'Dylan',   role: 'Executive Director',       initials: 'DY', department: 'Executive Ops', tier: 'Tier 1 — Executive', color: 'bg-indigo-500', email: 'dylan@digitalpoint.com',   emergencyContact: '+233 20 000 0001', profitShare: 20, avatarUrl: '/headshots/Dylan.png'   },
-  { id: 'u-duke',    name: 'Duke',    role: 'Executive Director',       initials: 'DK', department: 'Executive Ops', tier: 'Tier 1 — Executive', color: 'bg-blue-500',   email: 'duke@digitalpoint.com',    emergencyContact: '+233 20 000 0002', profitShare: 20, avatarUrl: '/headshots/Duke.png'    },
-  { id: 'u-rodney',  name: 'Rodney',  role: 'Lead Software Engineer',   initials: 'RD', department: 'Software',      tier: 'Tier 2 — Department Head', color: 'bg-cyan-400',   email: 'rodney@digitalpoint.com',  isDeptHead: true, emergencyContact: '+233 20 000 0003', profitShare: 10, avatarUrl: '/headshots/Rodney.png'  },
-  { id: 'u-nadia',   name: 'Nadia',   role: 'PR Lead',                  initials: 'NA', department: 'Comms & PR',   tier: 'Tier 2 — Department Head', color: 'bg-rose-400',   email: 'nadia@digitalpoint.com',   isDeptHead: true, emergencyContact: '+233 20 000 0006', profitShare: 10, avatarUrl: '/headshots/Nadia.jpeg'  },
-  { id: 'u-kenneth', name: 'Kenneth', role: 'Lead UI/UX Architect',     initials: 'KN', department: 'Design',        tier: 'Tier 2 — Department Head', color: 'bg-purple-400', email: 'kenneth@digitalpoint.com', emergencyContact: '+233 20 000 0004', profitShare: 10 },
-  { id: 'u-kelvin',  name: 'Kelvin',  role: 'Data Analytics',           initials: 'KV', department: 'Data',          tier: 'Tier 2 — Department Head', color: 'bg-emerald-400',email: 'kelvin@digitalpoint.com',  emergencyContact: '+233 20 000 0005', profitShare: 10 },
-  { id: 'u-kwame',   name: 'Kwame',   role: 'Frontend Developer',       initials: 'KW', department: 'Software',      tier: 'Tier 3 — Employee', color: 'bg-cyan-600',   email: 'kwame@digitalpoint.com',   emergencyContact: '+233 20 000 0007', avatarUrl: '/headshots/Kwame.png' },
-  { id: 'u-abena',   name: 'Abena',   role: 'Junior PR Specialist',     initials: 'AB', department: 'Comms & PR',   tier: 'Tier 3 — Employee', color: 'bg-rose-600',   email: 'abena@digitalpoint.com',   emergencyContact: '+233 20 000 0008' },
-  { id: 'u-kofi',    name: 'Kofi',    role: 'UI Designer',              initials: 'KF', department: 'Design',        tier: 'Tier 3 — Employee', color: 'bg-purple-600', email: 'kofi@digitalpoint.com',    emergencyContact: '+233 20 000 0009' },
-  { id: 'u-yeboa',   name: 'Yeboa',   role: 'Data Engineer',            initials: 'YB', department: 'Data',          tier: 'Tier 3 — Employee', color: 'bg-emerald-600',email: 'yeboa@digitalpoint.com',   emergencyContact: '+233 20 000 0010' },
-];
+// USERS (the ten-operator mock roster: Dylan, Duke, Rodney, Nadia, Kenneth,
+// Kelvin, Kwame, Abena, Kofi, Yeboa) DELETED for V1. Its ids were slugs
+// ('u-kwame'), not UUIDs, so every one of them was structurally incapable of
+// satisfying the uuid foreign keys on tasks.assignee_id, client_deals.owner_id
+// or audit_logs.mentioned_user_id — any write carrying one failed at the
+// database. public.profiles is now the only roster.
+//
+// Read it via fetchAssignableProfiles() (app/actions/task.actions.ts), which
+// enforces the same Tier 1 / department-scoped visibility rule the deleted
+// selectAssignableUsers() did, but server-side and against live rows.
 
 export const PROJECTS: Project[] = [
   { id: 'web-redesign', label: 'Corporate Website Redesign', tag: 'WEB' },
@@ -74,22 +67,19 @@ export const PROJECTS: Project[] = [
 // of mock data in this app. ExecutiveVault's Statutory Compliance table now
 // starts empty. The ComplianceRecord/ComplianceStatus types are retained.
 
-export const REVENUE_SHARES = [
-  { role: 'Corporate War Chest', share: 20 },
-  { role: 'Dylan — Executive Director', share: 20, userId: 'u-dylan' },
-  { role: 'Duke — Executive Director', share: 20, userId: 'u-duke' },
-  { role: 'Rodney — Lead Software Engineer', share: 10, userId: 'u-rodney' },
-  { role: 'Kenneth — Lead UI/UX Architect', share: 10, userId: 'u-kenneth' },
-  { role: 'Kelvin — Data Analytics', share: 10, userId: 'u-kelvin' },
-];
-
-export const GLOBAL_WAR_CHEST = 142500;
+// REVENUE_SHARES (hardcoded 20/20/20/10/10/10 profit-share split keyed to the
+// deleted 'u-*' roster) and GLOBAL_WAR_CHEST (a fabricated GH₵142,500) both
+// deleted. Nothing read them: the War Chest is derived from live financials,
+// and public.profiles has no profit_share column, so the Vault's allocation
+// column renders "—" rather than an invented percentage. Neither figure is
+// re-introduced here — a payout split is a financial commitment and must come
+// from the database, not a constant in the client bundle.
 
 export const DEPARTMENTS = ['Software', 'Design', 'Data', 'Comms & PR', 'Executive Ops', 'COMPANY-WIDE'];
 
-export function getUserById(id: string): User | undefined {
-  return USERS.find(u => u.id === id);
-}
+// getUserById() deleted alongside USERS — it was a pure lookup into that
+// array, so it returned undefined for every real profile UUID. Its one
+// caller (TimelineCalendar) now resolves assignees from live profiles.
 
 /**
  * Normalizes User.tier (transitionally number | string — see lib/types.ts)
@@ -318,20 +308,17 @@ export function searchVisibleTasks(visibleTasks: Task[], query: string): Task[] 
   );
 }
 
-/* RLS: WITH CHECK (is_tier1(auth.uid()) OR new.department = actor_department()) */
-export function selectAssignableUsers(currentUser: User | undefined, taskDepartment: string): User[] {
-  // Guard against guest access
-  if (!currentUser) return [];
-
-  // Tier 1 Rule: executives may reassign a task to any member of the roster.
-  if (isExecutive(currentUser)) return USERS;
-
-  // Tier 2 Rule: department-scoped roster only. Members outside the task's
-  // department are completely absent from the returned array — this is a
-  // hard exclusion, not a UI-level disabled state.
-  const taskDeptSlug = toDepartmentSlug(taskDepartment);
-  return USERS.filter(u => toDepartmentSlug(u.department) === taskDeptSlug);
-}
+/* RLS: WITH CHECK (is_tier1(auth.uid()) OR new.department = actor_department())
+ *
+ * selectAssignableUsers() deleted alongside USERS. Its authorization contract
+ * — Tier 1 gets the whole roster, everyone else gets a hard department-scoped
+ * exclusion (absent from the array, not merely disabled in the UI) — now lives
+ * in fetchAssignableProfiles() (app/actions/task.actions.ts), where it is
+ * enforced server-side against public.profiles rather than in the client
+ * bundle over a static array. Moving it there is a strengthening, not a
+ * relaxation: a client-side filter can be bypassed by anyone who can edit the
+ * request; a Server Action's cannot.
+ */
 
 /**
  * selectVisibleArmoryAssets() — Sprint 12, mirrors selectVisibleTasks()'s
@@ -421,7 +408,7 @@ export interface SOPDocument {
   department?: string;
   /** Minimum clearance required to view — Tier 1 is the MOST restrictive (executive-only), Tier 3 the least (visible to everyone). */
   clearanceTier: 'Tier 1' | 'Tier 2' | 'Tier 3';
-  author: string; // USERS id
+  author: string; // profiles.id (uuid)
   lastUpdated: string;
   /** Markdown-lite: blank-line paragraphs, "- " list items, ```fenced``` code blocks, **bold** inline. */
   content: string;

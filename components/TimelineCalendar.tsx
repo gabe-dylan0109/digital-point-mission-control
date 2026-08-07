@@ -1,9 +1,16 @@
 'use client';
 
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import type { Task, User } from '../lib/types';
-import { getUserById, selectVisibleTasks, tierAsString } from '../lib/data';
+import { selectVisibleTasks, tierAsString } from '../lib/data';
+import { fetchAssignableProfiles, type AssignableProfileRow } from '../app/actions/task.actions';
 import TaskPanel from './TaskPanel';
+
+/** Mirrors app/page.tsx — public.profiles stores full_name only. */
+function deriveInitials(name: string): string {
+  const initials = name.trim().split(/\s+/).slice(0, 2).map(part => part[0]?.toUpperCase() ?? '').join('');
+  return initials || '??';
+}
 
 interface TimelineCalendarProps {
   currentUser: User;
@@ -25,6 +32,29 @@ export default function TimelineCalendar({ currentUser, tasks, setTasks, dark }:
   const [draggedTaskId, setDraggedTaskId] = useState<string | null>(null);
   const [dragOverDate, setDragOverDate] = useState<string | null>(null);
   const [restrictionWarning, setRestrictionWarning] = useState<string | null>(null);
+
+  // Live roster, replacing the mock getUserById() lookup. assigneeId holds a
+  // public.profiles UUID, which the old static array could never match — so
+  // every calendar pill silently rendered without initials. Scoped by the
+  // Server Action's own tier rules, so a Tier 3 caller only ever resolves
+  // names they are already permitted to see.
+  const [profiles, setProfiles] = useState<AssignableProfileRow[]>([]);
+  useEffect(() => {
+    let cancelled = false;
+    fetchAssignableProfiles(currentUser.department)
+      .then(result => {
+        if (cancelled || 'error' in result) return;
+        setProfiles(result);
+      })
+      .catch(() => { /* pills simply render without initials */ });
+    return () => { cancelled = true; };
+  }, [currentUser.department]);
+
+  const initialsById = useMemo(() => {
+    const map = new Map<string, { initials: string; name: string }>();
+    for (const p of profiles) map.set(p.id, { initials: deriveInitials(p.full_name), name: p.full_name });
+    return map;
+  }, [profiles]);
 
   // Accountability Doctrine gate, checked at drop-time before any state
   // mutation: Tier 1 may reschedule any task. Tier 2 may reschedule their
@@ -157,7 +187,7 @@ export default function TimelineCalendar({ currentUser, tasks, setTasks, dark }:
                   {dayTasks.map(tk => {
                     // Nullable assigneeId: an unassigned task simply has no
                     // avatar to resolve, rather than resolving to a wrong one.
-                    const user = tk.assigneeId ? getUserById(tk.assigneeId) : undefined;
+                    const user = tk.assigneeId ? initialsById.get(tk.assigneeId) : undefined;
                     const isDragging = draggedTaskId === tk.id;
                     return (
                       <button

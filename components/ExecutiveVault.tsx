@@ -4,7 +4,7 @@ import { useState, useMemo, useEffect, useCallback } from 'react';
 import dynamic from 'next/dynamic';
 import type { Task, TaskStatus } from '../lib/types';
 import {
-  PROJECTS, USERS, fmtDate, ghs, isExecutive,
+  PROJECTS, fmtDate, ghs, isExecutive,
   DEPARTMENT_LABELS, type AuditLogEntry,
 } from '../lib/data';
 import TaskPanel from './TaskPanel';
@@ -51,6 +51,35 @@ import {
 const PROVISION_DEPARTMENTS = Object.values(DEPARTMENT_LABELS).filter(label => label !== DEPARTMENT_LABELS.unassigned);
 
 type VaultTab = 'treasury' | 'compliance' | 'clients' | 'access' | 'ops';
+
+/**
+ * Warm, muted avatar tints — Humanist Depth: soft and legible against both
+ * themes, deliberately avoiding harsh saturated primaries. Used wherever a
+ * person needs a colour and public.profiles has none to give.
+ */
+const AVATAR_TINTS = [
+  'bg-indigo-400/80',
+  'bg-teal-400/80',
+  'bg-amber-400/80',
+  'bg-rose-400/80',
+  'bg-violet-400/80',
+  'bg-emerald-400/80',
+] as const;
+
+/** Stable string -> index. Deterministic so a person's colour never changes. */
+function hashToIndex(value: string, buckets: number): number {
+  let hash = 0;
+  for (let i = 0; i < value.length; i += 1) {
+    hash = (hash * 31 + value.charCodeAt(i)) | 0;
+  }
+  return Math.abs(hash) % buckets;
+}
+
+/** Mirrors app/page.tsx — public.profiles stores full_name only. */
+function deriveInitials(name: string): string {
+  const initials = name.trim().split(/\s+/).slice(0, 2).map(part => part[0]?.toUpperCase() ?? '').join('');
+  return initials || '??';
+}
 
 const TABS: { id: VaultTab; label: string; icon: React.ElementType }[] = [
   { id: 'treasury', label: 'Treasury & Ledger', icon: Landmark },
@@ -696,15 +725,32 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
               <span className={`text-sm font-mono ${t.text}`}>{ghs(Math.round(revenue * 0.20))}</span>
               <span className={`inline-flex w-fit px-3 py-1 rounded border text-[10px] font-bold tracking-wider ${t.badge}`}>LOCKED</span>
             </div>
-            {/* Roster Users (Mapped Profit Shares) */}
-            {USERS.map((u) => (
-              <div key={u.id} className={`grid grid-cols-4 gap-4 px-6 py-4 items-center border-b last:border-0 ${t.row}`}>
-                <span className={`text-sm font-semibold ${t.text}`}>{u.name} — {u.role}</span>
-                <span className={`text-sm font-mono ${t.sub}`}>{u.profitShare || 0}%</span>
-                <span className={`text-sm font-mono ${t.text}`}>{ghs(Math.round(revenue * (u.profitShare || 0) / 100))}</span>
-                <span className={`inline-flex w-fit px-3 py-1 rounded border text-[10px] font-bold tracking-wider ${t.badge}`}>LOCKED</span>
+            {/* Roster — LIVE public.profiles.
+                Percentages and amounts render as "—", not 0% and GH₵0.00:
+                public.profiles has NO profit_share column (verified against
+                the live schema), so no per-person allocation exists to read.
+                The previous rows showed 20%/10% splits sourced entirely from
+                the mock USERS array — fabricated financial figures of exactly
+                the kind the hardcoded War Chest was removed for. Real people
+                are listed; invented splits are not. */}
+            {execProfiles.length === 0 && (
+              <div className={`px-6 py-8 text-center text-sm ${t.sub}`}>
+                No personnel records.
+              </div>
+            )}
+            {execProfiles.map((p) => (
+              <div key={p.id} className={`grid grid-cols-4 gap-4 px-6 py-4 items-center border-b last:border-0 ${t.row}`}>
+                <span className={`text-sm font-semibold ${t.text}`}>{p.full_name} — {p.department ?? 'Unassigned'}</span>
+                <span className={`text-sm font-mono ${t.sub}`}>—</span>
+                <span className={`text-sm font-mono ${t.sub}`}>—</span>
+                <span className={`inline-flex w-fit px-3 py-1 rounded border text-[10px] font-bold tracking-wider ${t.badge}`}>UNALLOCATED</span>
               </div>
             ))}
+            {execProfiles.length > 0 && (
+              <div className={`px-6 py-3 text-xs ${t.sub}`}>
+                Per-person profit-share allocations are not recorded in the database yet.
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -928,8 +974,13 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
             <div className="px-6 py-3 text-xs font-medium text-rose-400">{accessError}</div>
           )}
           {accessRecords.map(record => {
-            const user = USERS.find(u => u.id === record.id);
-            const userColor = user?.color || 'bg-zinc-500';
+            // public.profiles has no `color` column, so the avatar tint is
+            // DERIVED deterministically from the row id — the same person
+            // always gets the same colour across sessions and devices,
+            // without storing a preference or falling back to a flat grey
+            // for everyone. Palette is the warm, muted Humanist Depth set
+            // (no harsh primaries).
+            const userColor = AVATAR_TINTS[hashToIndex(record.id, AVATAR_TINTS.length)];
             return (
             <div key={record.id} className={`grid grid-cols-[1fr_1fr_1.5fr_1fr] gap-4 px-6 py-4 items-center border-b last:border-0 ${t.row}`}>
               <div className="flex items-center gap-3">
@@ -1107,7 +1158,15 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
                   </header>
                   <div className="grid gap-2">
                     {columnTasks.map(task => {
-                      const assignee = USERS.find(u => u.id === task.assigneeId);
+                      // Resolved against the live roster. The mock lookup
+                      // could never match a real assignee_id UUID, so this
+                      // always fell through to the empty-avatar branch.
+                      const assigneeProfile = task.assigneeId
+                        ? execProfiles.find(p => p.id === task.assigneeId)
+                        : undefined;
+                      const assignee = assigneeProfile
+                        ? { name: assigneeProfile.full_name, initials: deriveInitials(assigneeProfile.full_name) }
+                        : undefined;
                       const isDragging = draggedExecTaskId === task.id;
                       return (
                         <button

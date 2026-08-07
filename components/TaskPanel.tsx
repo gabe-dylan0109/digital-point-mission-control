@@ -7,7 +7,7 @@ import { fetchArmoryAssets } from '../app/actions/armory.actions';
 /** Canonical priority vocabulary — uppercase, matching the DB column. */
 const TASK_PRIORITIES: TaskPriority[] = ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'];
 import {
-  USERS, DEPARTMENT_LABELS, normalizeTask, isExecutive,
+  DEPARTMENT_LABELS, normalizeTask, isExecutive,
   resolveTaskAttachments, selectLinkedSOPs, SOP_DOCUMENTS, tierAsString, type AuditLogEntry,
 } from '../lib/data';
 import {
@@ -65,7 +65,9 @@ function escapeRegExp(value: string): string {
  * (rather than trusted from popover-selection state) so a mention that was
  * later deleted from the text never fires a notification.
  */
-function deriveMentionedUserIds(body: string, candidates: User[]): string[] {
+// Narrowed to the mention-candidate shape: candidates come from
+// public.profiles, which has no role/initials/tier columns.
+function deriveMentionedUserIds(body: string, candidates: { id: string; name: string }[]): string[] {
   const found: string[] = [];
   for (const user of candidates) {
     const pattern = new RegExp(`@${escapeRegExp(user.name)}\\b`);
@@ -123,18 +125,6 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
   // changed before commenting. The ONLY source for both the popover list
   // and what counts as a real mention on submit — never widened
   // client-side.
-  const assignableUsers = useMemo(
-    () => USERS.filter(u => u.department === draftTask.department && u.id !== currentUser.id),
-    [draftTask.department, currentUser.id]
-  );
-
-  const mentionCandidates = useMemo(() => {
-    if (mentionQuery === null) return [];
-    const q = mentionQuery.toLowerCase();
-    return assignableUsers.filter(u => u.name.toLowerCase().startsWith(q));
-  }, [assignableUsers, mentionQuery]);
-
-  const mentionOpen = mentionQuery !== null && mentionCandidates.length > 0;
 
   // ── Files tab — resolve attachmentIds by reference against ARMORY_ASSETS,
   // respecting the same silo rule as task visibility. Never throws on a
@@ -180,6 +170,35 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
   // also what the department-change remap logic below filters client-side.
   const [assignableProfiles, setAssignableProfiles] = useState<AssignableProfileRow[]>([]);
   const [profilesError, setProfilesError] = useState<string | null>(null);
+
+  // C-2 FIX: mention candidates now come from the SAME live
+  // `assignableProfiles` roster this panel already fetches from
+  // public.profiles, replacing lib/data.ts's mock USERS. Mock ids
+  // ('u-kwame') are not UUIDs, so any mention that reached the ledger wrote
+  // an invalid mentioned_user_id — a real FK into profiles(id). Guardrail #1
+  // and #2 both satisfied: every candidate id is a live profiles UUID, and
+  // it is that id which flows into the audit entry below.
+  //
+  // fetchAssignableProfiles already department-scopes server-side for
+  // non-executives; the explicit department filter is retained so a Tier 1
+  // caller (who receives the full roster by design) still mentions only
+  // within the task's own department — preserving the original strict
+  // department-silo rule for comments.
+  const assignableUsers = useMemo(
+    () => assignableProfiles
+      .filter(p => p.department === draftTask.department && p.id !== currentUser.id)
+      .map(p => ({ id: p.id, name: p.full_name })),
+    [assignableProfiles, draftTask.department, currentUser.id]
+  );
+
+  const mentionCandidates = useMemo(() => {
+    if (mentionQuery === null) return [];
+    const q = mentionQuery.toLowerCase();
+    return assignableUsers.filter(u => u.name.toLowerCase().startsWith(q));
+  }, [assignableUsers, mentionQuery]);
+
+  const mentionOpen = mentionQuery !== null && mentionCandidates.length > 0;
+
 
   // ── Subtasks (public.subtasks) — true DB-backed CRUD ──────────────────
   const [subtasks, setSubtasks] = useState<SubtaskRow[]>([]);
@@ -356,7 +375,7 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
     setMentionStartIndex(atIndex);
   };
 
-  const selectMention = (user: User) => {
+  const selectMention = (user: { id: string; name: string }) => {
     if (mentionStartIndex === null) return;
     const cursor = commentInputRef.current?.selectionStart ?? commentDraft.length;
     const before = commentDraft.slice(0, mentionStartIndex);
@@ -396,7 +415,8 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
     onUpdate(updatedTask);
 
     mentionedUserIds.forEach(uid => {
-      const mentionedUser = USERS.find(u => u.id === uid);
+      // Resolved from the same live pool that produced this id.
+      const mentionedUser = assignableUsers.find(u => u.id === uid);
       onAddAuditEntry?.({
         id: `log-mention-${Date.now()}-${uid}`,
         type: 'MENTION',
@@ -812,7 +832,13 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
                   <p className={`text-xs ${label}`}>No comments yet.</p>
                 ) : (
                   [...(draftTask.comments ?? [])].reverse().map(c => {
-                    const author = USERS.find(u => u.id === c.authorId);
+                    // Comments have no backing table yet and are authored
+                    // in-session by the viewer, so the viewer plus the live
+                    // roster is the complete resolution set. The mock USERS
+                    // lookup could never match a real profiles UUID.
+                    const author = c.authorId === currentUser.id
+                      ? { name: currentUser.name }
+                      : assignableUsers.find(u => u.id === c.authorId);
                     return (
                       <div key={c.id} className={`rounded-xl border p-3 ${dark ? 'border-zinc-800 bg-bgSurface' : 'border-zinc-400 bg-zinc-300'}`}>
                         <div className="flex items-center justify-between mb-1 gap-2">
@@ -858,7 +884,6 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
                       className={`flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs transition-colors duration-150 ${dark ? 'hover:bg-zinc-900 text-zinc-200' : 'hover:bg-zinc-300 text-zinc-800'}`}
                     >
                       <span className="font-semibold">{u.name}</span>
-                      <span className={`text-[10px] ${label}`}>{u.role}</span>
                     </button>
                   ))}
                 </div>
@@ -928,9 +953,10 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
                   </button>
                 </div>
                 <div className="flex flex-wrap items-center gap-2 mb-5">
-                  <span className={`rounded-full border px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide ${dark ? 'border-zinc-800' : 'border-zinc-400'} ${label}`}>
-                    Author: {USERS.find(u => u.id === previewSop.author)?.name ?? 'Unknown'}
-                  </span>
+                  {/* Author badge removed: SOP_DOCUMENTS is separate mock
+                      wiki content whose author ids are mock strings, so no
+                      live profile can ever match. Rendering "Unknown" for
+                      every SOP was a false attribution, not a fallback. */}
                   <span className={`rounded-full border px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide ${dark ? 'border-zinc-800' : 'border-zinc-400'} ${label}`}>
                     Updated: {previewSop.lastUpdated}
                   </span>

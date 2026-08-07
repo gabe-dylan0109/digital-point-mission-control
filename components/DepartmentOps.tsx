@@ -1,15 +1,14 @@
 'use client';
 
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import type { Task, TaskStatus, User } from '../lib/types';
 import {
-  USERS,
   isExecutive,
   selectVisibleTasks,
   deriveDepartmentMetrics,
   tierAsString,
 } from '../lib/data';
-import { createTask } from '../app/actions/task.actions';
+import { createTask, fetchAssignableProfiles, type AssignableProfileRow } from '../app/actions/task.actions';
 import {
   CircleDashed, Timer, Eye,
   AlertTriangle, TrendingUp, Layers, CalendarClock, Trash2,
@@ -17,7 +16,16 @@ import {
 
 // ─── Sub-components ───────────────────────────────────────────────────────────
 
-function Avatar({ user }: { user: User | undefined }) {
+/** Narrowed to what the avatar actually needs — public.profiles has no
+ *  role/color/tier columns, so requiring the full `User` here would force
+ *  fabricating fields just to satisfy the prop. */
+/** Mirrors app/page.tsx's derivation — profiles stores full_name only. */
+function deriveInitials(name: string): string {
+  const initials = name.trim().split(/\s+/).slice(0, 2).map(part => part[0]?.toUpperCase() ?? '').join('');
+  return initials || '??';
+}
+
+function Avatar({ user }: { user: { name: string; initials: string } | undefined }) {
   if (!user) {
     return <div className="h-6 w-6 shrink-0 rounded-full bg-zinc-800" />;
   }
@@ -116,6 +124,46 @@ export default function DepartmentOps({ currentUser, tasks, dark, onUpdateTask, 
   const [subTaskDueDate, setSubTaskDueDate]       = useState('');
   const [isDelegating, setIsDelegating]           = useState(false);
   const [subTaskError, setSubTaskError]           = useState<string | null>(null);
+
+  // C-1 FIX: live public.profiles roster. This dropdown previously listed
+  // lib/data.ts's mock USERS, whose ids ('u-kwame') are not UUIDs — every
+  // delegation therefore sent an invalid assignee_id to createTask and was
+  // rejected by the uuid/FK constraint. These ids are real profiles.id
+  // values, satisfying Guardrail #1.
+  const [profiles, setProfiles] = useState<AssignableProfileRow[]>([]);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchAssignableProfiles(activeDepartment)
+      .then(result => {
+        if (cancelled || 'error' in result) return;
+        setProfiles(result);
+      })
+      .catch(() => { /* dropdown stays empty; submit is guarded on a chosen id */ });
+    return () => { cancelled = true; };
+  }, [activeDepartment]);
+
+  /** Identity lookup for rendering assignee names on existing sub-tasks. */
+  const profileById = useMemo(
+    () => new Map(profiles.map(p => [p.id, p])),
+    [profiles]
+  );
+
+  /**
+   * Delegation candidates: Tier 3 staff in the active department, excluding
+   * the caller. The Tier 3 rule is preserved from the mock implementation —
+   * `tier` is now read from the live profiles row rather than parsed out of
+   * a descriptive mock string. Department scoping is applied server-side by
+   * fetchAssignableProfiles for non-executives; re-applied here so a Tier 1
+   * caller (who receives the full roster by design) still delegates only
+   * within the department they are viewing.
+   */
+  const delegationCandidates = useMemo(
+    () => profiles.filter(p =>
+      p.tier === 3 && p.department === activeDepartment && p.id !== currentUser.id
+    ),
+    [profiles, activeDepartment, currentUser.id]
+  );
 
   // ── L3 Silo — MUST go through selectVisibleTasks ──────────────────────────
   // selectVisibleTasks enforces Tier 2 users to only see their own dept tasks.
@@ -318,7 +366,14 @@ export default function DepartmentOps({ currentUser, tasks, dark, onUpdateTask, 
                       ) : (
                         <div className="divide-y divide-zinc-800/30">
                           {children.map(child => {
-                            const assignee = USERS.find(u => u.id === child.assigneeId);
+                            // W-1 FIX: resolved against live profiles. The
+                            // mock lookup could never match a real
+                            // assignee_id UUID, so this always rendered the
+                            // '—' fallback regardless of who was assigned.
+                            const assigneeProfile = child.assigneeId ? profileById.get(child.assigneeId) : undefined;
+                            const assignee = assigneeProfile
+                              ? { name: assigneeProfile.full_name, initials: deriveInitials(assigneeProfile.full_name) }
+                              : undefined;
                             return (
                               <div key={child.id} className="flex items-center justify-between py-2 text-xs group">
                                 <div className="flex items-center gap-2 min-w-0 flex-1 pr-4">
@@ -462,13 +517,16 @@ export default function DepartmentOps({ currentUser, tasks, dark, onUpdateTask, 
                             }`}
                           >
                             <option value="" disabled className="bg-zinc-900 text-white">Select Tier 3 Assignee…</option>
-                            {USERS.filter(u =>
-                              u.department === activeDepartment &&
-                              tierAsString(u.tier).includes('Tier 3') &&
-                              u.id !== currentUser.id
-                            ).map(u => (
-                              <option key={u.id} value={u.id} className="bg-zinc-900 text-white">
-                                {u.name} ({u.role})
+                            {delegationCandidates.length === 0 && (
+                              <option value="" disabled className="bg-zinc-900 text-white">
+                                No Tier 3 personnel in this department
+                              </option>
+                            )}
+                            {/* `role` is not a public.profiles column — the
+                                department is shown instead of fabricating one. */}
+                            {delegationCandidates.map(p => (
+                              <option key={p.id} value={p.id} className="bg-zinc-900 text-white">
+                                {p.full_name} ({p.department ?? 'Unassigned'})
                               </option>
                             ))}
                           </select>

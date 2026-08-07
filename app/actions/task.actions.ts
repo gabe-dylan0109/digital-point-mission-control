@@ -439,6 +439,13 @@ export interface AssignableProfileRow {
   id: string;
   full_name: string;
   department: string | null;
+  /**
+   * Needed by DepartmentOps' delegation dropdown, which restricts sub-task
+   * assignees to Tier 3 staff. Without it that rule could only have been
+   * preserved by filtering against the mock USERS roster — the exact defect
+   * this field exists to remove.
+   */
+  tier: number;
 }
 
 /**
@@ -472,7 +479,7 @@ export async function fetchAssignableProfiles(
 
   let query = supabase
     .from('profiles')
-    .select('id, full_name, department')
+    .select('id, full_name, department, tier')
     .order('full_name', { ascending: true });
 
   if (!isCallerExecutive) {
