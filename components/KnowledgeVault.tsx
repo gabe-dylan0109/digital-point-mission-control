@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { fetchArmoryDocuments, type ArmoryDocumentRow } from '../app/actions/armory.actions';
+import { DEPARTMENT_LABELS, toDepartmentSlug } from '../lib/data';
 import { Search, FileText, ShieldAlert, Loader2 } from 'lucide-react';
 
 interface KnowledgeVaultProps {
@@ -19,6 +20,25 @@ const TIER_BADGE: Record<number, string> = {
 
 function tierLabel(minimumTier: number): string {
   return `Tier ${minimumTier}`;
+}
+
+/**
+ * Presentation-only. armory_documents.department is normalized to canonical
+ * slugs by migration 20260807170000_normalize_armory_departments.sql, so the
+ * raw stored value is now 'executive-ops', not 'Executive Operations'.
+ * Grouping and filtering below still key off that raw slug — it is the stable
+ * identity — but nothing user-facing may render it directly.
+ *
+ * Falls back to the raw value rather than 'Unassigned' when a department is
+ * outside the union: a stray label is then visible in the UI as itself, which
+ * is how it gets noticed and fixed, instead of being silently absorbed into a
+ * bucket that looks deliberate.
+ */
+function deptLabel(department: string): string {
+  const slug = toDepartmentSlug(department);
+  return slug === 'unassigned' && department.trim() !== ''
+    ? department
+    : DEPARTMENT_LABELS[slug];
 }
 
 function formatUpdated(iso: string): string {
@@ -209,7 +229,7 @@ export default function KnowledgeVault({ dark }: KnowledgeVaultProps) {
                     : `${t.sub} ${t.row} ${t.rowHover}`
                 }`}
               >
-                {dept}
+                {dept === 'All' ? 'All' : deptLabel(dept)}
               </button>
             ))}
           </div>
@@ -230,7 +250,7 @@ export default function KnowledgeVault({ dark }: KnowledgeVaultProps) {
           ) : (
             Array.from(grouped.entries()).map(([department, docs]) => (
               <div key={department}>
-                <p className={`px-3 pt-3 pb-1 text-[10px] font-bold uppercase tracking-widest ${t.sub}`}>{department}</p>
+                <p className={`px-3 pt-3 pb-1 text-[10px] font-bold uppercase tracking-widest ${t.sub}`}>{deptLabel(department)}</p>
                 {docs.map(doc => (
                   <button
                     key={doc.id}

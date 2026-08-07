@@ -2,13 +2,25 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Task, TaskComment, TaskStatus, TaskPriority, User, ArmoryAsset } from '../lib/types';
-import { fetchArmoryAssets } from '../app/actions/armory.actions';
+import { fetchArmoryAssets, fetchArmoryDocuments, type ArmoryDocumentRow } from '../app/actions/armory.actions';
 
 /** Canonical priority vocabulary — uppercase, matching the DB column. */
 const TASK_PRIORITIES: TaskPriority[] = ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'];
+
+// Both mirror components/KnowledgeVault.tsx exactly, so the same document
+// renders identically whether it is opened from a task or from the Vault.
+// armory_documents stores clearance as an INTEGER (minimum_tier), not the
+// 'Tier N' string the deleted mock SOPDocument shape used.
+function tierLabel(minimumTier: number): string {
+  return `Tier ${minimumTier}`;
+}
+
+function formatUpdated(iso: string): string {
+  return new Date(iso).toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' });
+}
 import {
   DEPARTMENT_LABELS, normalizeTask, isExecutive,
-  resolveTaskAttachments, selectLinkedSOPs, SOP_DOCUMENTS, tierAsString, type AuditLogEntry,
+  resolveTaskAttachments, toDepartmentSlug, tierAsString, type AuditLogEntry,
 } from '../lib/data';
 import {
   fetchAssignableProfiles, updateTaskDetails,
@@ -151,13 +163,34 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
     [currentUser, draftTask, armoryAssets]
   );
 
-  // Linked SOPs — Knowledge Vault docs relevant to this task's department,
-  // already clearance-filtered by selectLinkedSOPs() (never surfaces a doc
-  // above the viewer's tier just because it matches the department).
-  const linkedSops = useMemo(
-    () => selectLinkedSOPs(currentUser, SOP_DOCUMENTS, draftTask.department),
-    [currentUser, draftTask.department]
-  );
+  // Linked SOPs — LIVE public.armory_documents, replacing the fabricated
+  // SOP_DOCUMENTS wiki array (W-2). Same source and same fetch the Knowledge
+  // Vault already reads, so a document opened from a task and the same
+  // document opened from the Vault are now genuinely the same record rather
+  // than two divergent texts.
+  const [armoryDocuments, setArmoryDocuments] = useState<ArmoryDocumentRow[]>([]);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchArmoryDocuments()
+      .then(result => {
+        if (cancelled || 'error' in result) return;
+        setArmoryDocuments(result);
+      })
+      .catch(() => { /* Linked SOPs degrades to the empty state; no throw */ });
+    return () => { cancelled = true; };
+  }, []);
+
+  // Department relevance only. Clearance is deliberately NOT re-filtered
+  // here: RLS on armory_documents (get_user_tier() <= minimum_tier) already
+  // excluded anything above the caller's clearance before it crossed the
+  // wire, exactly as KnowledgeVault.tsx documents. Re-applying a tier filter
+  // client-side against a possibly-stale currentUser.tier could only ever
+  // hide documents the database already cleared — it cannot add safety.
+  const linkedSops = useMemo(() => {
+    const slug = toDepartmentSlug(draftTask.department);
+    return armoryDocuments.filter(d => d.department && toDepartmentSlug(d.department) === slug);
+  }, [armoryDocuments, draftTask.department]);
   const [previewSopId, setPreviewSopId] = useState<string | null>(null);
   const previewSop = linkedSops.find(d => d.id === previewSopId) ?? null;
 
@@ -953,15 +986,18 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
                   </button>
                 </div>
                 <div className="flex flex-wrap items-center gap-2 mb-5">
-                  {/* Author badge removed: SOP_DOCUMENTS is separate mock
-                      wiki content whose author ids are mock strings, so no
-                      live profile can ever match. Rendering "Unknown" for
-                      every SOP was a false attribution, not a fallback. */}
+                  {/* No author badge: public.armory_documents has no author
+                      or created_by column (see the table's strict-schema
+                      spec), so there is nothing to attribute. Rendering
+                      "Unknown" would be a false attribution, not a fallback.
+                      Both badges below now read live columns — updated_at
+                      and minimum_tier — formatted the same way
+                      KnowledgeVault.tsx formats them. */}
                   <span className={`rounded-full border px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide ${dark ? 'border-zinc-800' : 'border-zinc-400'} ${label}`}>
-                    Updated: {previewSop.lastUpdated}
+                    Updated: {formatUpdated(previewSop.updated_at)}
                   </span>
                   <span className={`rounded-full border px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide ${dark ? 'border-zinc-800' : 'border-zinc-400'} ${label}`}>
-                    {previewSop.clearanceTier} Clearance
+                    {tierLabel(previewSop.minimum_tier)} Clearance
                   </span>
                 </div>
                 <SOPContent text={previewSop.content} dark={dark} />
