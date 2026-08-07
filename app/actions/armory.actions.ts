@@ -143,44 +143,126 @@ export async function fetchArmoryAssets(): Promise<ArmoryAsset[] | { error: stri
   return data.map(mapRowToArmoryAsset);
 }
 
-export interface CreateArmoryAssetInput {
-  title: string;
-  subtitle?: string;
-  icon?: string;
-  url?: string | null;
-  department?: string | null;
-}
+// NOT exported. Every export from a 'use server' file becomes a
+// network-callable Server Action, so Next.js rejects non-async exports
+// outright — a bare `export const` here fails the build. The client mirrors
+// this ceiling locally in components/Armory.tsx; both must match the bucket's
+// file_size_limit in 20260807190000_provision_armory_bucket.sql.
+/** Must match file_size_limit on the armory_assets bucket (25 MiB). */
+const ARMORY_MAX_FILE_BYTES = 26214400;
 
+/** Storage bucket holding Armory binaries. */
+const ARMORY_BUCKET = 'armory_assets';
+
+/**
+ * createArmoryAsset — accepts FormData so a binary file can cross the Server
+ * Action boundary. Next.js serializes File/Blob inside FormData natively; a
+ * plain object argument cannot carry one.
+ *
+ * FormData contract (every key optional except `title`):
+ *   title      string   required, the asset label
+ *   subtitle   string   free-text metadata
+ *   file       File     the binary to upload; omit for a link-only asset
+ *   url        string   used ONLY when no file is supplied
+ *   department string
+ *
+ * TWO MODES, deliberately both retained:
+ *   (a) file supplied  -> upload to Storage, store the public URL
+ *   (b) no file        -> store the typed `url` as-is
+ * Dropping mode (b) would remove the ability to register an asset that lives
+ * in Figma or Notion and was never a file we host.
+ */
 export async function createArmoryAsset(
-  input: CreateArmoryAssetInput
+  formData: FormData
 ): Promise<{ success: true } | { error: string }> {
   const supabase = getSupabaseServerClient();
 
+  // Layer 1: identity is resolved server-side from the session cookie, never
+  // from anything the client put in the payload.
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) {
     throw new Error('Unauthorized');
   }
 
-  const title = input.title.trim();
+  const title = (formData.get('title') as string | null)?.trim() ?? '';
   if (!title) return { error: 'Asset label is required.' };
 
-  const icon = input.icon ?? 'pin';
-  if (!VALID_ICONS.includes(icon as ArmoryIcon)) {
+  const subtitle = (formData.get('subtitle') as string | null)?.trim() ?? '';
+  const typedUrl = (formData.get('url') as string | null)?.trim() ?? '';
+  const department = (formData.get('department') as string | null)?.trim() || null;
+
+  const iconRaw = (formData.get('icon') as string | null)?.trim() || 'pin';
+  if (!VALID_ICONS.includes(iconRaw as ArmoryIcon)) {
     return { error: 'Invalid asset icon.' };
+  }
+  let icon = iconRaw;
+
+  // `instanceof File` rather than a truthiness check: an empty file input
+  // serializes to the STRING "" in FormData, which would otherwise pass a
+  // truthy test and be handed to .upload() as a non-Blob.
+  const fileEntry = formData.get('file');
+  const file = fileEntry instanceof File && fileEntry.size > 0 ? fileEntry : null;
+
+  let url: string | null = typedUrl || null;
+
+  if (file) {
+    // Checked here as well as by the bucket's file_size_limit so the operator
+    // gets a readable message immediately, rather than an opaque 413 after
+    // waiting for a large upload to finish streaming.
+    if (file.size > ARMORY_MAX_FILE_BYTES) {
+      return { error: 'File exceeds the 25 MB limit.' };
+    }
+
+    // Path is namespaced per user and made unique per upload. Uniqueness
+    // matters: a stable path plus upsert:true would let one operator
+    // overwrite another's asset by uploading a file of the same name.
+    // Original filename is sanitized — Storage keys are URL path segments,
+    // so spaces and separators in a name like "Q3 report/final.pdf" would
+    // otherwise create stray folders or an unreachable key.
+    const safeName = file.name
+      .replace(/[^a-zA-Z0-9._-]/g, '_')
+      .replace(/_{2,}/g, '_')
+      .slice(-120) || 'asset';
+    const path = `${user.id}/${Date.now()}-${safeName}`;
+
+    const { data: uploaded, error: uploadError } = await supabase.storage
+      .from(ARMORY_BUCKET)
+      .upload(path, file, { upsert: true, contentType: file.type || undefined });
+
+    if (uploadError) return { error: `Upload failed: ${uploadError.message}` };
+
+    const { data: publicUrlData } = supabase.storage
+      .from(ARMORY_BUCKET)
+      .getPublicUrl(uploaded.path);
+
+    url = publicUrlData.publicUrl;
+
+    // A hosted file is a link out of the app, so it carries the 'external'
+    // icon unless the caller explicitly chose another. NOTE: the file's MIME
+    // type is deliberately NOT persisted — public.armory_assets has no
+    // file_type column, and adding one is outside this task's "do not alter
+    // the schema" constraint. The extension remains visible in the stored URL.
+    if (iconRaw === 'pin') icon = 'external';
   }
 
   const { error } = await supabase.from('armory_assets').insert({
     title,
-    subtitle: input.subtitle?.trim() ?? '',
+    subtitle,
     icon,
     // Empty string coerced to null so an untouched optional field is stored
     // as a real absence rather than as an empty link/department, which
     // selectVisibleArmoryAssets() would treat differently.
-    url: input.url?.trim() || null,
-    department: input.department?.trim() || null,
+    url,
+    department,
   });
 
-  if (error) return { error: error.message };
+  if (error) {
+    // The binary is already in the bucket at this point. It is left in place
+    // rather than deleted: a failed row insert is recoverable by retrying,
+    // and deleting here would need a Tier 1 DELETE grant the uploader may not
+    // have — the cleanup would fail silently and mask the real error.
+    return { error: `Asset saved to storage but the record failed: ${error.message}` };
+  }
 
   revalidatePath('/');
   return { success: true };

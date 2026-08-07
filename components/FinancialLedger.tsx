@@ -456,30 +456,110 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
             </div>
           </div>
 
-          {/* ── Project Budgets ──────────────────────────────────────────── */}
-          <div className={`rounded-2xl border p-6 ${card}`}>
-            <h2 className={`text-lg font-bold mb-5 ${text}`}>Project Budgets</h2>
+          {/* ── Project Budgets ──────────────────────────────────────────────
+              Renders public.project_budgets verbatim via
+              fetchFinancialOverview().projectBudgets. Every figure below is a
+              live column or a value derived from one — nothing is seeded,
+              defaulted to a sample, or padded out when the table is empty. */}
+          <div className={`rounded-2xl border p-6 shadow-md ${card}`}>
+            <div className="flex items-baseline justify-between mb-5 gap-4">
+              <h2 className={`text-lg font-bold ${text}`}>Project Budgets</h2>
+              {projectBudgets.length > 0 && (
+                <span className={`text-xs font-medium ${sub}`}>
+                  {projectBudgets.length} {projectBudgets.length === 1 ? 'project' : 'projects'}
+                </span>
+              )}
+            </div>
+
             {projectBudgets.length === 0 ? (
-              <p className={`text-sm text-center py-8 ${sub}`}>No project budgets recorded yet.</p>
+              /* Honest empty state — the table genuinely has no rows. It says
+                 so plainly rather than rendering a zeroed placeholder row,
+                 which would read as a real project budgeted at nil. */
+              <div className={`rounded-xl border border-dashed py-10 px-6 text-center ${dark ? 'border-zinc-800' : 'border-zinc-300'}`}>
+                <p className={`text-sm font-medium ${sub}`}>No project budgets recorded yet.</p>
+                <p className={`mt-1 text-xs ${sub}`}>
+                  Allocations will appear here once they are added to the ledger.
+                </p>
+              </div>
             ) : (
-              <div className="space-y-5">
+              <div className="space-y-4">
                 {projectBudgets.map((p, idx) => {
-                  const total = Number(p.allocated_amount);
-                  const spent = Number(p.spent_amount);
-                  const pct = total > 0 ? Math.min(100, Math.round((spent / total) * 100)) : 0;
+                  // Postgres `numeric` arrives over PostgREST as a string, so
+                  // these are coerced rather than trusted as numbers. The
+                  // Number.isFinite guards mean a null/absent/garbage column
+                  // renders GH₵0.00 instead of "GH₵NaN" — a missing figure must
+                  // never surface to a director as a broken one.
+                  const rawTotal = Number(p.allocated_amount);
+                  const rawSpent = Number(p.spent_amount);
+                  const total = Number.isFinite(rawTotal) ? rawTotal : 0;
+                  const spent = Number.isFinite(rawSpent) ? rawSpent : 0;
+                  const remaining = total - spent;
+
+                  // Bar width is clamped to 0-100 for layout only; `pct` below
+                  // is reported unclamped so a 130%-spent project reads as 130%
+                  // rather than being silently flattened to a full bar.
+                  const pct = total > 0 ? Math.round((spent / total) * 100) : 0;
+                  const barPct = Math.max(0, Math.min(100, pct));
+                  const isOver = remaining < 0;
+                  const isTight = !isOver && total > 0 && pct >= 90;
                   const colors = BUDGET_COLORS[idx % BUDGET_COLORS.length];
+
                   return (
-                    <div key={p.id}>
-                      <div className="flex items-center justify-between mb-1.5">
-                        <span className={`text-sm font-semibold ${text}`}>{p.project_name}</span>
-                        <span className={`text-xs font-bold ${sub}`}>{ghs(spent)} / {ghs(total)} <span className={pct >= 90 ? 'text-rose-400' : ''}>({pct}%)</span></span>
+                    <div
+                      key={p.id}
+                      className={`rounded-xl border p-5 transition-colors ${dark ? 'border-zinc-800 bg-zinc-950/40' : 'border-zinc-200 bg-zinc-50/60'}`}
+                    >
+                      <div className="flex items-baseline justify-between gap-4 mb-4">
+                        <span className={`text-sm font-semibold tracking-tight ${text}`}>{p.project_name}</span>
+                        <span
+                          className={`shrink-0 rounded-full px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide ${
+                            isOver
+                              ? 'bg-rose-500/15 text-rose-400'
+                              : isTight
+                                ? 'bg-amber-500/15 text-amber-400'
+                                : `${dark ? 'bg-zinc-800/70' : 'bg-zinc-200/70'} ${sub}`
+                          }`}
+                        >
+                          {pct}% used
+                        </span>
                       </div>
-                      <div className={`w-full h-3 rounded-full overflow-hidden ${colors.track}`}>
+
+                      {/* Allocated / Spent / Remaining — the three live figures. */}
+                      <div className="grid grid-cols-3 gap-4 mb-4">
+                        <div>
+                          <p className={`text-[10px] font-semibold uppercase tracking-widest mb-1 ${sub}`}>Allocated</p>
+                          <p className={`text-sm font-mono font-semibold ${text}`}>{ghs(total)}</p>
+                        </div>
+                        <div>
+                          <p className={`text-[10px] font-semibold uppercase tracking-widest mb-1 ${sub}`}>Spent</p>
+                          <p className={`text-sm font-mono font-semibold ${text}`}>{ghs(spent)}</p>
+                        </div>
+                        <div>
+                          <p className={`text-[10px] font-semibold uppercase tracking-widest mb-1 ${sub}`}>
+                            {isOver ? 'Over by' : 'Remaining'}
+                          </p>
+                          {/* Over-budget shows the overspend as a positive
+                              magnitude under an "Over by" label, so the number
+                              is read correctly at a glance instead of relying
+                              on spotting a minus sign. */}
+                          <p className={`text-sm font-mono font-semibold ${isOver ? 'text-rose-400' : text}`}>
+                            {ghs(Math.abs(remaining))}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className={`w-full h-2.5 rounded-full overflow-hidden ${colors.track}`}>
                         <div
-                          className={`h-full rounded-full ${colors.bar} transition-all duration-500`}
-                          style={{ width: `${pct}%` }}
+                          className={`h-full rounded-full transition-all duration-500 ${isOver ? 'bg-rose-500' : colors.bar}`}
+                          style={{ width: `${barPct}%` }}
                         />
                       </div>
+
+                      {isOver && (
+                        <p className="mt-2 text-xs font-medium text-rose-400">
+                          Spending has exceeded the allocated budget.
+                        </p>
+                      )}
                     </div>
                   );
                 })}

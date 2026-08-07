@@ -2,7 +2,9 @@
 // and it has been removed. The interface itself still lives in lib/types.ts
 // (ExecutiveVault declares its own local ClientDealRecord for the editable
 // table rows), so nothing about the type is lost.
-import type { User, Task, TaskStatus, TaskPriority, Project, ArmoryAsset, Department, DMMessage, DMThread, AuditLogEntry } from './types';
+// `Project` no longer imported — PROJECTS was its only consumer here. The
+// type itself remains declared in ./types for whenever a projects table exists.
+import type { User, Task, TaskStatus, TaskPriority, ArmoryAsset, Department, DMMessage, DMThread, AuditLogEntry } from './types';
 
 /**
  * Closed department taxonomy (Sprint 1). Maps the canonical Department
@@ -35,10 +37,17 @@ export const DEPARTMENT_LABELS: Record<Department, string> = {
 // enforces the same Tier 1 / department-scoped visibility rule the deleted
 // selectAssignableUsers() did, but server-side and against live rows.
 
-export const PROJECTS: Project[] = [
-  { id: 'web-redesign', label: 'Corporate Website Redesign', tag: 'WEB' },
-  { id: 'gov-ai', label: 'Gov AI Tender', tag: 'GOV' },
-];
+// PROJECTS DELETED — two fabricated projects ("Corporate Website Redesign",
+// "Gov AI Tender") that no table backs. There is no `projects` table and
+// public.tasks has no project_id column, so mapTaskRowToTask() sets
+// projectId: undefined for every live task. Every filter comparing
+// `task.projectId === <a PROJECTS id>` was therefore false for all real data
+// — which is why MissionBoard's project filter was removed earlier, and why
+// ExecutiveVault's two project dropdowns were inert selectors over invented
+// names. All three consumers are now gone.
+//
+// The `Project` type in lib/types.ts is retained: it still correctly
+// describes the shape rows will take once a backing table exists.
 
 // ARMORY_ASSETS (mock seed: Figma library, brand guidelines, API env vars,
 // schema reference) removed — public.armory_assets is now the source of

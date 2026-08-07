@@ -4,7 +4,7 @@ import { useState, useMemo, useEffect, useCallback } from 'react';
 import dynamic from 'next/dynamic';
 import type { Task, TaskStatus } from '../lib/types';
 import {
-  PROJECTS, fmtDate, ghs, isExecutive,
+  fmtDate, ghs, isExecutive,
   DEPARTMENT_LABELS, type AuditLogEntry,
 } from '../lib/data';
 import TaskPanel from './TaskPanel';
@@ -36,7 +36,7 @@ import type { ClientDeal, ComplianceRecord, ComplianceStatus } from '../lib/type
 // three.js touches window/WebGL, which crashes during Next's server render.
 const ActivityMatrix = dynamic(() => import('./ActivityMatrix'), { ssr: false });
 import {
-  Lock, Landmark, Scale, Users, KeyRound, Briefcase, X, Plus, CircleDashed, Timer, Eye, CheckCircle2, Search, ChevronDown,
+  Lock, Landmark, Scale, Users, KeyRound, Briefcase, X, Plus, CircleDashed, Timer, Eye, CheckCircle2, Search,
   UserPlus, Loader2,
 } from 'lucide-react';
 
@@ -159,7 +159,8 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
     return () => cancelAnimationFrame(id);
   }, [tab]);
 
-  const [project, setProject] = useState(PROJECTS[1].id);
+  // `project` state removed with its dropdown — it was seeded from
+  // PROJECTS[1].id and read only by that select's own value prop.
   const [revenue, setRevenue] = useState(100000);
 
   type ClientStage = 'NEGOTIATION' | 'PENDING' | 'CLOSED';
@@ -361,7 +362,7 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
   // ('u-dylan' etc.), which can never match a live profiles UUID, and its
   // only consumer — the exec-board assignee filter — has been dropped for
   // exactly that reason.
-  const [execProject, setExecProject] = useState(PROJECTS[0].id);
+  // `execProject` state removed with the switcher above it — same reason.
   const [execSearch, setExecSearch] = useState('');
   const [selectedExecTask, setSelectedExecTask] = useState<Task | null>(null);
   const [showNewExecTask, setShowNewExecTask] = useState(false);
@@ -692,26 +693,25 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
               : warChest === 0 && <p className={`mt-1 text-xs ${t.sub}`}>No settled transactions recorded.</p>}
           </div>
 
-          <div className={`rounded-xl border p-6 grid grid-cols-1 md:grid-cols-2 gap-6 ${t.card}`}>
-            <div>
-              <label className={`block text-xs font-medium mb-1.5 ${t.sub}`}>Select Active Project</label>
-              <select
-                value={project}
-                onChange={e => setProject(e.target.value)}
-                className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none cursor-pointer ${t.input}`}
-              >
-                {PROJECTS.map(p => <option key={p.id} value={p.id}>{p.label}</option>)}
-              </select>
-            </div>
-            <div>
-              <label className={`block text-xs font-medium mb-1.5 ${t.sub}`}>Project Revenue (GH₵)</label>
-              <input
-                type="number"
-                value={revenue}
-                onChange={e => setRevenue(Number(e.target.value) || 0)}
-                className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none ${t.input}`}
-              />
-            </div>
+          {/* "Select Active Project" dropdown removed — PROJECTS was two
+              fabricated projects with no backing table, and the selection
+              filtered nothing (its state was read only by its own value
+              prop). Same cleanup standard MissionBoard applied. The grid
+              collapses to one column now that the revenue input is alone. */}
+          <div className={`rounded-xl border p-6 ${t.card}`}>
+            <label className={`block text-xs font-medium mb-1.5 ${t.sub}`}>Revenue to Model (GH₵)</label>
+            <input
+              type="number"
+              value={revenue}
+              onChange={e => setRevenue(Number(e.target.value) || 0)}
+              className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none ${t.input}`}
+            />
+            {/* Stated plainly: this figure drives the split below but is not
+                read from or written to the database, so it must not be
+                mistaken for recorded revenue. */}
+            <p className={`mt-2 text-xs ${t.sub}`}>
+              Manual projection for the distribution model below. Not stored, and not actual recorded revenue.
+            </p>
           </div>
 
           <div className={`rounded-xl border overflow-hidden ${t.card}`}>
@@ -1095,19 +1095,12 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
       {tab === 'ops' && (
         <div className={`flex-1 overflow-auto flex flex-col p-0 -mx-8 -my-8 px-8 py-8 ${t.bg}`}>
           {/* Header */}
-          <div className="flex items-center justify-between mb-6 gap-4">
-            <div className="relative">
-              <select
-                value={execProject}
-                onChange={e => setExecProject(e.target.value)}
-                className={`appearance-none rounded-full border pl-4 pr-10 py-2 text-sm font-medium outline-none cursor-pointer ${t.input}`}
-              >
-                {PROJECTS.map(p => (
-                  <option key={p.id} value={p.id}>{p.tag} {p.label}</option>
-                ))}
-              </select>
-              <ChevronDown size={14} className={`absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none ${t.sub}`} />
-            </div>
+          {/* Project switcher removed — it listed two fabricated projects and
+              scoped nothing (projectId is undefined on every live task, so
+              the filter it once drove was already deleted). Search is now the
+              only control here, so the header no longer needs
+              justify-between to separate two items. */}
+          <div className="flex items-center mb-6 gap-4">
             <div className="relative flex-1 max-w-xs">
               <Search size={16} className={`absolute left-3 top-1/2 -translate-y-1/2 ${t.sub}`} />
               <input

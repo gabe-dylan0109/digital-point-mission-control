@@ -20,21 +20,18 @@ const DEPT_COLORS: Record<string, string> = {
   'Comms & PR':    'bg-rose-400',
 };
 
-const STATUS_DOT: Record<string, string> = {
-  online:  'bg-green-500',
-  away:    'bg-amber-500',
-  offline: 'bg-zinc-500',
-};
-
-/** Stub presence map — replaced by real presence in Sprint 11. */
-const PRESENCE: Record<string, 'online' | 'away' | 'offline'> = {
-  'u-dylan':   'online',
-  'u-duke':    'away',
-  'u-rodney':  'online',
-  'u-nadia':   'online',
-  'u-kenneth': 'offline',
-  'u-kelvin':  'offline',
-};
+// PRESENCE and STATUS_DOT DELETED (audit finding W-1).
+//
+// PRESENCE was a static map keyed by mock slug ids ('u-dylan'). Participants
+// come from public.profiles, so every lookup was made with a real UUID, missed,
+// and fell through `?? 'offline'` — meaning the dot reported EVERY colleague as
+// offline permanently, including whoever was actively typing. That is worse
+// than no indicator: a wrong signal is read as a true one.
+//
+// No replacement dot is rendered. Presence needs a real source (Supabase
+// Realtime presence on a shared channel); until that exists, the honest UI is
+// the absence of a claim. STATUS_DOT went with it — its only purpose was
+// colouring these dots, so it was orphaned by the removal.
 
 function fmtTime(iso: string): string {
   try {
@@ -478,9 +475,9 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
                 onClick={() => openOrCreateThread(member)}
                 className={`flex items-center gap-4 px-5 py-3.5 cursor-pointer border-b ${t.borderL} ${t.bgHover} transition-colors`}
               >
-                <div className="relative shrink-0">
+                {/* No presence dot — see the W-1 note at the top of this file. */}
+                <div className="shrink-0">
                   <AvatarOrImg user={member} size="sm" />
-                  <div className={`absolute bottom-0 right-0 w-3 h-3 rounded-full border-2 ${dark ? 'border-bgPanel' : 'border-bgOffWhite'} ${STATUS_DOT[PRESENCE[member.id] ?? 'offline']}`} />
                 </div>
                 <div>
                   <div className={`font-semibold text-sm ${t.textH}`}>{member.name}</div>
@@ -557,7 +554,6 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
                   const lastMsg   = thread.messages[thread.messages.length - 1] as DMMessage | undefined;
                   const snippet   = lastMsg ? lastMsg.body : 'New Conversation';
                   const lastTime  = lastMsg ? fmtTime(lastMsg.createdAt) : '';
-                  const presence  = PRESENCE[partner.id] ?? 'offline';
 
                   return (
                     <div
@@ -571,10 +567,9 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
                         isActive ? t.bgChatActive : t.hoverChat
                       }`}
                     >
-                      {/* Avatar + presence dot */}
-                      <div className="relative shrink-0 mt-0.5">
+                      {/* Avatar only — no presence dot, see the W-1 note above. */}
+                      <div className="shrink-0 mt-0.5">
                         <AvatarOrImg user={partner} size="md" />
-                        <div className={`absolute bottom-0 right-0 w-3.5 h-3.5 rounded-full border-2 ${dark ? 'border-bgPanel' : 'border-bgOffWhite'} ${STATUS_DOT[presence]}`} />
                       </div>
 
                       {/* Name + snippet */}
@@ -650,9 +645,9 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
                   className="flex items-center gap-4 text-left hover:opacity-80 focus:outline-none transition-opacity"
                   aria-label="Toggle user card"
                 >
-                  <div className="relative shrink-0">
+                  {/* No presence dot — see the W-1 note at the top of this file. */}
+                  <div className="shrink-0">
                     <AvatarOrImg user={otherUser} size="sm" />
-                    <div className={`absolute bottom-0 right-0 w-3 h-3 rounded-full border-2 ${dark ? 'border-bgMessages' : 'border-white'} ${STATUS_DOT[PRESENCE[otherUser.id] ?? 'offline']}`} />
                   </div>
                   <div>
                     <p className={`font-semibold ${t.textH}`}>{otherUser.name}</p>

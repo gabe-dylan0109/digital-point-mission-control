@@ -5,8 +5,8 @@ import {
 } from '../app/actions/armory.actions';
 import type { ArmoryAsset } from '../lib/types';
 import type { User } from '../lib/types';
-import { Package, Pin, Key, Database, ExternalLink, X, BookOpen } from 'lucide-react';
-import { useState, useEffect, useCallback } from 'react';
+import { Package, Pin, Key, Database, ExternalLink, X, BookOpen, FileCheck2 } from 'lucide-react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import KnowledgeVault from './KnowledgeVault';
 
 interface ArmoryProps {
@@ -46,6 +46,38 @@ export default function Armory({ dark }: ArmoryProps) {
   const [showNewAsset, setShowNewAsset] = useState(false);
   const [assetLabel, setAssetLabel] = useState('');
   const [assetMetadata, setAssetMetadata] = useState('');
+  // Replaces the non-functional drag-and-drop zone. createArmoryAsset already
+  // accepts a `url` string and armory_assets already has the column — the
+  // form was simply never passing the key, so every asset created here was
+  // stored with url: null and its card rendered a dead href="#".
+  const [assetUrl, setAssetUrl] = useState('');
+
+  // ── Drag-and-drop upload state ────────────────────────────────────────────
+  // Mirrors ARMORY_MAX_FILE_BYTES in armory.actions.ts and file_size_limit on
+  // the bucket. Checked here purely for fast feedback; the server and the
+  // bucket both re-check, so this is convenience, never the enforcement point.
+  const MAX_FILE_BYTES = 26214400; // 25 MiB
+  const [assetFile, setAssetFile] = useState<File | null>(null);
+  const [isDragging, setIsDragging] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const acceptFile = (file: File | undefined) => {
+    if (!file) return;
+    if (file.size > MAX_FILE_BYTES) {
+      setAssetError('File exceeds the 25 MB limit.');
+      return;
+    }
+    setAssetError(null);
+    setAssetFile(file);
+  };
+
+  const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setIsDragging(false);
+    // Only the first file — armory_assets stores one url per row, so accepting
+    // a multi-file drop would silently discard all but one.
+    acceptFile(e.dataTransfer.files?.[0]);
+  };
 
   const loadAssets = useCallback(async () => {
     const result = await fetchArmoryAssets();
@@ -66,10 +98,19 @@ export default function Armory({ dark }: ArmoryProps) {
     if (!assetLabel.trim()) return;
     setAssetBusy(true);
     setAssetError(null);
-    const result = await createArmoryAsset({
-      title: assetLabel,
-      subtitle: assetMetadata,
-    });
+    // FormData, not a plain object: a File cannot cross the Server Action
+    // boundary inside a normal object, but Next.js serializes it natively
+    // inside FormData. Keys here must match what createArmoryAsset reads.
+    const payload = new FormData();
+    payload.set('title', assetLabel);
+    payload.set('subtitle', assetMetadata);
+    // Both modes stay open. With a file, the server uploads it and stores the
+    // resulting public URL; without one, the typed url is stored as-is, so an
+    // asset that lives in Figma or Notion can still be registered.
+    if (assetFile) payload.set('file', assetFile);
+    else payload.set('url', assetUrl);
+
+    const result = await createArmoryAsset(payload);
     if ('error' in result) {
       setAssetError(result.error);
     } else {
@@ -78,6 +119,8 @@ export default function Armory({ dark }: ArmoryProps) {
       setShowNewAsset(false);
       setAssetLabel('');
       setAssetMetadata('');
+      setAssetUrl('');
+      setAssetFile(null);
       await loadAssets();
     }
     setAssetBusy(false);
@@ -223,13 +266,88 @@ export default function Armory({ dark }: ArmoryProps) {
                 />
               </div>
 
-              <div className={`rounded-3xl border-dashed border-2 p-8 text-center ${dark ? 'border-zinc-700 bg-bgDropzone text-zinc-400' : 'border-zinc-300 bg-zinc-50 text-zinc-500'}`}>
-                <div className="mx-auto mb-3 h-10 w-10 rounded-full border border-zinc-500 grid place-items-center">
-                  <Package size={18} className={dark ? 'text-zinc-400' : 'text-zinc-500'} />
+              {/* Drag-and-drop upload — now genuinely wired: the drop handler
+                  captures a real File, it travels to the Server Action inside
+                  FormData, and lands in the armory_assets Storage bucket. The
+                  hidden <input type="file"> is the keyboard/click fallback, so
+                  the zone is not drag-only (drag-and-drop is inaccessible to
+                  keyboard users on its own). */}
+              <div>
+                <label className={`block text-xs font-semibold mb-2 ${t.sub}`}>File</label>
+                <div
+                  onDragOver={e => { e.preventDefault(); setIsDragging(true); }}
+                  onDragLeave={() => setIsDragging(false)}
+                  onDrop={handleDrop}
+                  onClick={() => fileInputRef.current?.click()}
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={e => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      fileInputRef.current?.click();
+                    }
+                  }}
+                  aria-label="Upload asset file"
+                  className={`rounded-3xl border-dashed border-2 p-8 text-center cursor-pointer transition-colors ${
+                    isDragging
+                      ? 'border-indigo-500 bg-indigo-500/10 text-indigo-400'
+                      : assetFile
+                        ? 'border-emerald-500/60 ' + (dark ? 'bg-emerald-500/5 text-zinc-300' : 'bg-emerald-50 text-zinc-600')
+                        : (dark ? 'border-zinc-700 bg-bgDropzone text-zinc-400' : 'border-zinc-300 bg-zinc-50 text-zinc-500')
+                  }`}
+                >
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    onChange={e => acceptFile(e.target.files?.[0])}
+                    disabled={assetBusy}
+                    className="hidden"
+                  />
+                  <div className="mx-auto mb-3 h-10 w-10 rounded-full border border-current grid place-items-center">
+                    {assetFile ? <FileCheck2 size={18} /> : <Package size={18} />}
+                  </div>
+                  {assetFile ? (
+                    <>
+                      <p className="font-semibold mb-1 text-sm break-all">{assetFile.name}</p>
+                      <p className="text-xs">{(assetFile.size / 1024 / 1024).toFixed(2)} MB — click to replace</p>
+                    </>
+                  ) : (
+                    <>
+                      <p className="font-semibold mb-1 text-sm">Drag &amp; drop a file here</p>
+                      <p className="text-xs">or click to browse — 25 MB maximum</p>
+                    </>
+                  )}
                 </div>
-                <p className="font-semibold mb-1 text-sm">Drag & drop files here</p>
-                <p className="text-xs">or click to browse</p>
+                {assetFile && (
+                  <button
+                    type="button"
+                    onClick={() => setAssetFile(null)}
+                    disabled={assetBusy}
+                    className={`mt-2 text-xs font-medium underline disabled:opacity-40 ${t.sub}`}
+                  >
+                    Remove file
+                  </button>
+                )}
               </div>
+
+              {/* URL is only meaningful without a file — with one, the stored
+                  url IS the uploaded object's public URL, so leaving this
+                  editable would imply a choice the server does not offer. */}
+              {!assetFile && (
+                <div>
+                  <label className={`block text-xs font-semibold mb-2 ${t.sub}`}>Asset URL</label>
+                  <input
+                    type="url"
+                    value={assetUrl}
+                    onChange={e => setAssetUrl(e.target.value)}
+                    placeholder="https://..."
+                    className={`w-full rounded-3xl border px-4 py-3 text-sm outline-none ${dark ? 'bg-bgPanel border-zinc-800 text-white' : 'bg-zinc-50 border-zinc-200 text-zinc-900'}`}
+                  />
+                  <p className={`mt-1.5 text-xs ${t.sub}`}>
+                    For assets hosted elsewhere. Optional — or drop a file above to host it here.
+                  </p>
+                </div>
+              )}
 
               <div>
                 <label className={`block text-xs font-semibold mb-2 ${t.sub}`}>Metadata</label>
@@ -247,7 +365,12 @@ export default function Armory({ dark }: ArmoryProps) {
                 disabled={assetBusy || !assetLabel.trim()}
                 className={`w-full rounded-3xl py-3 text-sm font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${dark ? 'bg-zinc-900 text-white hover:bg-zinc-800' : 'bg-zinc-100 text-black hover:bg-zinc-200'}`}
               >
-                {assetBusy ? 'Saving…' : 'Add Asset'}
+                {/* The two busy states are distinguished deliberately: a binary
+                    upload can take many seconds, and "Saving…" on a stalled
+                    25 MB transfer reads as a hang. */}
+                {assetBusy
+                  ? (assetFile ? 'Uploading to secure vault…' : 'Saving…')
+                  : 'Add Asset'}
               </button>
               {assetError && (
                 <p className="text-xs font-medium text-rose-400">{assetError}</p>
