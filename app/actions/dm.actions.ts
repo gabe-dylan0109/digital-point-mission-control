@@ -3,7 +3,7 @@
 import { createServerClient } from '@supabase/ssr';
 import { cookies } from 'next/headers';
 import { revalidatePath } from 'next/cache';
-import type { DMMessage, DMThread } from '../../lib/types';
+import type { DMMessage, DMThread, DMThreadParticipant, DMProfile } from '../../lib/types';
 
 // Not exported — a 'use server' file may only export async functions.
 function getSupabaseServerClient() {
@@ -87,10 +87,14 @@ export async function fetchThreads(): Promise<DMThread[] | { error: string }> {
   if (messagesResult.error) return { error: messagesResult.error.message };
   if (threadsResult.error) return { error: threadsResult.error.message };
 
-  const participantsByThread = new Map<string, string[]>();
+  // last_read_at is carried for EVERY participant, not just the caller.
+  // Previously only the caller's marker survived this mapping, which made
+  // read receipts unrenderable — the data existed in the row and was
+  // discarded here.
+  const participantsByThread = new Map<string, DMThreadParticipant[]>();
   for (const row of participantsResult.data) {
     const list = participantsByThread.get(row.thread_id) ?? [];
-    list.push(row.user_id);
+    list.push({ userId: row.user_id, lastReadAt: row.last_read_at });
     participantsByThread.set(row.thread_id, list);
   }
 
@@ -112,9 +116,12 @@ export async function fetchThreads(): Promise<DMThread[] | { error: string }> {
   return threadsResult.data.map(t => {
     const messages = messagesByThread.get(t.id) ?? [];
     const lastRead = lastReadByThread.get(t.id) ?? null;
+    const participants = participantsByThread.get(t.id) ?? [];
     return {
       threadId: t.id,
-      participantIds: participantsByThread.get(t.id) ?? [],
+      participants,
+      participantIds: participants.map(p => p.userId),
+      isGroup: participants.length > 2,
       messages,
       // Unread = inbound messages newer than this viewer's read marker. Own
       // messages never count. A null marker means nothing has been read yet.
@@ -247,6 +254,97 @@ export async function openOrCreateThread(
     .from('dm_participants')
     .insert({ thread_id: created.id, user_id: targetUserId });
   if (targetError) return { error: targetError.message };
+
+  revalidatePath('/');
+  return { threadId: created.id };
+}
+
+/**
+ * Every profile except the caller — the roster for starting conversations
+ * and for resolving participant identities.
+ *
+ * This replaces lib/data.ts's selectMessageableUsers(), which returned a
+ * hardcoded empty array after the mock roster was purged. The consequence was
+ * not cosmetic: MessagesView bails with `if (!partner) return null` when an
+ * identity cannot be resolved, so with an empty roster EVERY thread row
+ * rendered as nothing and the compose list was permanently blank.
+ */
+export async function fetchMessageableProfiles(): Promise<DMProfile[] | { error: string }> {
+  const supabase = getSupabaseServerClient();
+
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) {
+    throw new Error('Unauthorized');
+  }
+
+  const { data, error } = await supabase
+    .from('profiles')
+    .select('id, full_name, department, avatar_url')
+    .neq('id', user.id)
+    .order('full_name', { ascending: true })
+    .returns<{ id: string; full_name: string; department: string | null; avatar_url: string | null }[]>();
+
+  if (error) return { error: error.message };
+
+  return data.map(row => ({
+    id: row.id,
+    name: row.full_name || 'Unnamed',
+    // profiles has no initials column — derived, matching app/page.tsx.
+    initials: (row.full_name || '??').trim().split(/\s+/).slice(0, 2)
+      .map(part => part[0]?.toUpperCase() ?? '').join('') || '??',
+    department: row.department ?? 'Unassigned',
+    avatarUrl: row.avatar_url,
+  }));
+}
+
+/**
+ * Creates a group thread with the caller plus every supplied user id.
+ *
+ * Distinct from openOrCreateThread(), which resolves-or-reuses a 1:1
+ * conversation. Group threads are never deduplicated: two different groups
+ * may legitimately contain the same people, so "find an existing one" would
+ * be wrong here.
+ */
+export async function createGroupThread(
+  userIds: string[]
+): Promise<{ threadId: string } | { error: string }> {
+  const supabase = getSupabaseServerClient();
+
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) {
+    throw new Error('Unauthorized');
+  }
+
+  // De-duplicate and drop the caller if the UI included them — the caller is
+  // added unconditionally below, and a duplicate row would violate the
+  // (thread_id, user_id) composite primary key.
+  const members = Array.from(new Set(userIds.filter(id => id && id !== user.id)));
+  if (members.length < 2) {
+    return { error: 'Select at least two people for a group conversation.' };
+  }
+
+  const { data: created, error: createError } = await supabase
+    .from('dm_threads')
+    .insert({})
+    .select('id')
+    .single<{ id: string }>();
+
+  if (createError || !created) {
+    return { error: createError?.message ?? 'Failed to create group.' };
+  }
+
+  // Caller first: the participants INSERT policy admits `user_id = auth.uid()`
+  // on any thread, which bootstraps membership. Only then does
+  // is_thread_participant() become true, permitting the rest.
+  const { error: selfError } = await supabase
+    .from('dm_participants')
+    .insert({ thread_id: created.id, user_id: user.id });
+  if (selfError) return { error: selfError.message };
+
+  const { error: membersError } = await supabase
+    .from('dm_participants')
+    .insert(members.map(id => ({ thread_id: created.id, user_id: id })));
+  if (membersError) return { error: membersError.message };
 
   revalidatePath('/');
   return { threadId: created.id };

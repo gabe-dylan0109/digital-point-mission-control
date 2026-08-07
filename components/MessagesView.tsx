@@ -1,14 +1,14 @@
 'use client';
 
 import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
-import type { User, DMThread, DMMessage, Task } from '../lib/types';
-import { selectMessageableUsers, isExecutive, selectVisibleTasks } from '../lib/data';
+import type { User, DMThread, DMMessage, DMProfile, Task } from '../lib/types';
+import { isExecutive, selectVisibleTasks } from '../lib/data';
 import { createBrowserClient } from '@supabase/ssr';
 import {
-  fetchThreads, sendDM, markThreadRead,
+  fetchThreads, sendDM, markThreadRead, fetchMessageableProfiles, createGroupThread,
   openOrCreateThread as openOrCreateThreadAction,
 } from '../app/actions/dm.actions';
-import { Search, Filter, Info, Plus, Smile, ArrowUp, MessageSquarePlus, X, Send, Check } from 'lucide-react';
+import { Search, Filter, Info, Plus, Smile, ArrowUp, MessageSquarePlus, X, Send, Check, Users } from 'lucide-react';
 
 // ─── Display helpers ──────────────────────────────────────────────────────────
 
@@ -44,12 +44,20 @@ function fmtTime(iso: string): string {
   }
 }
 
-/** Renders a photo avatar when avatarUrl is present; falls back to dept-colour initials. */
+/**
+ * Renders a photo avatar when avatarUrl is present; falls back to
+ * dept-colour initials.
+ *
+ * Typed against the narrow DM identity shape rather than the full `User`:
+ * participants now come from public.profiles, which has no role/tier/color/
+ * email columns. Requiring `User` here would have forced fabricating those
+ * fields just to satisfy the prop.
+ */
 function AvatarOrImg({
   user,
   size = 'md',
 }: {
-  user: User;
+  user: { name: string; initials: string; department: string; avatarUrl?: string | null };
   size?: 'sm' | 'md' | 'lg';
 }) {
   const [imgError, setImgError] = useState(false);
@@ -96,6 +104,16 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
   const [isSending, setIsSending] = useState(false);
   const myThreads = dmThreads;
 
+  // Live identity roster — see fetchMessageableProfiles for why this cannot
+  // come from lib/data.ts any more.
+  const [profiles, setProfiles] = useState<DMProfile[]>([]);
+
+  // ── Group creation state ─────────────────────────────────────────────
+  const [showGroupModal, setShowGroupModal] = useState(false);
+  const [groupSelection, setGroupSelection] = useState<Set<string>>(new Set());
+  const [isCreatingGroup, setIsCreatingGroup] = useState(false);
+  const [groupError, setGroupError] = useState<string | null>(null);
+
   const supabase = useMemo(
     () => createBrowserClient(
       process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -117,6 +135,43 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
   useEffect(() => {
     loadThreads();
   }, [loadThreads]);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchMessageableProfiles()
+      .then(result => {
+        if (cancelled || 'error' in result) return;
+        setProfiles(result);
+      })
+      .catch(() => { /* identities stay unresolved; threads still render */ });
+    return () => { cancelled = true; };
+  }, []);
+
+  const handleCreateGroup = async () => {
+    setGroupError(null);
+    setIsCreatingGroup(true);
+    const result = await createGroupThread(Array.from(groupSelection));
+    setIsCreatingGroup(false);
+
+    if ('error' in result) {
+      setGroupError(result.error);
+      return;
+    }
+    // Cleared only on confirmed success, so a rejected group keeps the
+    // user's selections for another attempt.
+    setShowGroupModal(false);
+    setGroupSelection(new Set());
+    await loadThreads();
+    setActiveThreadId(result.threadId);
+  };
+
+  const toggleGroupMember = (id: string) => {
+    setGroupSelection(prev => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id); else next.add(id);
+      return next;
+    });
+  };
 
   const [activeThreadId, setActiveThreadId]   = useState<string | null>(null);
   const [inputText, setInputText]             = useState('');
@@ -161,13 +216,29 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [activeThreadId, dmThreads]);
 
+  // Advance the read marker whenever a message lands in the OPEN thread —
+  // not only on click. Without this, a message arriving over the WebSocket
+  // while the recipient is already looking at the conversation would stay
+  // "unread" forever, and the sender's receipt would never appear.
+  useEffect(() => {
+    if (!activeThreadId) return;
+    const thread = dmThreads.find(t => t.threadId === activeThreadId);
+    if (!thread || thread.messages.length === 0) return;
+    markThreadRead(activeThreadId).catch(() => { /* receipts are best-effort */ });
+  }, [activeThreadId, dmThreads]);
+
   // ── Derived state ────────────────────────────────────────────────────────
 
-  /** Live-or-empty roster (selectMessageableUsers no longer falls back to
-   *  mock USERS — see lib/data.ts). Reused below as the single source for
-   *  every participant-identity lookup in this file, rather than each
-   *  lookup independently referencing the mock array. */
-  const messageableUsers = selectMessageableUsers(user);
+  /** Live roster from public.profiles. Single source for every
+   *  participant-identity lookup in this file. */
+  const messageableUsers = profiles;
+
+  /** Fast id -> profile lookup, used by the group header and read receipts. */
+  const profileById = useMemo(
+    () => new Map(profiles.map(p => [p.id, p])),
+    [profiles]
+  );
+
 
   const filteredThreads = myThreads.filter(t => {
     if (filter === 'Unread')   return t.unread > 0;
@@ -182,6 +253,44 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
   const activeThread = myThreads.find(t => t.threadId === activeThreadId) ?? null;
   const otherUserId  = activeThread?.participantIds.find(id => id !== user.id) ?? null;
   const otherUser    = messageableUsers.find(u => u.id === otherUserId) ?? null;
+
+  /** Members of the active thread other than the viewer. */
+  const activeOthers = useMemo(
+    () => (activeThread?.participantIds ?? []).filter(id => id !== user.id),
+    [activeThread, user.id]
+  );
+
+  /** Comma-separated member names for a group thread header. */
+  const groupTitle = useMemo(
+    () => activeOthers.map(id => profileById.get(id)?.name ?? 'Unknown').join(', '),
+    [activeOthers, profileById]
+  );
+
+  /**
+   * Read receipt for the viewer's most recent message in the active thread.
+   *
+   * A participant counts as having read it when their last_read_at is at or
+   * after that message's createdAt. Returns null when there is nothing to
+   * report, so the UI renders nothing rather than an empty element.
+   */
+  const readReceipt = useMemo(() => {
+    if (!activeThread) return null;
+    const mine = [...activeThread.messages].reverse().find(m => m.authorId === user.id);
+    if (!mine) return null;
+
+    const readers = activeThread.participants
+      .filter(p => p.userId !== user.id && p.lastReadAt !== null && p.lastReadAt >= mine.createdAt)
+      .map(p => profileById.get(p.userId)?.name)
+      .filter((n): n is string => Boolean(n));
+
+    if (readers.length === 0) return null;
+    // Named for one or two readers; aggregated beyond that so a large group
+    // does not produce an unreadable wall of names.
+    const label = readers.length <= 2
+      ? `Read by ${readers.join(' and ')}`
+      : `Read by ${readers.length} people`;
+    return { label, messageId: mine.id };
+  }, [activeThread, user.id, profileById]);
 
   // ── Actions ──────────────────────────────────────────────────────────────
 
@@ -244,7 +353,7 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
     };
   }, [supabase, activeThreadId, user.id]);
 
-  const openOrCreateThread = async (target: User) => {
+  const openOrCreateThread = async (target: DMProfile) => {
     setThreadsError(null);
     // Thread identity is resolved by the database now. The old
     // makeThreadId() derived it by sorting two ids into a string key, which
@@ -334,14 +443,25 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
             </h1>
           </div>
           {!isComposing && (
-            <button
-              id="new-chat-btn"
-              onClick={() => setIsComposing(true)}
-              className={`p-2 border ${t.borderH} rounded-lg ${t.bgHover} transition-colors text-zinc-400 ${t.hoverTextH}`}
-              aria-label="New direct message"
-            >
-              <MessageSquarePlus size={17} />
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                onClick={() => { setGroupError(null); setShowGroupModal(true); }}
+                className={`p-2.5 rounded-xl shadow-md hover:shadow-lg ${dark ? 'bg-zinc-800/80 text-zinc-300 hover:bg-zinc-700/80' : 'bg-white text-zinc-600 hover:bg-zinc-50'} transition-all duration-200 ease-in-out`}
+                aria-label="Create group conversation"
+                title="New group"
+              >
+                <Users size={17} />
+              </button>
+              <button
+                id="new-chat-btn"
+                onClick={() => setIsComposing(true)}
+                className={`p-2.5 rounded-xl shadow-md hover:shadow-lg ${dark ? 'bg-zinc-800/80 text-zinc-300 hover:bg-zinc-700/80' : 'bg-white text-zinc-600 hover:bg-zinc-50'} transition-all duration-200 ease-in-out`}
+                aria-label="New direct message"
+                title="New message"
+              >
+                <MessageSquarePlus size={17} />
+              </button>
+            </div>
           )}
         </div>
 
@@ -364,7 +484,7 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
                 </div>
                 <div>
                   <div className={`font-semibold text-sm ${t.textH}`}>{member.name}</div>
-                  <div className="text-[11px] text-zinc-500">{member.role} · {member.department}</div>
+                  <div className="text-[11px] text-zinc-500">{member.department}</div>
                 </div>
               </div>
             ))}
@@ -496,6 +616,35 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
             <div className={`h-[76px] px-6 border-b flex items-center justify-between shrink-0 ${t.threadHeader}`}>
               {/* Profile Click Wrapper */}
               <div className="relative">
+                {activeThread.isGroup ? (
+                  /* Group header: stacked avatars + comma-separated member
+                     names. No identity popover — it describes one person, and
+                     a group has no single subject. */
+                  <div className="flex items-center gap-4">
+                    <div className="flex -space-x-3 shrink-0">
+                      {activeOthers.slice(0, 3).map(id => {
+                        const p = profileById.get(id);
+                        if (!p) return null;
+                        return (
+                          <div key={id} className={`rounded-full ring-2 ${dark ? 'ring-bgMessages' : 'ring-white'}`}>
+                            <AvatarOrImg user={p} size="sm" />
+                          </div>
+                        );
+                      })}
+                      {activeOthers.length > 3 && (
+                        <div className={`w-10 h-10 rounded-full ring-2 flex items-center justify-center text-xs font-semibold ${dark ? 'ring-bgMessages bg-zinc-700 text-zinc-200' : 'ring-white bg-zinc-200 text-zinc-700'}`}>
+                          +{activeOthers.length - 3}
+                        </div>
+                      )}
+                    </div>
+                    <div className="min-w-0">
+                      <p className={`font-semibold truncate ${t.textH}`}>{groupTitle || 'Group conversation'}</p>
+                      <p className="text-sm text-zinc-500 leading-relaxed">
+                        {activeThread.participantIds.length} members
+                      </p>
+                    </div>
+                  </div>
+                ) : (
                 <button
                   onClick={() => setShowIdentityPopover(p => !p)}
                   className="flex items-center gap-4 text-left hover:opacity-80 focus:outline-none transition-opacity"
@@ -507,9 +656,10 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
                   </div>
                   <div>
                     <p className={`font-semibold ${t.textH}`}>{otherUser.name}</p>
-                    <p className="text-xs text-zinc-500">{otherUser.role} · {otherUser.department}</p>
+                    <p className="text-xs text-zinc-500">{otherUser.department}</p>
                   </div>
                 </button>
+                )}
 
                 {/* Identity Popover — Premium Minimalist Design */}
                 {showIdentityPopover && (
@@ -521,7 +671,7 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
                         {otherUser.name}
                       </div>
                       <div className="text-xs text-zinc-500 font-medium">
-                        {otherUser.role}
+                        {otherUser.department}
                       </div>
                       
                       {/* Sleek, solid 6px circular dot indicator; strictly no background pills */}
@@ -530,10 +680,12 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
                         <span>{otherUser.department} Department</span>
                       </div>
 
-                      <hr className={`my-3.5 ${dark ? 'border-zinc-800/80' : 'border-zinc-200'}`} />
-
-                      <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-500">System Email</div>
-                      <div className={`text-xs ${t.textH} truncate mt-1`}>{otherUser.email}</div>
+                      {/* "System Email" removed rather than left showing a
+                          blank value: email lives on auth.users, not
+                          public.profiles, so it is genuinely not available to
+                          this component. Rendering an empty field would imply
+                          the address is missing rather than simply not
+                          exposed here. */}
                     </div>
                   </div>
                 )}
@@ -582,6 +734,15 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
                   </div>
                 );
               })}
+              {/* Read receipt — sits under the viewer's most recent message.
+                  Subdued on purpose: it is reassurance, not content. */}
+              {readReceipt && (
+                <div className="flex justify-end pr-1">
+                  <span className="text-sm text-zinc-500 leading-relaxed">
+                    {readReceipt.label}
+                  </span>
+                </div>
+              )}
               <div ref={bottomRef} />
             </div>
 
@@ -835,6 +996,96 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
           >
             + New Chat
           </button>
+        </div>
+      )}
+
+      {/* ── Create Group modal ─────────────────────────────────────────────
+          Humanist Depth: rounded-2xl panel, soft layered shadow, generous
+          padding and relaxed line-height. Multi-select captures an array of
+          profile ids, which createGroupThread turns into one thread plus a
+          dm_participants row per member. */}
+      {showGroupModal && (
+        <div
+          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setShowGroupModal(false)}
+        >
+          <div
+            onClick={e => e.stopPropagation()}
+            className={`w-full max-w-md rounded-2xl shadow-2xl overflow-hidden transition-all duration-200 ease-in-out ${dark ? 'bg-zinc-900' : 'bg-white'}`}
+          >
+            <div className="p-6 pb-4">
+              <div className="flex items-start justify-between gap-4">
+                <div>
+                  <h2 className={`text-lg font-semibold tracking-tight ${t.textH}`}>New group conversation</h2>
+                  <p className="text-sm text-zinc-500 leading-relaxed mt-1">
+                    Choose at least two people to start a group.
+                  </p>
+                </div>
+                <button
+                  onClick={() => setShowGroupModal(false)}
+                  aria-label="Close"
+                  className={`p-2 rounded-xl transition-colors duration-200 ${dark ? 'text-zinc-500 hover:bg-zinc-800 hover:text-zinc-300' : 'text-zinc-400 hover:bg-zinc-100 hover:text-zinc-600'}`}
+                >
+                  <X size={18} />
+                </button>
+              </div>
+            </div>
+
+            <div className="max-h-[320px] overflow-y-auto px-3 pb-2 space-y-1">
+              {profiles.length === 0 && (
+                <p className="text-sm text-zinc-500 leading-relaxed text-center py-8">
+                  No other personnel available yet.
+                </p>
+              )}
+              {profiles.map(p => {
+                const selected = groupSelection.has(p.id);
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => toggleGroupMember(p.id)}
+                    className={`w-full flex items-center gap-4 p-3 rounded-xl text-left transition-all duration-200 ease-in-out ${
+                      selected
+                        ? (dark ? 'bg-indigo-500/15 shadow-sm' : 'bg-indigo-50 shadow-sm')
+                        : (dark ? 'hover:bg-zinc-800/70' : 'hover:bg-zinc-50')
+                    }`}
+                  >
+                    <AvatarOrImg user={p} size="sm" />
+                    <div className="flex-1 min-w-0">
+                      <p className={`font-medium truncate ${t.textH}`}>{p.name}</p>
+                      <p className="text-sm text-zinc-500 leading-relaxed truncate">{p.department}</p>
+                    </div>
+                    <div
+                      className={`w-6 h-6 rounded-full flex items-center justify-center shrink-0 transition-all duration-200 ${
+                        selected ? 'bg-indigo-500 text-white shadow-sm' : (dark ? 'bg-zinc-800' : 'bg-zinc-200')
+                      }`}
+                    >
+                      {selected && <Check size={14} />}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className={`p-6 pt-4 ${dark ? 'bg-zinc-900' : 'bg-white'}`}>
+              {groupError && (
+                <p className="text-sm text-rose-400 leading-relaxed mb-3">{groupError}</p>
+              )}
+              <div className="flex items-center justify-between gap-4">
+                <span className="text-sm text-zinc-500 leading-relaxed">
+                  {groupSelection.size} selected
+                </span>
+                <button
+                  type="button"
+                  onClick={handleCreateGroup}
+                  disabled={isCreatingGroup || groupSelection.size < 2}
+                  className="rounded-xl bg-indigo-600 text-white px-5 py-3 text-sm font-semibold shadow-md hover:shadow-lg hover:bg-indigo-500 transition-all duration-200 ease-in-out disabled:opacity-40 disabled:cursor-not-allowed disabled:shadow-none"
+                >
+                  {isCreatingGroup ? 'Creating…' : 'Create group'}
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
       )}
     </div>

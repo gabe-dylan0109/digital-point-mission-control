@@ -172,6 +172,31 @@ export interface DMParticipant {
   lastReadAt: string | null;
 }
 
+/**
+ * A thread member as the Messages UI needs them: the id plus that member's
+ * own read marker. `lastReadAt` is what drives read receipts — it was
+ * previously fetched for the CALLER only and dropped for everyone else, so
+ * receipts were impossible to render.
+ */
+export interface DMThreadParticipant {
+  userId: string;
+  lastReadAt: string | null;
+}
+
+/**
+ * Minimal identity for DM rendering, mapped from public.profiles. Narrower
+ * than `User` on purpose: profiles has no role/color/tier-string fields, and
+ * the messaging surface only ever needs a name, initials, department (for the
+ * avatar colour) and an optional photo.
+ */
+export interface DMProfile {
+  id: string;
+  name: string;
+  initials: string;
+  department: string;
+  avatarUrl: string | null;
+}
+
 /** A bilateral DM thread between exactly two participants. */
 export interface DMThread {
   /** public.dm_threads.id — a uuid. Was previously a sorted-pair string key. */
@@ -179,9 +204,14 @@ export interface DMThread {
   /**
    * Now a plain array rather than a 2-tuple: dm_participants imposes no
    * two-person ceiling, so typing it as a pair would have been a fiction the
-   * schema does not enforce.
+   * schema does not enforce. Derived from `participants` in the mapper —
+   * kept because most call sites only need membership, not read markers.
    */
   participantIds: string[];
+  /** Full membership including each member's read marker (read receipts). */
+  participants: DMThreadParticipant[];
+  /** True when the thread has more than two members. */
+  isGroup: boolean;
   messages: DMMessage[];
   /** Derived per-viewer from dm_participants.last_read_at — not a column. */
   unread: number;
