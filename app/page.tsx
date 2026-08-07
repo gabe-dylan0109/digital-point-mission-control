@@ -63,14 +63,39 @@ export default async function Page() {
     redirect('/login');
   }
 
+  // .maybeSingle(), not .single(). Both return the row when exactly one is
+  // visible, but they disagree on the empty case: .single() raises PGRST116
+  // ("The result contains 0 rows") as a hard error, while .maybeSingle()
+  // returns `data: null, error: null`. The !profile branch below is already
+  // a designed, handled state — so .single() was converting a state this
+  // page knows how to render into an exception-shaped error, which is what
+  // made an RLS filter look like a driver fault.
+  //
+  // This is NOT the fix for the empty result — the fix is the SELECT policy
+  // in supabase/migrations/20260807120000_profiles_select_rls.sql. Without
+  // that migration applied, this still yields no profile; it just reports
+  // the condition honestly instead of throwing.
   const { data: profile, error } = await supabase
     .from('profiles')
     .select('*')
     .eq('id', user.id)
-    .single<ProfileRow>();
+    .maybeSingle<ProfileRow>();
 
-  if (error) console.error("🚨 SUPABASE PROFILE FETCH ERROR:", error);
-  if (!profile) console.log("⚠️ PROFILE IS NULL FOR USER ID:", user.id);
+  if (error) console.error('🚨 SUPABASE PROFILE FETCH ERROR:', error);
+  if (!profile && !error) {
+    // Distinguishing the two causes matters: RLS filtering and a genuinely
+    // absent row are indistinguishable in the response (both are simply an
+    // empty set — a policy denial is never reported as an error), and
+    // assuming the latter is exactly what sent the previous investigation
+    // after a "missing" row that was present the whole time.
+    console.warn(
+      `⚠️ No profiles row visible for ${user.id}. The session is valid, so this is ` +
+      'either (a) RLS on public.profiles filtering the row out — confirm a SELECT ' +
+      'policy exists, see migration 20260807120000_profiles_select_rls.sql — or ' +
+      '(b) the row genuinely does not exist. Check with service_role to tell them apart: ' +
+      'if service_role sees the row and this query does not, it is RLS.'
+    );
+  }
 
   // No profiles row for this authenticated user (e.g. a schema reset wiped
   // public.profiles while auth.users — a separate schema — was untouched,
@@ -120,9 +145,11 @@ export default async function Page() {
           <p className="text-[10px] tracking-[0.3em] uppercase text-red-500 font-bold mb-3">System Fault</p>
           <h1 className="text-2xl font-bold text-white mb-4 uppercase tracking-tight">Identity Sync Failure</h1>
           <p className="text-sm text-zinc-400 mb-8 leading-relaxed">
-            Your session is authenticated, but no matching personnel record exists in the database.
-            This typically follows a schema reset or an incomplete profile provisioning step. Clear
-            your session and sign in again once the identity record has been restored.
+            Your session is authenticated, but the database returned no personnel record for it.
+            Either the record is not readable under current row-level security policy, or it does
+            not exist. A permission denial and a missing row look identical from here — check the
+            server console, which distinguishes them. Clearing your session will not help if the
+            cause is policy; that requires a database fix.
           </p>
           <form action={clearStaleSession}>
             <button
