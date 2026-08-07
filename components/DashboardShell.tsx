@@ -1,9 +1,10 @@
 'use client';
 
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useCallback } from 'react';
 import { createBrowserClient } from '@supabase/ssr';
 import type { User, Task, DMThread, ViewId } from '../lib/types';
 import { isExecutive, type AuditLogEntry } from '../lib/data';
+import { fetchAuditLogs, logSystemAction } from '../app/actions/audit.actions';
 
 import Sidebar from './Sidebar';
 import MissionBoard from './MissionBoard';
@@ -57,6 +58,10 @@ export default function DashboardShell({ currentUser: initialUser, tasks: initia
   const [currentView, setCurrentView] = useState<ViewId>('board');
   const [tasks, setTasks] = useState<Task[]>(initialTasks);
   const [dmThreads, setDmThreads] = useState<DMThread[]>([]);
+  // DB-backed mirror of public.audit_logs — populated only by
+  // loadAuditLog(); entries are appended via the logSystemAction Server
+  // Action, never pushed locally. This replaces a useState array that made
+  // telemetry look recorded while it lived in one browser tab.
   const [auditLog, setAuditLog] = useState<AuditLogEntry[]>([]);
   const [dark, setDark] = useState(true);
   const [showProfile, setShowProfile] = useState(false);
@@ -110,8 +115,39 @@ export default function DashboardShell({ currentUser: initialUser, tasks: initia
     window.location.href = '/login';
   };
 
-  const handleAddAuditEntry = (entry: AuditLogEntry) => {
-    setAuditLog(prev => [...prev, entry]);
+  const loadAuditLog = useCallback(async () => {
+    const result = await fetchAuditLogs();
+    // RLS restricts reads to Tier 1, so a Tier 2/3 caller legitimately gets
+    // an empty ledger rather than an error. Failures are swallowed here
+    // because telemetry must never break the dashboard it decorates.
+    if (!('error' in result)) setAuditLog(result);
+  }, []);
+
+  useEffect(() => {
+    loadAuditLog();
+  }, [loadAuditLog]);
+
+  /**
+   * Appends to the live ledger. Callers (TaskPanel mentions, the RBAC guard
+   * below) still hand over a full AuditLogEntry — that signature is kept so
+   * six components didn't need rewriting — but `id`, `timestamp` and
+   * `actorId` are now discarded here rather than trusted: the database mints
+   * the id and timestamp, and the Server Action resolves the actor from the
+   * session. A client-supplied actor on an audit trail is exactly the value
+   * that must never be believed.
+   */
+  const handleAddAuditEntry = async (entry: AuditLogEntry) => {
+    const result = await logSystemAction({
+      type: entry.type,
+      message: entry.message,
+      taskId: entry.taskId,
+      mentionedUserId: entry.mentionedUserId,
+    });
+    if ('error' in result) {
+      console.error('Failed to record audit entry:', result.error);
+      return;
+    }
+    await loadAuditLog();
   };
 
   // DP-DIR-003 / DP-FIND-02 — L2 mount-time guard for the Executive Vault.

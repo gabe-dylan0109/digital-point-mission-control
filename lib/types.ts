@@ -187,6 +187,33 @@ export interface ArmoryAsset {
   updatedAt: string;
 }
 
+export type AuditLogType =
+  | 'STATUS_UPDATE'
+  | 'ACCESS_DENIED'
+  | 'COMMENT_ADDED'
+  | 'TASK_ASSIGNED'
+  | 'MENTION';
+
+/**
+ * Mirrors public.audit_logs (see 20260806233107_add_audit_logs.sql). Moved
+ * here from lib/data.ts now that it is a real table rather than a shape
+ * describing a local array.
+ *
+ * `taskId` holds a display_id ('DP-001'), not a uuid — Task.id IS display_id
+ * throughout this app, and selectNotifications() compares against it.
+ * `timestamp` maps from created_at.
+ */
+export interface AuditLogEntry {
+  id: string;
+  type: AuditLogType;
+  taskId?: string;
+  message: string;
+  timestamp: string;
+  /** Set on MENTION entries; the notification is scoped to this user, not the task's assignee. */
+  mentionedUserId?: string;
+  actorId?: string | null;
+}
+
 export type ComplianceStatus = 'UPCOMING' | 'DUE SOON' | 'COMPLIANT' | 'OVERDUE';
 
 /**

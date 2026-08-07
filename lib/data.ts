@@ -2,7 +2,7 @@
 // and it has been removed. The interface itself still lives in lib/types.ts
 // (ExecutiveVault declares its own local ClientDealRecord for the editable
 // table rows), so nothing about the type is lost.
-import type { User, Task, TaskStatus, TaskPriority, Project, ArmoryAsset, Department, DMMessage, DMThread } from './types';
+import type { User, Task, TaskStatus, TaskPriority, Project, ArmoryAsset, Department, DMMessage, DMThread, AuditLogEntry } from './types';
 
 /**
  * Closed department taxonomy (Sprint 1). Maps the canonical Department
@@ -801,15 +801,11 @@ export function deriveDepartmentMetrics(visibleTasks: Task[]): DepartmentMetrics
 
 // ─── Sprint 11: Audit Log & Notification Selector ───────────────────────────────────
 
-export interface AuditLogEntry {
-  id: string;
-  type: 'STATUS_UPDATE' | 'ACCESS_DENIED' | 'COMMENT_ADDED' | 'TASK_ASSIGNED' | 'MENTION';
-  taskId?: string;
-  message: string;
-  timestamp: string; // ISO string
-  /** Sprint 12 — set on MENTION entries; the notification is scoped to this user, not the task's assignee. */
-  mentionedUserId?: string;
-}
+// AuditLogEntry moved to lib/types.ts alongside every other DB-backed entity
+// shape, now that public.audit_logs exists. Re-exported here so the many
+// existing `import { type AuditLogEntry } from '../lib/data'` call sites
+// keep working rather than forcing an unrelated churn across six components.
+export type { AuditLogEntry } from './types';
 
 // AUDIT_LOG (mock seed entries, including the fabricated "Unauthorized
 // deletion attempt on task EX-002 by Nadia" access-denied log) removed —
