@@ -6,10 +6,13 @@ import { tierAsString, ghs } from '../lib/data';
 import {
   fetchFinancialOverview,
   createFinancialEntry,
-  TRANSACTION_TYPE,
   type FinancialOverview,
   type FinancialRow,
 } from '../app/actions/finance.actions';
+// Value import — must NOT come from the 'use server' module, where it would
+// resolve to a Server Action proxy rather than the object. See
+// lib/finance.constants.ts.
+import { TRANSACTION_TYPE } from '../lib/finance.constants';
 import { Plus, X, BarChart3, PieChart, Loader2 } from 'lucide-react';
 
 interface FinancialLedgerProps {

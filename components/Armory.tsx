@@ -5,7 +5,7 @@ import {
 } from '../app/actions/armory.actions';
 import type { ArmoryAsset } from '../lib/types';
 import type { User } from '../lib/types';
-import { Package, Pin, Key, Database, ExternalLink, X, BookOpen, FileCheck2 } from 'lucide-react';
+import { Package, Pin, Key, Database, ExternalLink, X, BookOpen, FileCheck2, Download } from 'lucide-react';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import KnowledgeVault from './KnowledgeVault';
 
@@ -31,6 +31,28 @@ const ICON_MAP = {
   database: Database,
   external: ExternalLink,
 };
+
+/**
+ * Forces a save-to-disk instead of in-tab navigation.
+ *
+ * The HTML `download` attribute is IGNORED by every browser for cross-origin
+ * URLs — a documented security restriction. Supabase Storage sits on a
+ * different origin, so `<a download>` alone would simply open the file (or
+ * navigate away from the app) rather than download it.
+ *
+ * Supabase honours a `download` query parameter on public AND signed URLs by
+ * responding with `Content-Disposition: attachment`, which browsers do obey
+ * cross-origin. The attribute is kept as well: it is what makes same-origin
+ * and blob URLs behave, and it is harmless where ignored.
+ *
+ * External links (Figma, Notion) are returned untouched — appending a query
+ * parameter to a third-party URL could break its own routing, and those are
+ * pages to open, not files to save.
+ */
+function downloadHref(url: string): string {
+  if (!/supabase\.(co|in)\//i.test(url)) return url;
+  return url + (url.includes('?') ? '&' : '?') + 'download=';
+}
 
 export default function Armory({ dark }: ArmoryProps) {
   const [armoryTab, setArmoryTab] = useState<ArmoryTab>('assets');
@@ -196,35 +218,62 @@ export default function Armory({ dark }: ArmoryProps) {
         {assets.map(asset => {
           const Icon = ICON_MAP[asset.icon];
           return (
-            <a
+            // The card was an <a> wrapping the whole tile. A download link
+            // cannot live inside it — nested anchors are invalid HTML and
+            // browsers resolve them unpredictably. The card is now a <div>,
+            // with the title as the "open" link and Download as its own
+            // anchor, so both actions are real, focusable elements.
+            <div
               key={asset.id}
-              href={asset.url || '#'}
-              target={asset.url ? '_blank' : undefined}
-              rel={asset.url ? 'noopener noreferrer' : undefined}
-              className={`rounded-xl border p-6 transition-colors cursor-pointer group relative ${t.card}`}
+              className={`rounded-xl border p-6 shadow-sm transition-colors group relative flex flex-col ${t.card}`}
             >
-              {asset.icon === 'external' && (
-                <ExternalLink size={14} className={`absolute top-4 right-4 ${t.sub} opacity-0 group-hover:opacity-100 transition-opacity`} />
-              )}
-              {/* Delete lives inside an <a>, so the click must be stopped
-                  from both navigating and bubbling to the card's href. */}
               <button
                 type="button"
-                onClick={e => { e.preventDefault(); e.stopPropagation(); handleDeleteAsset(asset.id); }}
+                onClick={() => handleDeleteAsset(asset.id)}
                 disabled={assetBusy}
                 aria-label={`Delete ${asset.title || 'asset'}`}
-                className={`absolute bottom-4 right-4 ${t.sub} hover:text-red-400 opacity-0 group-hover:opacity-100 transition-opacity disabled:opacity-30`}
+                className={`absolute top-4 right-4 ${t.sub} hover:text-red-400 opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity disabled:opacity-30`}
               >
                 <X size={14} />
               </button>
-              <div className="flex items-start gap-3">
-                <Icon size={16} className={t.sub} />
-                <div>
-                  <p className={`font-semibold mb-1 ${t.text}`}>{asset.title}</p>
-                  <p className={`text-sm ${t.sub}`}>{asset.subtitle}</p>
+
+              <div className="flex items-start gap-3 pr-6">
+                <Icon size={16} className={`${t.sub} shrink-0 mt-0.5`} />
+                <div className="min-w-0">
+                  {asset.url ? (
+                    <a
+                      href={asset.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className={`font-semibold mb-1 block truncate hover:underline underline-offset-2 ${t.text}`}
+                    >
+                      {asset.title}
+                    </a>
+                  ) : (
+                    <p className={`font-semibold mb-1 truncate ${t.text}`}>{asset.title}</p>
+                  )}
+                  <p className={`text-sm ${t.sub} break-words`}>{asset.subtitle}</p>
                 </div>
               </div>
-            </a>
+
+              <div className="mt-4 pt-4 border-t border-current/10 flex items-center gap-2">
+                {asset.url ? (
+                  <a
+                    href={downloadHref(asset.url)}
+                    download
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors ${dark ? 'border-zinc-700 text-zinc-200 hover:border-zinc-500 hover:text-white' : 'border-zinc-300 text-zinc-700 hover:border-zinc-500 hover:text-black'}`}
+                  >
+                    <Download size={13} /> Download
+                  </a>
+                ) : (
+                  // No link to download. Stated, rather than rendering a
+                  // Download button that would resolve to href="#".
+                  <span className={`text-xs ${t.sub}`}>No file or link attached.</span>
+                )}
+              </div>
+            </div>
           );
         })}
       </div>

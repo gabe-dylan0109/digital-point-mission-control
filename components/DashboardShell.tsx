@@ -5,6 +5,7 @@ import { createBrowserClient } from '@supabase/ssr';
 import type { User, Task, ViewId } from '../lib/types';
 import { isExecutive, type AuditLogEntry } from '../lib/data';
 import { fetchAuditLogs, logSystemAction } from '../app/actions/audit.actions';
+import { deleteTask } from '../app/actions/task.actions';
 
 import Sidebar from './Sidebar';
 import MissionBoard from './MissionBoard';
@@ -17,6 +18,17 @@ import DepartmentOps from './DepartmentOps';
 import CommandPalette from './CommandPalette';
 import FinancialLedger from './FinancialLedger';
 
+/**
+ * ZOMBIE TASK FIX. Both delete call sites previously ran
+ *   onDeleteTask={taskId => setTasks(prev => prev.filter(...))}
+ * — a local-state filter with NO database call. The row survived untouched in
+ * public.tasks and returned on the next refresh.
+ *
+ * Now the server is the source of truth: the row is deleted FIRST, and local
+ * state is trimmed only after the action confirms it. On failure the task
+ * stays visible and the reason is surfaced — the opposite of the optimistic
+ * removal that hid this bug.
+ */
 interface DashboardShellProps {
   /**
    * The authenticated, RBAC-bearing user resolved server-side in
@@ -67,6 +79,31 @@ export default function DashboardShell({ currentUser: initialUser, tasks: initia
   const [auditLog, setAuditLog] = useState<AuditLogEntry[]>([]);
   const [dark, setDark] = useState(true);
   const [showProfile, setShowProfile] = useState(false);
+  const [taskDeleteError, setTaskDeleteError] = useState<string | null>(null);
+
+  /**
+   * Server-first delete. The row is removed in the database BEFORE local state
+   * is touched, so a rejected delete (RLS scope, already-gone row) leaves the
+   * task on screen with a stated reason rather than vanishing optimistically
+   * and returning on refresh.
+   *
+   * `taskId` here is Task.id, which mapTaskRowToTask() sets to display_id —
+   * deleteTask resolves the correct column from the value's shape.
+   */
+  const handleDeleteTask = useCallback(async (taskId: string) => {
+    setTaskDeleteError(null);
+    try {
+      const result = await deleteTask(taskId);
+      if ('error' in result) {
+        setTaskDeleteError(result.error);
+        return;
+      }
+      setTasks(prev => prev.filter(t => t.id !== taskId));
+    } catch (err) {
+      // deleteTask throws on an absent session. Surfaced, never swallowed.
+      setTaskDeleteError(err instanceof Error ? err.message : 'Failed to delete task.');
+    }
+  }, []);
 
   // Browser-side Supabase client, used only for signOut() — the one auth
   // operation this client shell still needs. Everything else auth-related
@@ -209,6 +246,21 @@ export default function DashboardShell({ currentUser: initialUser, tasks: initia
           the desktop sidebar sits in-flow and there's no bottom bar to
           clear at that breakpoint. */}
       <main className="flex-1 overflow-hidden flex flex-col pb-16 md:pb-0">
+        {/* Delete failures are stated, not swallowed. Without this the action's
+            error would be caught and discarded, and the task silently staying
+            on screen would look like the click simply missed. */}
+        {taskDeleteError && (
+          <div className="mx-4 mt-4 flex items-start justify-between gap-4 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3">
+            <p className="text-sm font-medium text-rose-400">{taskDeleteError}</p>
+            <button
+              type="button"
+              onClick={() => setTaskDeleteError(null)}
+              className="shrink-0 text-xs font-semibold uppercase tracking-wide text-rose-400 hover:text-rose-300"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
         {currentView === 'board' && (
           <MissionBoard
             currentUser={currentUser}
@@ -225,7 +277,7 @@ export default function DashboardShell({ currentUser: initialUser, tasks: initia
             tasks={tasks}
             dark={dark}
             onUpdateTask={updatedTask => setTasks(prev => prev.map(t => t.id === updatedTask.id ? updatedTask : t))}
-            onDeleteTask={taskId => setTasks(prev => prev.filter(t => t.id !== taskId))}
+            onDeleteTask={handleDeleteTask}
           />
         )}
         {currentView === 'armory' && <Armory dark={dark} currentUser={currentUser} />}
@@ -246,7 +298,7 @@ export default function DashboardShell({ currentUser: initialUser, tasks: initia
             auditLog={auditLog}
             tasks={tasks}
             onUpdateTask={updatedTask => setTasks(prev => prev.map(t => t.id === updatedTask.id ? updatedTask : t))}
-            onDeleteTask={taskId => setTasks(prev => prev.filter(t => t.id !== taskId))}
+            onDeleteTask={handleDeleteTask}
           />
         )}
         {/* AUDIT FIX (gating asymmetry): this mounted on currentView alone,

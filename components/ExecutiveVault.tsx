@@ -13,7 +13,8 @@ import type { User } from '../lib/types';
 // database-aware generator inside the createTask Server Action, not minted
 // client-side.
 import { provisionOperator } from '../app/actions/admin.actions';
-import { fetchFinancialOverview, TRANSACTION_TYPE } from '../app/actions/finance.actions';
+import { fetchFinancialOverview } from '../app/actions/finance.actions';
+import { TRANSACTION_TYPE } from '../lib/finance.constants';
 import { createTask, fetchAssignableProfiles, type AssignableProfileRow } from '../app/actions/task.actions';
 import {
   fetchClientDeals, createClientDeal, updateClientDeal, deleteClientDeal,

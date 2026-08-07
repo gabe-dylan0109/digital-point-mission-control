@@ -397,6 +397,71 @@ export async function deleteSubtask(
   return { success: true };
 }
 
+/**
+ * deleteTask — ZOMBIE TASK FIX.
+ *
+ * This action did not exist. DashboardShell's onDeleteTask handler filtered
+ * the local `tasks` array and nothing else, so a "deleted" task disappeared
+ * from the UI while its row sat untouched in public.tasks — and reappeared on
+ * the next refresh. That is the zombie: not a swallowed error, but a delete
+ * that never reached the database at all.
+ *
+ * IDENTIFIER: accepts EITHER the row uuid or the display_id ('DP-001').
+ * mapTaskRowToTask() sets `Task.id = row.display_id || row.id`, so every UI
+ * caller holds the display_id, not the primary key — a hardcoded
+ * .eq('id', …) would match zero rows and silently recreate this exact bug.
+ * The column is chosen by testing the value's shape, because comparing a
+ * non-uuid string against a uuid column is a Postgres type error (22P02),
+ * not a miss.
+ *
+ * AUTHORIZATION: enforced by RLS, not re-implemented here. The live policy
+ * `tasks_delete_scoped` USING can_access_task(department, created_by) already
+ * admits Tier 1 (any task), a matching department, or the task's own creator.
+ * A row outside that scope is invisible to the DELETE, which then affects zero
+ * rows — detected explicitly below rather than reported as success.
+ */
+export async function deleteTask(
+  id: string
+): Promise<{ success: true } | { error: string }> {
+  const supabase = getSupabaseServerClient();
+
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) {
+    throw new Error('Unauthorized');
+  }
+
+  const identifier = id?.trim();
+  if (!identifier) return { error: 'Task id is required.' };
+
+  const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(identifier);
+  const column = isUuid ? 'id' : 'display_id';
+
+  // .select() makes the statement RETURNING, so `data` holds the rows actually
+  // removed. Without it PostgREST reports success for a delete that matched
+  // nothing — which is precisely how an RLS denial masquerades as a completed
+  // deletion and resurrects the zombie.
+  const { data, error } = await supabase
+    .from('tasks')
+    .delete()
+    .eq(column, identifier)
+    .select('id');
+
+  // Explicit, never swallowed.
+  if (error) return { error: error.message };
+
+  if (!data || data.length === 0) {
+    return {
+      error: 'Task was not deleted — it no longer exists, or your clearance does not permit deleting it.',
+    };
+  }
+
+  // Reached ONLY after a confirmed row removal. Revalidating before this point
+  // would refresh the cache against unchanged data and present a failed delete
+  // as a successful one.
+  revalidatePath('/');
+  return { success: true };
+}
+
 export async function fetchTasks(): Promise<TaskRow[] | { error: string }> {
   const supabase = getSupabaseServerClient();
 

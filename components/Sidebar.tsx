@@ -4,7 +4,7 @@ import React, { useState, useMemo, useEffect } from 'react';
 import type { User, ViewId, Task } from '../lib/types';
 import { isExecutive, selectNotifications, tierAsString, type AuditLogEntry } from '../lib/data';
 import {
-  LayoutGrid, Package, Calendar, MessageSquare, Lock, Sun, LogOut, Layers, Bell, DollarSign
+  LayoutGrid, Package, Calendar, MessageSquare, Lock, Sun, Moon, LogOut, Layers, Bell, DollarSign
 } from 'lucide-react';
 import Logo from './Logo';
 import NotificationsPanel from './NotificationsPanel';
@@ -184,12 +184,39 @@ export default function Sidebar({
           )}
         </div>
 
+        {/* Theme switch. Previously a static <Sun /> + the literal text
+            "Light mode" in BOTH states, so it named neither the current theme
+            nor the one it would switch to. Icon and label now derive from
+            `dark`, and the track animates so the control reads as a switch
+            rather than a link.
+            role="switch" + aria-checked so assistive tech reports state; the
+            visual track alone conveys nothing to a screen reader. */}
         <button
+          type="button"
           onClick={onToggleTheme}
-          className={`flex items-center gap-3 w-full px-3 py-2 rounded-lg text-sm ${t.text} ${t.hover} transition-colors`}
+          role="switch"
+          aria-checked={!dark}
+          aria-label={dark ? 'Switch to light mode' : 'Switch to dark mode'}
+          className={`flex items-center justify-between gap-3 w-full px-3 py-2 rounded-lg text-sm ${t.text} ${t.hover} transition-colors`}
         >
-          <Sun size={16} />
-          Light mode
+          <span className="flex items-center gap-3">
+            {dark ? <Moon size={16} /> : <Sun size={16} />}
+            {dark ? 'Dark mode' : 'Light mode'}
+          </span>
+
+          {/* Track + knob. `dark` is the app's default, so the switch reads as
+              OFF in dark and ON in light — matching aria-checked={!dark}. */}
+          <span
+            className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors duration-200 ${
+              dark ? 'bg-zinc-700' : 'bg-amber-400'
+            }`}
+          >
+            <span
+              className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-sm transition-transform duration-200 ${
+                dark ? 'translate-x-1' : 'translate-x-[1.125rem]'
+              }`}
+            />
+          </span>
         </button>
 
         <div

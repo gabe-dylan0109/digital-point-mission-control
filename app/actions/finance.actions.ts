@@ -3,6 +3,7 @@
 import { createServerClient } from '@supabase/ssr';
 import { cookies } from 'next/headers';
 import { revalidatePath } from 'next/cache';
+import { TRANSACTION_TYPE } from '../../lib/finance.constants';
 
 // Not exported — a 'use server' file may only export async functions, and
 // this is just shared setup, not an action of its own.
@@ -38,10 +39,17 @@ export type LedgerStatus = 'Paid' | 'Pending' | 'Overdue';
  * matching CHECK constraint — this constant is the single source of truth
  * for both the writes and the read-side split below.
  */
-export const TRANSACTION_TYPE = {
-  receivable: 'receivable',
-  payable: 'payable',
-} as const;
+// MOVED to lib/finance.constants.ts and re-imported below.
+//
+// A 'use server' module turns EVERY export into a Server Action reference, so
+// exporting this object handed client components an action proxy instead of
+// the object — `TRANSACTION_TYPE.receivable` read as `undefined`, breaking the
+// receivable/payable split without any error surfacing. Importing it back in
+// is safe: the constraint is on what a 'use server' file EXPORTS, never on
+// what it imports.
+//
+// The `type`/`interface` exports elsewhere in this file are legal and stay
+// put — they are erased at compile time and never become actions.
 
 /**
  * Row shapes mirror the LIVE schema, re-introspected immediately before this

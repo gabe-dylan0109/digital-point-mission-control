@@ -33,6 +33,11 @@ const config: Config = {
       },
     },
   },
-  plugins: [],
+  // @tailwindcss/typography supplies the `prose` classes used by the SOP
+  // markdown renderer (components/KnowledgeVault.tsx). Without this plugin
+  // registered, `prose prose-invert` are simply unknown class names that
+  // Tailwind emits nothing for — the markup would render unstyled with no
+  // build error to indicate why.
+  plugins: [require('@tailwindcss/typography')],
 };
 export default config;

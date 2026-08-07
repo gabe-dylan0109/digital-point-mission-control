@@ -29,7 +29,7 @@ import {
 } from '../app/actions/task.actions';
 import {
   CircleDashed, Timer, Eye, CheckCircle2, X, AlertTriangle,
-  Package, MessageSquare, Lock, Pin, Key, Database, ExternalLink, BookOpen,
+  Package, MessageSquare, Lock, Pin, Key, Database, ExternalLink, BookOpen, FileX2,
 } from 'lucide-react';
 import { SOPContent } from './KnowledgeVault';
 
@@ -784,7 +784,14 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
             <>
             <div className="space-y-2">
               {resolvedAttachments.length === 0 ? (
-                <p className={`text-xs ${label}`}>No linked Armory assets.</p>
+                /* Styled empty state, not a bare sentence. The Files tab was
+                   otherwise a near-blank panel that read as a failed load
+                   rather than a task with nothing attached. */
+                <div className={`rounded-xl border border-dashed py-8 px-6 text-center ${dark ? 'border-zinc-800' : 'border-zinc-300'}`}>
+                  <FileX2 size={20} className={`mx-auto mb-2 ${label}`} />
+                  <p className={`text-xs font-semibold ${dark ? 'text-zinc-300' : 'text-zinc-700'}`}>No Document Linked</p>
+                  <p className={`mt-1 text-xs ${label}`}>No Armory assets are attached to this task.</p>
+                </div>
               ) : (
                 resolvedAttachments.map(att => {
                   if (att.status === 'ok') {
@@ -838,7 +845,10 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
             <div className="mt-6">
               <p className={`text-xs font-semibold uppercase tracking-wide mb-2 ${label}`}>Linked SOPs</p>
               {linkedSops.length === 0 ? (
-                <p className={`text-xs ${label}`}>No Knowledge Vault SOPs linked to this department.</p>
+                <span className={`inline-flex items-center gap-1.5 rounded-full border border-dashed px-3 py-1.5 text-xs font-medium ${dark ? 'border-zinc-800 text-zinc-500' : 'border-zinc-300 text-zinc-500'}`}>
+                  <FileX2 size={12} />
+                  No SOP linked for this department
+                </span>
               ) : (
                 <div className="flex flex-wrap gap-2">
                   {linkedSops.map(doc => (

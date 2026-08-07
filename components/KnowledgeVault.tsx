@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import ReactMarkdown from 'react-markdown';
 import { fetchArmoryDocuments, type ArmoryDocumentRow } from '../app/actions/armory.actions';
 import { DEPARTMENT_LABELS, toDepartmentSlug } from '../lib/data';
 import { Search, FileText, ShieldAlert, Loader2 } from 'lucide-react';
@@ -45,73 +46,45 @@ function formatUpdated(iso: string): string {
   return new Date(iso).toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' });
 }
 
-/** Inline **bold** parsing only — the one inline style this wiki supports. */
-function InlineText({ text }: { text: string }) {
-  const parts = text.split(/(\*\*[^*]+\*\*)/g);
-  return (
-    <>
-      {parts.map((part, i) =>
-        part.startsWith('**') && part.endsWith('**')
-          ? <strong key={i} className="font-bold">{part.slice(2, -2)}</strong>
-          : <span key={i}>{part}</span>
-      )}
-    </>
-  );
-}
-
 /**
- * Minimal markdown-lite renderer for SOP bodies: ```fenced``` code blocks,
- * blank-line-separated paragraphs, "- " list items, **bold** inline. No
- * external markdown library — kept dependency-free and predictable for a
- * small, fully-authored mock content set.
+ * SOPContent — renders an SOP/document body as full Markdown.
+ *
+ * Replaces a hand-rolled "markdown-lite" parser that understood only fenced
+ * code, "- " bullets, **bold**, and blank-line paragraphs. Anything else in a
+ * real document — headings, tables, links, ordered or nested lists,
+ * blockquotes, inline code — rendered as raw literal text with the syntax
+ * characters showing. armory_documents.content holds genuine authored
+ * Markdown, so that was a visible correctness problem, not a cosmetic one.
+ *
+ * NOTE ON THE API: react-markdown v10 REMOVED the `className` prop — it is on
+ * the library's removed-options list and THROWS at runtime if passed. The
+ * prose classes therefore go on a wrapping element, which is the supported
+ * pattern and renders identically.
+ *
+ * Signature is unchanged ({ text, dark }) so both call sites — this file's
+ * reader pane and TaskPanel's Linked SOP preview — keep working untouched.
  */
 export function SOPContent({ text, dark }: { text: string; dark: boolean }) {
-  const blocks = useMemo(() => {
-    const segments = text.split(/```/);
-    return segments.map((segment, i) => {
-      const isCode = i % 2 === 1;
-      if (isCode) return { type: 'code' as const, text: segment.trim() };
-      return { type: 'prose' as const, text: segment.trim() };
-    }).filter(b => b.text.length > 0);
-  }, [text]);
-
   return (
-    <div className="space-y-4">
-      {blocks.map((block, i) => {
-        if (block.type === 'code') {
-          return (
-            <pre
-              key={i}
-              className={`rounded-xl border p-4 overflow-x-auto text-xs font-mono ${dark ? 'bg-black border-zinc-800 text-zinc-200' : 'bg-zinc-300 border-zinc-400 text-zinc-900'}`}
-            >
-              {block.text}
-            </pre>
-          );
-        }
-        const paragraphs = block.text.split(/\n\s*\n/);
-        return (
-          <div key={i} className="space-y-3">
-            {paragraphs.map((para, j) => {
-              const lines = para.split('\n').map(l => l.trim()).filter(Boolean);
-              const isList = lines.length > 0 && lines.every(l => l.startsWith('- '));
-              if (isList) {
-                return (
-                  <ul key={j} className="list-disc pl-5 space-y-1 text-sm leading-relaxed">
-                    {lines.map((l, k) => (
-                      <li key={k}><InlineText text={l.slice(2)} /></li>
-                    ))}
-                  </ul>
-                );
-              }
-              return (
-                <p key={j} className="text-sm leading-relaxed">
-                  <InlineText text={lines.join(' ')} />
-                </p>
-              );
-            })}
-          </div>
-        );
-      })}
+    <div
+      className={[
+        'prose prose-sm max-w-none',
+        dark ? 'prose-invert' : '',
+        // Humanist Depth: soft rounded code surfaces rather than hard-edged
+        // blocks, comfortable heading rhythm, warm muted rules and quote bars.
+        'prose-headings:font-bold prose-headings:tracking-tight',
+        'prose-p:leading-relaxed',
+        'prose-a:font-medium prose-a:underline-offset-2',
+        'prose-pre:rounded-xl prose-pre:border prose-pre:text-xs',
+        dark
+          ? 'prose-pre:bg-black prose-pre:border-zinc-800 prose-code:text-zinc-200 prose-blockquote:border-l-zinc-700'
+          : 'prose-pre:bg-zinc-100 prose-pre:border-zinc-300 prose-code:text-zinc-800 prose-blockquote:border-l-zinc-300',
+        'prose-code:font-mono prose-code:text-[0.85em]',
+        'prose-table:text-sm prose-th:font-semibold',
+        'prose-hr:border-dashed',
+      ].filter(Boolean).join(' ')}
+    >
+      <ReactMarkdown>{text}</ReactMarkdown>
     </div>
   );
 }
