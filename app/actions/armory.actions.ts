@@ -5,6 +5,9 @@ import { cookies } from 'next/headers';
 import { revalidatePath } from 'next/cache';
 import type { ArmoryAsset, ArmoryIcon } from '../../lib/types';
 
+/** Avatar signed-URL lifetime, seconds (DP-FIND-46). */
+const AVATAR_SIGNED_URL_TTL_SECONDS = 3600;
+
 // Not exported — a 'use server' file may only export async functions, and
 // this is just shared setup, not an action of its own. Mirrors the exact
 // client-construction pattern already used in task.actions.ts and
@@ -56,15 +59,39 @@ export async function fetchArmoryDocuments(): Promise<ArmoryDocumentRow[] | { er
     throw new Error('Unauthorized');
   }
 
-  // No manual tier/department filtering here — RLS (get_user_tier() <=
-  // minimum_tier, see the migration) is the sole enforcement point for row
-  // visibility, matching this project's established fetchTasks()/
-  // fetchFinancialOverview() convention. A Tier 3 caller simply never
-  // receives rows above their clearance; there is nothing to filter
-  // client-side that RLS hasn't already excluded.
+  // DP-FIND-49 — defence in depth. RLS (get_user_tier() <= minimum_tier) is
+  // still the authority, but the same predicate is now ALSO applied in the
+  // query so restricted rows are excluded by the database on two independent
+  // grounds. If the RLS policy were ever dropped, disabled, or widened by a
+  // careless migration, this .gte() still prevents Tier 2/3 documents from
+  // reaching client memory.
+  //
+  // CEILING MODEL — the direction is counter-intuitive and worth stating:
+  // LOWER tier numbers are MORE privileged, and minimum_tier is the LEAST
+  // privileged tier allowed to read the row. A Tier 3 caller may see only
+  // minimum_tier >= 3; Tier 1 sees everything. Hence .gte(), not .lte().
+  //
+  // The tier is read SERVER-SIDE from the caller's own profile row — never
+  // accepted as an argument. A tier passed in by the client would make this
+  // filter trivially bypassable and worse than useless.
+  const { data: callerProfile, error: profileError } = await supabase
+    .from('profiles')
+    .select('tier')
+    .eq('id', user.id)
+    .maybeSingle<{ tier: number }>();
+
+  if (profileError) return { error: profileError.message };
+
+  // Fail CLOSED. No readable profile means the caller's clearance is unknown,
+  // and an unknown clearance must not default to the most permissive value.
+  if (!callerProfile) {
+    return { error: 'Your clearance could not be verified, so documents were not loaded.' };
+  }
+
   const { data, error } = await supabase
     .from('armory_documents')
     .select('*')
+    .gte('minimum_tier', callerProfile.tier)
     .order('department', { ascending: true })
     .order('created_at', { ascending: false })
     .returns<ArmoryDocumentRow[]>();
@@ -74,6 +101,58 @@ export async function fetchArmoryDocuments(): Promise<ArmoryDocumentRow[] | { er
   }
 
   return data;
+}
+
+/**
+ * Mints short-lived signed URLs for private `avatars` objects.
+ *
+ * DP-FIND-46: the avatars bucket is now private, so getPublicUrl() no longer
+ * resolves. profiles.avatar_url stores the storage PATH ('<uid>/avatar.png'),
+ * and a signed URL is minted per read — a URL cannot be persisted because it
+ * expires, and a path does not.
+ *
+ * Batched: avatar lists (the directory, DM participants) would otherwise cost
+ * one round trip per person. Values that already look like absolute http(s)
+ * URLs are passed through untouched, so any legacy public URL still renders
+ * rather than 404-ing through the signer.
+ *
+ * Returns a path -> URL map; an unsignable path is simply absent, and callers
+ * fall back to initials rather than rendering a broken image.
+ */
+export async function getSignedAvatarUrls(
+  paths: string[]
+): Promise<Record<string, string>> {
+  const supabase = getSupabaseServerClient();
+
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) {
+    throw new Error('Unauthorized');
+  }
+
+  const out: Record<string, string> = {};
+  const toSign: string[] = [];
+
+  for (const p of paths) {
+    if (!p) continue;
+    if (/^https?:\/\//i.test(p)) out[p] = p;
+    else if (!toSign.includes(p)) toSign.push(p);
+  }
+
+  if (toSign.length === 0) return out;
+
+  const { data: signed, error } = await supabase.storage
+    .from('avatars')
+    .createSignedUrls(toSign, AVATAR_SIGNED_URL_TTL_SECONDS);
+
+  // A signing failure degrades to initials. It must not throw and take down
+  // the whole page render for a decorative element.
+  if (error || !signed) return out;
+
+  for (const entry of signed) {
+    if (entry.path && entry.signedUrl && !entry.error) out[entry.path] = entry.signedUrl;
+  }
+
+  return out;
 }
 
 

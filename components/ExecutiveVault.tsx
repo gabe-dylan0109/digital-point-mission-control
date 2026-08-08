@@ -688,10 +688,26 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
         <div className="space-y-8">
           <div>
             <p className={`text-[10px] font-bold tracking-widest uppercase mb-2 ${t.sub}`}>Global War Chest (All-Time)</p>
-            <p className={`text-5xl font-mono font-bold tracking-tighter ${t.text}`}>{ghs(warChest)}</p>
-            {warChestError
-              ? <p className="mt-1 text-xs font-medium text-rose-400">{warChestError}</p>
-              : warChest === 0 && <p className={`mt-1 text-xs ${t.sub}`}>No settled transactions recorded.</p>}
+            {/* DP-FIND-50 — never coerce a failed fetch into GH₵0.00.
+                warChest is useState(0), so an errored load previously still
+                rendered a confident "GH₵0.00" headline with the error text
+                below it. A director reading that top line sees a real balance
+                of zero, not a failure. On error the figure is replaced by a
+                muted dash and the reason; the number is shown ONLY when it
+                was actually retrieved. */}
+            {warChestError ? (
+              <>
+                <p className={`text-5xl font-mono font-bold tracking-tighter ${t.sub}`}>—</p>
+                <p className="mt-1 text-xs font-medium text-rose-400">
+                  Balance unavailable — {warChestError}
+                </p>
+              </>
+            ) : (
+              <>
+                <p className={`text-5xl font-mono font-bold tracking-tighter ${t.text}`}>{ghs(warChest)}</p>
+                {warChest === 0 && <p className={`mt-1 text-xs ${t.sub}`}>No settled transactions recorded.</p>}
+              </>
+            )}
           </div>
 
           {/* "Select Active Project" dropdown removed — PROJECTS was two

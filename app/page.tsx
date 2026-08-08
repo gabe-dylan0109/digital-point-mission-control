@@ -4,6 +4,7 @@ import { redirect } from 'next/navigation';
 import type { User, Task } from '../lib/types';
 import { mapTaskRowToTask } from '../lib/data';
 import { fetchTasks } from './actions/task.actions';
+import { getSignedAvatarUrls } from './actions/armory.actions';
 import DashboardShell from '../components/DashboardShell';
 
 /**
@@ -25,6 +26,14 @@ interface ProfileRow {
   tier: number;
   department: string | null;
   created_at: string;
+  /**
+   * DP-FIND-46: holds the STORAGE PATH ('<uid>/avatar.png'), not a URL. The
+   * avatars bucket is private, so a short-lived signed URL is minted per
+   * render below. The column was already selected by `select('*')` but never
+   * declared here, which is why every avatar resolved to `undefined`.
+   */
+  avatar_url: string | null;
+  emergency_contact: string | null;
 }
 
 function deriveInitials(name: string): string {
@@ -166,6 +175,19 @@ export default async function Page() {
 
   const name = profile.full_name || user.email || 'Unknown User';
 
+  // DP-FIND-46 — mint the avatar's signed URL server-side, once per render.
+  // Wrapped in try/catch and defaulting to undefined: an avatar is decorative,
+  // and a Storage hiccup must never take down the whole authenticated page.
+  let signedAvatar: string | undefined;
+  if (profile.avatar_url) {
+    try {
+      const signed = await getSignedAvatarUrls([profile.avatar_url]);
+      signedAvatar = signed[profile.avatar_url];
+    } catch {
+      signedAvatar = undefined;
+    }
+  }
+
   // User (lib/types.ts) is shared with lib/data.ts's mock USERS roster,
   // which does carry real, authored role/color/avatarUrl/isDeptHead values
   // — those fields stay on the User interface for that roster's sake, so
@@ -190,7 +212,12 @@ export default async function Page() {
     // `tier` column instead of a phantom is_dept_head one, so this now
     // actually reflects reality instead of being permanently false.
     isDeptHead: profile.tier === 2,
-    avatarUrl: undefined,
+    // Signed at render, never persisted. avatar_url holds a storage path; the
+    // bucket is private (DP-FIND-46), so the URL is minted here with a 1-hour
+    // TTL. An unsignable path yields undefined and the UI falls back to
+    // initials rather than rendering a broken image.
+    avatarUrl: signedAvatar,
+    emergencyContact: profile.emergency_contact ?? undefined,
   };
 
   // fetchTasks() throws only on missing auth (already handled above via the

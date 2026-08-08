@@ -963,9 +963,16 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
                 >
                   Cancel
                 </button>
+                {/* DP-FIND-54 — bound to validation, not only the in-flight
+                    flag. handleSubmit already bails on `!draftTitle.trim()`,
+                    but it did so SILENTLY: clicking Deploy with an empty title
+                    returned early with no error, no spinner and no task, so
+                    the button appeared simply not to work. The control is now
+                    disabled until the form can actually succeed. The handler's
+                    guard stays — `disabled` is an affordance, not a boundary. */}
                 <button
                   type="submit"
-                  disabled={isCreatingTask}
+                  disabled={!draftTitle.trim() || !draftDepartment || isCreatingTask}
                   className={`rounded-2xl px-5 py-3 text-sm font-semibold transition-colors duration-150 disabled:opacity-60 disabled:cursor-not-allowed ${dark ? 'bg-zinc-900 text-white hover:bg-zinc-800' : 'bg-zinc-100 text-black hover:bg-zinc-200'}`}
                 >
                   {isCreatingTask ? 'Deploying…' : 'Deploy Task'}

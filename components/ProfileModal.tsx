@@ -6,6 +6,7 @@ import { createBrowserClient } from '@supabase/ssr';
 import type { User } from '../lib/types';
 import { selectDirectory } from '../lib/data';
 import { updateProfile } from '../app/actions/profile.actions';
+import { getSignedAvatarUrls } from '../app/actions/armory.actions';
 import { X, Loader2, Upload } from 'lucide-react';
 
 interface ProfileModalProps {
@@ -72,6 +73,13 @@ function Avatar({
  */
 const AVATAR_MAX_BYTES = 52428800;
 
+/**
+ * Must match allowed_mime_types on the `avatars` bucket
+ * (migration 20260808120000_hardening_wave_1.sql). SVG is excluded
+ * deliberately — see the check in handleAvatarSelect.
+ */
+const AVATAR_ALLOWED_MIME = ['image/png', 'image/jpeg', 'image/webp'];
+
 function deriveInitials(name: string): string {
   const initials = name.trim().split(/\s+/).slice(0, 2).map(part => part[0]?.toUpperCase() ?? '').join('');
   return initials || '??';
@@ -99,7 +107,14 @@ export default function ProfileModal({ user, dark, onClose, onUpdate }: ProfileM
   // persisted until "Save Profile" runs — so an upload followed by closing
   // the modal changes nothing on the profile row (the orphaned object stays
   // in the bucket, overwritten on the next upload since the path is stable).
+  // avatarUrl is the DISPLAY value (a short-lived signed URL, or a local
+  // /headshots fallback). avatarPath is the PERSISTED value — the storage
+  // path. They are deliberately separate: signing produces a URL that expires,
+  // so writing it to profiles.avatar_url would rot within the hour.
+  // avatarPath stays null until an upload happens this session, which is also
+  // what lets the save omit the column entirely and leave it unchanged.
   const [avatarUrl, setAvatarUrl] = useState<string | null>(user.avatarUrl ?? null);
+  const [avatarPath, setAvatarPath] = useState<string | null>(null);
   const [isUploadingAvatar, setIsUploadingAvatar] = useState(false);
   const [avatarError, setAvatarError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -146,8 +161,12 @@ export default function ProfileModal({ user, dark, onClose, onUpdate }: ProfileM
     setAvatarError(null);
     setProfileSaved(false);
 
-    if (!file.type.startsWith('image/')) {
-      setAvatarError('Please choose an image file.');
+    // DP-FIND-46: an exact allow-list, not `startsWith('image/')`. That prefix
+    // check admitted image/svg+xml — an XML document that can carry <script>,
+    // i.e. a stored-XSS payload served from a trusted origin. Matches
+    // allowed_mime_types on the bucket, which is the real enforcement point.
+    if (!AVATAR_ALLOWED_MIME.includes(file.type)) {
+      setAvatarError('Please choose a PNG, JPEG, or WebP image.');
       return;
     }
     // 50 MB, matching file_size_limit on the `avatars` bucket as set by
@@ -203,11 +222,20 @@ export default function ProfileModal({ user, dark, onClose, onUpdate }: ProfileM
       return;
     }
 
-    const { data } = supabase.storage.from('avatars').getPublicUrl(path);
+    // DP-FIND-46: the avatars bucket is PRIVATE, so getPublicUrl() no longer
+    // resolves. The STORAGE PATH is what gets persisted to
+    // profiles.avatar_url — a signed URL cannot be stored because it expires,
+    // whereas the path does not. Signed URLs are minted per read.
+    setAvatarPath(path);
+
+    // Preview only. Signed separately from the persisted value so the new
+    // photo appears immediately instead of after a save + refetch.
+    const signed = await getSignedAvatarUrls([path]);
     // Cache-buster: the object path is intentionally stable across
-    // re-uploads, so without a changing query string the browser (and
-    // next/image's cache) would keep serving the previous image.
-    setAvatarUrl(`${data.publicUrl}?v=${Date.now()}`);
+    // re-uploads, so without a changing query string the browser would keep
+    // serving the previous image from cache.
+    const preview = signed[path];
+    setAvatarUrl(preview ? `${preview}&v=${Date.now()}` : null);
     setIsUploadingAvatar(false);
   };
 
@@ -218,7 +246,11 @@ export default function ProfileModal({ user, dark, onClose, onUpdate }: ProfileM
     try {
       const result = await updateProfile({
         fullName: displayName,
-        avatarUrl,
+        // The PATH, not the signed display URL. `undefined` when no upload
+        // happened this session — JSON.stringify drops undefined keys, so the
+        // column is omitted from the UPDATE and keeps its current value
+        // rather than being blanked.
+        avatarUrl: avatarPath ?? undefined,
         emergencyContact,
       });
       if ('error' in result) {
@@ -253,7 +285,10 @@ export default function ProfileModal({ user, dark, onClose, onUpdate }: ProfileM
   // left the Save button disabled after changing only the avatar or contact.
   const isDirty =
     displayName.trim() !== user.name ||
-    (avatarUrl ?? null) !== (user.avatarUrl ?? null) ||
+    // A new upload is the signal, not a URL comparison: avatarUrl is now a
+    // signed URL that differs on every mint, so comparing it would report the
+    // form as permanently dirty.
+    avatarPath !== null ||
     emergencyContact.trim() !== (user.emergencyContact ?? '');
 
   const handlePasswordChange = async () => {
@@ -377,7 +412,7 @@ export default function ProfileModal({ user, dark, onClose, onUpdate }: ProfileM
                     <input
                       ref={fileInputRef}
                       type="file"
-                      accept="image/*"
+                      accept="image/png, image/jpeg, image/webp"
                       onChange={handleAvatarSelect}
                       disabled={isProfileBusy}
                       className="hidden"

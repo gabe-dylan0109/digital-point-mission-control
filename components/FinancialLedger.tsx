@@ -13,7 +13,7 @@ import {
 // resolve to a Server Action proxy rather than the object. See
 // lib/finance.constants.ts.
 import { TRANSACTION_TYPE } from '../lib/finance.constants';
-import { Plus, X, BarChart3, PieChart, Loader2 } from 'lucide-react';
+import { Plus, X, BarChart3, PieChart, Loader2, AlertTriangle } from 'lucide-react';
 
 interface FinancialLedgerProps {
   dark: boolean;
@@ -135,6 +135,20 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
   // Payable sections exactly, with no layout change.
   const allFinancials: FinancialRow[] = useMemo(() => overview?.financials ?? [], [overview]);
   const projectBudgets = useMemo(() => overview?.projectBudgets ?? [], [overview]);
+
+  /**
+   * DP-FIND-53 — single source of truth for "is this entry submittable",
+   * mirroring exactly what handleSubmit re-checks before writing. Derived
+   * rather than stored so it cannot drift out of sync with the fields.
+   */
+  const isEntryValid = useMemo(() => {
+    const raw = entryType === 'invoice' ? invoiceForm.amount : expenseForm.amount;
+    const amount = parseFloat(raw);
+    if (!Number.isFinite(amount) || amount <= 0) return false;
+    return entryType === 'invoice'
+      ? Boolean(invoiceForm.description.trim() && invoiceForm.client.trim())
+      : Boolean(expenseForm.item.trim() && expenseForm.vendor.trim());
+  }, [entryType, invoiceForm, expenseForm]);
 
   const invoices = useMemo(
     () => allFinancials.filter(f => f.transaction_type === TRANSACTION_TYPE.receivable),
@@ -315,6 +329,28 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
         <div className={`rounded-2xl border p-16 flex flex-col items-center justify-center gap-3 ${card}`}>
           <Loader2 size={28} className={`animate-spin ${sub}`} />
           <p className={`text-sm ${sub}`}>Loading financial data…</p>
+        </div>
+      ) : !overview ? (
+        /* DP-FIND-50 — the ledger below is NOT rendered when the fetch
+           produced nothing. Previously the error banner appeared but the full
+           ledger still rendered underneath it, deriving every figure from
+           `overview?.x ?? []` — so a failed load painted GH₵0.00 revenue,
+           GH₵0.00 expenses and empty tables that are indistinguishable from a
+           genuinely empty but healthy ledger. Absent data is now stated as
+           absent; zero is reserved for a real zero. */
+        <div className={`rounded-2xl border border-dashed p-16 flex flex-col items-center justify-center gap-3 text-center ${card}`}>
+          <AlertTriangle size={28} className="text-rose-400" />
+          <p className={`text-sm font-semibold ${text}`}>Financial data unavailable</p>
+          <p className={`text-xs max-w-sm ${sub}`}>
+            No figures are shown because none could be retrieved. This is not a zero balance —
+            the ledger could not be read.
+          </p>
+          <button
+            onClick={loadOverview}
+            className="mt-2 rounded-full border border-rose-500/40 px-4 py-1.5 text-xs font-bold uppercase tracking-wide text-rose-400 hover:bg-rose-500/10 transition-colors"
+          >
+            Retry
+          </button>
         </div>
       ) : (
         <>
@@ -709,9 +745,18 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
                 <p className="text-xs font-medium text-rose-400">{submitError}</p>
               )}
 
+              {/* DP-FIND-53 — bound to validation, not just the in-flight
+                  flag. Previously enabled whenever `submitting` was false, so
+                  an empty or invalid form was submittable and failed only
+                  after a round trip. The same predicate the submit handler
+                  enforces is now evaluated up front (isEntryValid), so the
+                  control states its availability instead of accepting a click
+                  it will reject. The handler's checks are deliberately kept —
+                  a disabled attribute is a UI affordance, never a validation
+                  boundary. */}
               <button
                 type="submit"
-                disabled={submitting}
+                disabled={!isEntryValid || submitting}
                 className="w-full flex items-center justify-center gap-2 rounded-2xl bg-indigo-600 text-white py-3 text-sm font-semibold uppercase tracking-wide hover:bg-indigo-500 transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
               >
                 {submitting && <Loader2 size={14} className="animate-spin" />}
