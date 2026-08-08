@@ -139,9 +139,16 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
   // therefore what assignees) they can see to that same department.
   const [allProfiles, setAllProfiles] = useState<AssignableProfileRow[]>([]);
   const [profilesError, setProfilesError] = useState<string | null>(null);
+  // DP-FIND-51 — the roster arrives asynchronously while the form is already
+  // interactive. Without an explicit in-flight flag, an empty `allProfiles`
+  // is indistinguishable from "this department genuinely has nobody", so the
+  // assignee <select> renders empty and the form stays submittable against a
+  // roster that has not resolved yet.
+  const [isLoadingProfiles, setIsLoadingProfiles] = useState(true);
 
   useEffect(() => {
     let cancelled = false;
+    setIsLoadingProfiles(true);
     fetchAssignableProfiles(currentUser.department)
       .then(result => {
         if (cancelled) return;
@@ -157,6 +164,11 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
         if (cancelled) return;
         setProfilesError(err instanceof Error ? err.message : 'Failed to load personnel.');
         setAllProfiles([]);
+      })
+      // Cleared in both outcomes. Leaving it set on the error path would
+      // disable the form permanently with a spinner that never resolves.
+      .finally(() => {
+        if (!cancelled) setIsLoadingProfiles(false);
       });
     return () => {
       cancelled = true;
@@ -169,6 +181,25 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
     () => allProfiles.filter(p => p.department === draftDepartment),
     [allProfiles, draftDepartment]
   );
+
+  /**
+   * DP-FIND-52 — clear the assignee whenever the department changes.
+   *
+   * draftAssignee is seeded with currentUser.id and the option list is
+   * re-derived from draftDepartment. Switching department therefore left a
+   * stale id selected that is no longer in the visible options: the <select>
+   * showed a blank value while state still held the old operator, and
+   * submitting wrote an assignee from the WRONG department — a real
+   * cross-department delegation, silently.
+   *
+   * Reset to '' (not to currentUser.id) so the field is visibly unset and the
+   * operator must make a deliberate choice. Guarded on `showNewTask` so this
+   * cannot stomp a selection while the modal is closed.
+   */
+  useEffect(() => {
+    if (!showNewTask) return;
+    setDraftAssignee(prev => (draftDeptUsers.some(p => p.id === prev) ? prev : ''));
+  }, [draftDepartment, draftDeptUsers, showNewTask]);
 
   useEffect(() => {
     if (!showNewTask) {
@@ -882,15 +913,22 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
                 />
               </div>
               <div>
-                <label className={`block text-xs font-bold mb-2 ${t.sub}`}>Assignee</label>
+                <label className={`block text-xs font-bold mb-2 ${t.sub}`}>
+                  Assignee
+                  {/* DP-FIND-51 — the roster's in-flight state is stated, not
+                      implied by an empty dropdown. */}
+                  {isLoadingProfiles && (
+                    <span className="ml-2 text-[10px] font-medium text-zinc-500">Loading personnel…</span>
+                  )}
+                </label>
                 <select
                   value={draftAssignee}
                   onChange={e => setDraftAssignee(e.target.value)}
-                  // draftDepartment always holds a valid value in this form
-                  // (defaults to currentUser.department, no blank option), so
-                  // this never actually disables in practice — kept explicit
-                  // per DP-BUG-01 rather than relying on that invariant.
-                  disabled={!draftDepartment}
+                  // DP-FIND-51: also disabled while the roster resolves. An
+                  // enabled-but-empty select invites a selection that cannot
+                  // be made, and previously left draftAssignee holding its
+                  // seeded default with no matching option on screen.
+                  disabled={!draftDepartment || isLoadingProfiles}
                   className={`w-full rounded-2xl border px-4 py-3 text-sm outline-none ${t.input} disabled:opacity-50 disabled:cursor-not-allowed`}
                 >
                   {/* Cross-referenced against the department chosen below
@@ -970,9 +1008,21 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
                     the button appeared simply not to work. The control is now
                     disabled until the form can actually succeed. The handler's
                     guard stays — `disabled` is an affordance, not a boundary. */}
+                {/* DP-FIND-51/54/56 — the CTA now states the full contract:
+                    title, department, a REQUIRED due date, a resolved roster,
+                    and no submission already in flight. handleSubmit bailed
+                    silently on a missing title or due date, so the button
+                    simply appeared not to work. Handler guards remain — a
+                    disabled attribute is an affordance, never a boundary. */}
                 <button
                   type="submit"
-                  disabled={!draftTitle.trim() || !draftDepartment || isCreatingTask}
+                  disabled={
+                    !draftTitle.trim() ||
+                    !draftDepartment ||
+                    !draftDueDate.trim() ||
+                    isLoadingProfiles ||
+                    isCreatingTask
+                  }
                   className={`rounded-2xl px-5 py-3 text-sm font-semibold transition-colors duration-150 disabled:opacity-60 disabled:cursor-not-allowed ${dark ? 'bg-zinc-900 text-white hover:bg-zinc-800' : 'bg-zinc-100 text-black hover:bg-zinc-200'}`}
                 >
                   {isCreatingTask ? 'Deploying…' : 'Deploy Task'}

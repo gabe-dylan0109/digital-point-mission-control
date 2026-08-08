@@ -4,6 +4,7 @@ import { createServerClient } from '@supabase/ssr';
 import { cookies } from 'next/headers';
 import { revalidatePath } from 'next/cache';
 import type { ArmoryAsset, ArmoryIcon } from '../../lib/types';
+import { validateExternalUrl } from '../../lib/safe-url';
 
 /** Avatar signed-URL lifetime, seconds (DP-FIND-46). */
 const AVATAR_SIGNED_URL_TTL_SECONDS = 3600;
@@ -337,7 +338,13 @@ export async function createArmoryAsset(
   const fileEntry = formData.get('file');
   const file = fileEntry instanceof File && fileEntry.size > 0 ? fileEntry : null;
 
-  let url: string | null = typedUrl || null;
+  // DP-FIND-57 — scheme allow-list on the write path. A refused URL fails
+  // loudly rather than being coerced to null, so an attempt to store
+  // 'javascript:…' is reported instead of silently discarded.
+  const urlCheck = validateExternalUrl(typedUrl);
+  if ('error' in urlCheck) return { error: urlCheck.error };
+
+  let url: string | null = urlCheck.url;
 
   if (file) {
     // Checked here as well as by the bucket's file_size_limit so the operator
@@ -438,7 +445,14 @@ export async function updateArmoryAsset(
   if ('title' in patch) payload.title = patch.title?.trim() ?? '';
   if ('subtitle' in patch) payload.subtitle = patch.subtitle?.trim() ?? '';
   if ('icon' in patch && patch.icon) payload.icon = patch.icon;
-  if ('url' in patch) payload.url = patch.url?.trim() || null;
+  // DP-FIND-57 — the edit path is validated identically to create. Guarding
+  // only the create path would leave an unvalidated write available to anyone
+  // who calls this action directly.
+  if ('url' in patch) {
+    const urlCheck = validateExternalUrl(patch.url);
+    if ('error' in urlCheck) return { error: urlCheck.error };
+    payload.url = urlCheck.url;
+  }
   if ('department' in patch) payload.department = patch.department?.trim() || null;
   if ('pinned' in patch && patch.pinned !== undefined) payload.pinned = patch.pinned;
 

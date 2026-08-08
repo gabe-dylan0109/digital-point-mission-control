@@ -8,6 +8,7 @@ import type { User } from '../lib/types';
 import { Package, Pin, Key, Database, ExternalLink, X, BookOpen, FileCheck2, Download } from 'lucide-react';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import KnowledgeVault from './KnowledgeVault';
+import { safeHref } from '../lib/safe-url';
 
 interface ArmoryProps {
   dark: boolean;
@@ -240,9 +241,9 @@ export default function Armory({ dark }: ArmoryProps) {
               <div className="flex items-start gap-3 pr-6">
                 <Icon size={16} className={`${t.sub} shrink-0 mt-0.5`} />
                 <div className="min-w-0">
-                  {asset.url ? (
+                  {safeHref(asset.url) ? (
                     <a
-                      href={asset.url}
+                      href={safeHref(asset.url)}
                       target="_blank"
                       rel="noopener noreferrer"
                       className={`font-semibold mb-1 block truncate hover:underline underline-offset-2 ${t.text}`}
@@ -257,9 +258,9 @@ export default function Armory({ dark }: ArmoryProps) {
               </div>
 
               <div className="mt-4 pt-4 border-t border-current/10 flex items-center gap-2">
-                {asset.url ? (
+                {safeHref(asset.url) ? (
                   <a
-                    href={downloadHref(asset.url)}
+                    href={downloadHref(safeHref(asset.url)!)}
                     download
                     target="_blank"
                     rel="noopener noreferrer"

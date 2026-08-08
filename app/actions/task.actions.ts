@@ -144,6 +144,23 @@ export async function createTask(
     throw new Error('Unauthorized');
   }
 
+  // DP-FIND-56 — due_date is a REQUIRED contract, enforced server-side.
+  // The client now disables Deploy until a date is picked, but a Server
+  // Action is a real network endpoint: it cannot assume the request came from
+  // that form. Rejected BEFORE generateDisplayId() so a refused task does not
+  // consume a display_id sequence number and leave a gap in the ledger.
+  //
+  // ISO-shape checked, not just non-empty: `<input type="date">` yields
+  // YYYY-MM-DD, and anything else reaching a `date` column raises Postgres
+  // 22007 as an opaque driver error rather than an actionable message.
+  const dueDate = data.dueDate?.trim();
+  if (!dueDate) {
+    return { error: 'A due date is required.' };
+  }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dueDate)) {
+    return { error: 'Due date must be a valid calendar date (YYYY-MM-DD).' };
+  }
+
   const displayId = await generateDisplayId(supabase, data.department);
 
   // status is still omitted — the column defaults to 'backlog' server-side
@@ -159,7 +176,7 @@ export async function createTask(
     // Empty string coerced to null: Postgres rejects '' for a `date` column
     // with 22007 (invalid input syntax), so an untouched date picker would
     // otherwise fail the whole insert rather than simply leaving it unset.
-    due_date: data.dueDate || null,
+    due_date: dueDate,
     // Empty string coerced to null for the same reason as due_date: '' is
     // not a valid uuid and would fail the FK/type check outright.
     assignee_id: data.assigneeId || null,
@@ -241,7 +258,19 @@ export async function updateTaskDetails(
   const payload: Record<string, string | null> = {};
   if ('assigneeId' in patch) payload.assignee_id = patch.assigneeId || null;
   if ('description' in patch) payload.description = patch.description?.trim() || null;
-  if ('dueDate' in patch) payload.due_date = patch.dueDate || null;
+  // DP-FIND-56 — an EDIT may not clear a due date either. The key is only
+  // present when the field actually changed, so this rejects an attempt to
+  // blank it rather than forcing every unrelated patch to carry one.
+  if ('dueDate' in patch) {
+    const nextDue = patch.dueDate?.trim();
+    if (!nextDue) {
+      return { error: 'A due date is required and cannot be removed.' };
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(nextDue)) {
+      return { error: 'Due date must be a valid calendar date (YYYY-MM-DD).' };
+    }
+    payload.due_date = nextDue;
+  }
   if ('department' in patch && patch.department) payload.department = patch.department;
   if ('priority' in patch && patch.priority) payload.priority = patch.priority;
 

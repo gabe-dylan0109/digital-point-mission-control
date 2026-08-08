@@ -221,6 +221,61 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
     setSubmitError(null);
   };
 
+  /**
+   * DP-FIND-55 (state destruction) — carry shared fields across the
+   * Invoice/Expense toggle.
+   *
+   * invoiceForm and expenseForm are separate state objects, so flipping the
+   * toggle swapped in the OTHER form's values and silently abandoned whatever
+   * had been typed. Amount, status and date are conceptually the same field
+   * on both sides — only the two identity fields genuinely differ
+   * (description/client vs item/vendor) and those are correctly left alone.
+   *
+   * The date field is named differently per side (dueDate vs expenseDate) but
+   * means the same thing to the user, so it is mapped across rather than
+   * dropped on a name mismatch.
+   */
+  const switchEntryType = (next: 'invoice' | 'expense') => {
+    if (next === entryType) return;
+    // DP-FIND-55 (stale errors) — a pinned error from the previous attempt
+    // must not survive a context switch; it would read as a complaint about
+    // the form now on screen.
+    setSubmitError(null);
+
+    if (next === 'expense') {
+      setExpenseForm(prev => ({
+        ...prev,
+        amount: invoiceForm.amount,
+        status: invoiceForm.status,
+        expenseDate: invoiceForm.dueDate,
+      }));
+    } else {
+      setInvoiceForm(prev => ({
+        ...prev,
+        amount: expenseForm.amount,
+        status: expenseForm.status,
+        dueDate: expenseForm.expenseDate,
+      }));
+    }
+    setEntryType(next);
+  };
+
+  /**
+   * DP-FIND-55 (stale errors) — every field edit clears the pinned server
+   * error. Without this, a rejection stayed on screen while the user
+   * corrected the very field it referred to, so the message contradicted the
+   * form's current contents until the next submit.
+   */
+  const patchInvoice = (patch: Partial<typeof EMPTY_INVOICE_FORM>) => {
+    setSubmitError(null);
+    setInvoiceForm(prev => ({ ...prev, ...patch }));
+  };
+
+  const patchExpense = (patch: Partial<typeof EMPTY_EXPENSE_FORM>) => {
+    setSubmitError(null);
+    setExpenseForm(prev => ({ ...prev, ...patch }));
+  };
+
   const closeModal = () => {
     setShowAddModal(false);
     resetForms();
@@ -623,14 +678,14 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
               <div className={`flex items-center rounded-xl border p-1 ${dark ? 'border-zinc-800' : 'border-zinc-200'}`}>
                 <button
                   type="button"
-                  onClick={() => setEntryType('invoice')}
+                  onClick={() => switchEntryType('invoice')}
                   className={`flex-1 rounded-lg py-2 text-xs font-bold uppercase tracking-wide transition-colors ${entryType === 'invoice' ? 'bg-indigo-600 text-white' : sub}`}
                 >
                   Invoice
                 </button>
                 <button
                   type="button"
-                  onClick={() => setEntryType('expense')}
+                  onClick={() => switchEntryType('expense')}
                   className={`flex-1 rounded-lg py-2 text-xs font-bold uppercase tracking-wide transition-colors ${entryType === 'expense' ? 'bg-indigo-600 text-white' : sub}`}
                 >
                   Expense
@@ -643,7 +698,7 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
                     <label className={`block text-[10px] font-bold tracking-wider uppercase mb-1.5 ${label}`}>Description</label>
                     <input
                       value={invoiceForm.description}
-                      onChange={e => setInvoiceForm(prev => ({ ...prev, description: e.target.value }))}
+                      onChange={e => patchInvoice({ description: e.target.value })}
                       className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none ${input}`}
                     />
                   </div>
@@ -651,7 +706,7 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
                     <label className={`block text-[10px] font-bold tracking-wider uppercase mb-1.5 ${label}`}>Client</label>
                     <input
                       value={invoiceForm.client}
-                      onChange={e => setInvoiceForm(prev => ({ ...prev, client: e.target.value }))}
+                      onChange={e => patchInvoice({ client: e.target.value })}
                       className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none ${input}`}
                     />
                   </div>
@@ -661,7 +716,7 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
                       <input
                         type="number" min="0" step="0.01"
                         value={invoiceForm.amount}
-                        onChange={e => setInvoiceForm(prev => ({ ...prev, amount: e.target.value }))}
+                        onChange={e => patchInvoice({ amount: e.target.value })}
                         className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none ${input}`}
                       />
                     </div>
@@ -670,7 +725,7 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
                       <input
                         type="date"
                         value={invoiceForm.dueDate}
-                        onChange={e => setInvoiceForm(prev => ({ ...prev, dueDate: e.target.value }))}
+                        onChange={e => patchInvoice({ dueDate: e.target.value })}
                         className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none ${input}`}
                       />
                     </div>
@@ -679,7 +734,7 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
                     <label className={`block text-[10px] font-bold tracking-wider uppercase mb-1.5 ${label}`}>Status</label>
                     <select
                       value={invoiceForm.status}
-                      onChange={e => setInvoiceForm(prev => ({ ...prev, status: e.target.value as LedgerStatus }))}
+                      onChange={e => patchInvoice({ status: e.target.value as LedgerStatus })}
                       className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none ${input}`}
                     >
                       <option value="Pending">Pending</option>
@@ -694,7 +749,7 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
                     <label className={`block text-[10px] font-bold tracking-wider uppercase mb-1.5 ${label}`}>Item</label>
                     <input
                       value={expenseForm.item}
-                      onChange={e => setExpenseForm(prev => ({ ...prev, item: e.target.value }))}
+                      onChange={e => patchExpense({ item: e.target.value })}
                       className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none ${input}`}
                     />
                   </div>
@@ -702,7 +757,7 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
                     <label className={`block text-[10px] font-bold tracking-wider uppercase mb-1.5 ${label}`}>Vendor</label>
                     <input
                       value={expenseForm.vendor}
-                      onChange={e => setExpenseForm(prev => ({ ...prev, vendor: e.target.value }))}
+                      onChange={e => patchExpense({ vendor: e.target.value })}
                       className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none ${input}`}
                     />
                   </div>
@@ -712,7 +767,7 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
                       <input
                         type="number" min="0" step="0.01"
                         value={expenseForm.amount}
-                        onChange={e => setExpenseForm(prev => ({ ...prev, amount: e.target.value }))}
+                        onChange={e => patchExpense({ amount: e.target.value })}
                         className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none ${input}`}
                       />
                     </div>
@@ -721,7 +776,7 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
                       <input
                         type="date"
                         value={expenseForm.expenseDate}
-                        onChange={e => setExpenseForm(prev => ({ ...prev, expenseDate: e.target.value }))}
+                        onChange={e => patchExpense({ expenseDate: e.target.value })}
                         className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none ${input}`}
                       />
                     </div>
@@ -730,7 +785,7 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
                     <label className={`block text-[10px] font-bold tracking-wider uppercase mb-1.5 ${label}`}>Status</label>
                     <select
                       value={expenseForm.status}
-                      onChange={e => setExpenseForm(prev => ({ ...prev, status: e.target.value as LedgerStatus }))}
+                      onChange={e => patchExpense({ status: e.target.value as LedgerStatus })}
                       className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none ${input}`}
                     >
                       <option value="Pending">Pending</option>

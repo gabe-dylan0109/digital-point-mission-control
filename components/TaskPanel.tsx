@@ -32,6 +32,7 @@ import {
   Package, MessageSquare, Lock, Pin, Key, Database, ExternalLink, BookOpen, FileX2,
 } from 'lucide-react';
 import { SOPContent } from './KnowledgeVault';
+import { safeHref } from '../lib/safe-url';
 
 const ALL_STATUSES: { key: TaskStatus; label: string; tier3Label?: string; icon: React.ElementType }[] = [
   { key: 'backlog',     label: 'Backlog',     icon: CircleDashed },
@@ -203,6 +204,8 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
   // also what the department-change remap logic below filters client-side.
   const [assignableProfiles, setAssignableProfiles] = useState<AssignableProfileRow[]>([]);
   const [profilesError, setProfilesError] = useState<string | null>(null);
+  /** DP-FIND-51 — true while the roster is in flight; gates the select and Save. */
+  const [isLoadingProfiles, setIsLoadingProfiles] = useState(true);
 
   // C-2 FIX: mention candidates now come from the SAME live
   // `assignableProfiles` roster this panel already fetches from
@@ -289,6 +292,10 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
 
   useEffect(() => {
     let cancelled = false;
+    // DP-FIND-51 — this refetches on every department change, so the window
+    // where the roster is stale-or-empty recurs throughout the panel's life,
+    // not just on mount. The flag gates the select and Save for that window.
+    setIsLoadingProfiles(true);
     fetchAssignableProfiles(draftTask.department)
       .then(result => {
         if (cancelled) return;
@@ -304,11 +311,36 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
         if (cancelled) return;
         setProfilesError(err instanceof Error ? err.message : 'Failed to load assignable users.');
         setAssignableProfiles([]);
+      })
+      .finally(() => {
+        if (!cancelled) setIsLoadingProfiles(false);
       });
     return () => {
       cancelled = true;
     };
   }, [draftTask.department]);
+
+  /**
+   * DP-FIND-52 — drop an assignee who is not in the freshly-loaded roster.
+   *
+   * Reassigning a task to another department leaves draftTask.assigneeId
+   * pointing at someone from the PREVIOUS department. The select renders
+   * blank (no matching option) while state still holds the old id, and saving
+   * then writes a cross-department assignment the UI never showed.
+   *
+   * Deliberately waits for isLoadingProfiles to clear: during the fetch the
+   * roster is legitimately empty, and clearing then would wipe a valid
+   * assignee on every department change before the replacement list arrives.
+   */
+  useEffect(() => {
+    if (isLoadingProfiles) return;
+    setDraftTask(prev => {
+      if (!prev.assigneeId) return prev;
+      return assignableProfiles.some(p => p.id === prev.assigneeId)
+        ? prev
+        : { ...prev, assigneeId: null };
+    });
+  }, [assignableProfiles, isLoadingProfiles]);
 
   // Known limitation: for a Tier 2/3 viewer, assignableProfiles is already
   // server-filtered to the task's current department, so an assignee who
@@ -564,7 +596,11 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
                         // explicit Unassigned option below maps back to null.
                         value={draftTask.assigneeId ?? ''}
                         onChange={e => updateDraft({ assigneeId: e.target.value || null })}
-                        disabled={assignableProfiles.length === 0}
+                        // DP-FIND-51: gated on the explicit in-flight flag as
+                        // well as emptiness. A resolved-but-genuinely-empty
+                        // roster and an unresolved one are different states
+                        // that `length === 0` alone conflates.
+                        disabled={isLoadingProfiles || assignableProfiles.length === 0}
                         className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none cursor-pointer disabled:cursor-not-allowed disabled:opacity-60 ${input}`}
                       >
                         {assignableProfiles.length === 0 && !profilesError && (
@@ -769,9 +805,19 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
                 </div>
               </div>
 
+              {/* DP-FIND-51/56 — Save is blocked while the roster resolves
+                  (a save mid-flight can persist an assignee the user never
+                  saw offered) and while due date is empty, which is now a
+                  required field on this contract. */}
+              {!draftTask.dueDate && (
+                <p className="mt-6 -mb-4 text-xs font-medium text-amber-400">
+                  A due date is required before this task can be saved.
+                </p>
+              )}
               <button
                 onClick={handleSave}
-                className={`mt-8 w-full rounded-xl font-bold py-2.5 text-sm transition-colors duration-150 uppercase tracking-wide ${
+                disabled={isLoadingProfiles || !draftTask.dueDate}
+                className={`mt-8 w-full rounded-xl font-bold py-2.5 text-sm transition-colors duration-150 uppercase tracking-wide disabled:opacity-50 disabled:cursor-not-allowed ${
                   dark ? 'bg-white text-black hover:bg-zinc-200' : 'bg-zinc-900 text-white hover:bg-zinc-800'
                 }`}
               >
@@ -799,7 +845,7 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
                     return (
                       <a
                         key={att.id}
-                        href={att.asset.url || '#'}
+                        href={safeHref(att.asset.url)}
                         target={att.asset.url ? '_blank' : undefined}
                         rel={att.asset.url ? 'noopener noreferrer' : undefined}
                         className={`flex items-center gap-3 rounded-xl border p-3 transition-colors duration-150 ${dark ? 'border-zinc-800 hover:border-zinc-600' : 'border-zinc-400 hover:border-zinc-600'}`}
