@@ -309,7 +309,9 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
       })
       .catch(err => {
         if (cancelled) return;
-        setProfilesError(err instanceof Error ? err.message : 'Failed to load assignable users.');
+        // DP-FIND-63 — masked.
+        console.error('[TaskPanel] fetchAssignableProfiles threw:', err);
+        setProfilesError('Assignable personnel could not be loaded.');
         setAssignableProfiles([]);
       })
       .finally(() => {
@@ -517,7 +519,18 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
         } ${panel}`}
       >
         <div className="p-6">
-          <div className="flex items-center justify-between mb-6">
+          {/* DP-FIND-67 — sticky header.
+              The scroll container is the <aside> above (overflow-y-auto), so a
+              `sticky top-0` child sticks to ITS top. Negative margins pull the
+              bar out of this wrapper's p-6 so it spans full width and covers
+              content passing beneath, with matching padding restored inside.
+              backdrop-blur + a translucent tint keeps the Humanist Depth
+              frosted feel rather than a flat opaque slab. z-10 sits above the
+              scrolling body but below the drawer's own z-50 shell. */}
+          <div className={`sticky top-0 z-10 -mx-6 -mt-6 mb-6 px-6 pt-6 pb-4 backdrop-blur-md ${
+            dark ? 'bg-bgPanel/85 border-b border-zinc-800/60' : 'bg-bgOffWhite/85 border-b border-zinc-400/50'
+          }`}>
+          <div className="flex items-center justify-between mb-4">
             <span className={`font-mono text-sm ${label}`}>{task.id}</span>
             <div className="flex items-center gap-3">
               {showDelete && onDelete && (
@@ -537,8 +550,9 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
           <input
             value={draftTask.title}
             onChange={e => updateDraft({ title: e.target.value })}
-            className={`w-full rounded-xl border px-4 py-3 text-lg font-semibold outline-none focus:border-zinc-500 mb-4 ${input}`}
+            className={`w-full rounded-xl border px-4 py-3 text-lg font-semibold outline-none focus:border-zinc-500 ${input}`}
           />
+          </div>
 
           {/* ── Tab strip ──────────────────────────────────────────────────── */}
           <div className={`flex items-center gap-1 mb-5 border-b ${dark ? 'border-zinc-800' : 'border-zinc-400'}`}>
@@ -830,14 +844,26 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
             <>
             <div className="space-y-2">
               {resolvedAttachments.length === 0 ? (
-                /* Styled empty state, not a bare sentence. The Files tab was
-                   otherwise a near-blank panel that read as a failed load
-                   rather than a task with nothing attached. */
-                <div className={`rounded-xl border border-dashed py-8 px-6 text-center ${dark ? 'border-zinc-800' : 'border-zinc-300'}`}>
-                  <FileX2 size={20} className={`mx-auto mb-2 ${label}`} />
-                  <p className={`text-xs font-semibold ${dark ? 'text-zinc-300' : 'text-zinc-700'}`}>No Document Linked</p>
-                  <p className={`mt-1 text-xs ${label}`}>No Armory assets are attached to this task.</p>
-                </div>
+                /* DP-FIND-71 — the large "No Document Linked" panel now renders
+                   ONLY when the tab is genuinely empty, i.e. no Armory assets
+                   AND no linked SOPs. It previously keyed on attachments alone,
+                   so a task with zero assets but three linked SOPs announced
+                   "No Document Linked" directly above a list of linked
+                   documents — two statements on one screen contradicting each
+                   other.
+
+                   When SOPs ARE present the empty state degrades to a single
+                   quiet line: the section still explains why it has no cards,
+                   without overclaiming that the tab holds nothing. */
+                linkedSops.length === 0 ? (
+                  <div className={`rounded-xl border border-dashed py-8 px-6 text-center ${dark ? 'border-zinc-800' : 'border-zinc-300'}`}>
+                    <FileX2 size={20} className={`mx-auto mb-2 ${label}`} />
+                    <p className={`text-xs font-semibold ${dark ? 'text-zinc-300' : 'text-zinc-700'}`}>No Document Linked</p>
+                    <p className={`mt-1 text-xs ${label}`}>No Armory assets or SOPs are attached to this task.</p>
+                  </div>
+                ) : (
+                  <p className={`text-xs ${label}`}>No Armory assets attached — see Linked SOPs below.</p>
+                )
               ) : (
                 resolvedAttachments.map(att => {
                   if (att.status === 'ok') {

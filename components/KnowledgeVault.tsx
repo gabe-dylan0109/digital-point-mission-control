@@ -119,7 +119,9 @@ export default function KnowledgeVault({ dark }: KnowledgeVaultProps) {
         setDocuments(result);
       }
     } catch (err) {
-      setLoadError(err instanceof Error ? err.message : 'Failed to load Knowledge Vault documents.');
+      // DP-FIND-63 — masked.
+      console.error('[KnowledgeVault] loadDocuments threw:', err);
+      setLoadError('Documents could not be loaded. Please try again.');
     }
     setIsLoading(false);
   }, []);

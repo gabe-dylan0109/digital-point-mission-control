@@ -101,7 +101,9 @@ export default function DashboardShell({ currentUser: initialUser, tasks: initia
       setTasks(prev => prev.filter(t => t.id !== taskId));
     } catch (err) {
       // deleteTask throws on an absent session. Surfaced, never swallowed.
-      setTaskDeleteError(err instanceof Error ? err.message : 'Failed to delete task.');
+      // DP-FIND-63 — opaque to the UI, full detail to the console.
+      console.error('[DashboardShell] deleteTask threw:', err);
+      setTaskDeleteError('The task could not be deleted. Please try again.');
     }
   }, []);
 

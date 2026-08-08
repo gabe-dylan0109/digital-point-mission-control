@@ -36,8 +36,19 @@ const BUDGET_COLORS: { bar: string; track: string }[] = [
   { bar: 'bg-emerald-500', track: 'bg-emerald-950/40' },
 ];
 
-const EMPTY_INVOICE_FORM = { description: '', client: '', amount: '', status: 'Pending' as LedgerStatus, dueDate: '' };
-const EMPTY_EXPENSE_FORM = { item: '', vendor: '', amount: '', status: 'Pending' as LedgerStatus, expenseDate: '' };
+// DP-FIND-58 — `department` carries a canonical Department SLUG. '' means
+// company-wide, which the server stores as NULL and RLS shows to Tier 1 only.
+const EMPTY_INVOICE_FORM = { description: '', client: '', amount: '', status: 'Pending' as LedgerStatus, dueDate: '', department: '' };
+const EMPTY_EXPENSE_FORM = { item: '', vendor: '', amount: '', status: 'Pending' as LedgerStatus, expenseDate: '', department: '' };
+
+/** Slug + label pairs. Slugs match the CHECK constraint; labels are shown. */
+const LEDGER_DEPARTMENTS: { slug: string; label: string }[] = [
+  { slug: 'software', label: 'Software' },
+  { slug: 'design', label: 'Design' },
+  { slug: 'data', label: 'Data' },
+  { slug: 'comms', label: 'Comms & PR' },
+  { slug: 'executive-ops', label: 'Executive Ops' },
+];
 
 function StatusPill({ status }: { status: LedgerStatus }) {
   return (
@@ -106,7 +117,11 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
         setOverview(result);
       }
     } catch (err) {
-      setLoadError(err instanceof Error ? err.message : 'Failed to load financial data.');
+      // DP-FIND-63 — a thrown exception here is a framework/network fault,
+      // not an operator-actionable one. Its message (and stack) go to the
+      // console; the UI gets an opaque line.
+      console.error('[FinancialLedger] loadOverview threw:', err);
+      setLoadError('Financial data could not be loaded. Please try again.');
     }
     setIsLoading(false);
   }, []);
@@ -248,6 +263,7 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
         amount: invoiceForm.amount,
         status: invoiceForm.status,
         expenseDate: invoiceForm.dueDate,
+        department: invoiceForm.department,
       }));
     } else {
       setInvoiceForm(prev => ({
@@ -255,6 +271,7 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
         amount: expenseForm.amount,
         status: expenseForm.status,
         dueDate: expenseForm.expenseDate,
+        department: expenseForm.department,
       }));
     }
     setEntryType(next);
@@ -315,6 +332,7 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
               amount: amountValue,
               status: invoiceForm.status,
               dueDate: invoiceForm.dueDate || undefined,
+              department: invoiceForm.department || null,
             })
           : await createFinancialEntry({
               transactionType: TRANSACTION_TYPE.payable,
@@ -323,6 +341,7 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
               amount: amountValue,
               status: expenseForm.status,
               dueDate: expenseForm.expenseDate || undefined,
+              department: expenseForm.department || null,
             });
 
       if ('error' in result) {
@@ -339,7 +358,10 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
       // brings the new row onto screen.
       await loadOverview();
     } catch (err) {
-      setSubmitError(err instanceof Error ? err.message : 'Failed to save entry.');
+      // DP-FIND-63 — same reasoning. The modal stays open with a generic
+      // message; the real cause is in the server/browser console.
+      console.error('[FinancialLedger] handleSubmit threw:', err);
+      setSubmitError('An unexpected error occurred. Your entry was not saved.');
     }
     setSubmitting(false);
   };
@@ -742,6 +764,24 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
                       <option value="Overdue">Overdue</option>
                     </select>
                   </div>
+
+                {/* DP-FIND-58 — department scoping. Company-wide (NULL) is
+                    visible to Tier 1 only; a named department is additionally
+                    visible to that department's Tier 2/3 operators. Stores the
+                    canonical SLUG, displays the label. */}
+                <div>
+                  <label className={`block text-[10px] font-bold tracking-wider uppercase mb-1.5 ${label}`}>Department</label>
+                  <select
+                    value={invoiceForm.department}
+                    onChange={e => patchInvoice({ department: e.target.value })}
+                    className={`dp-select w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none ${input}`}
+                  >
+                    <option value="">Company-wide (executive only)</option>
+                    {LEDGER_DEPARTMENTS.map(d => (
+                      <option key={d.slug} value={d.slug}>{d.label}</option>
+                    ))}
+                  </select>
+                </div>
                 </div>
               ) : (
                 <div className="space-y-4">
@@ -793,6 +833,24 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
                       <option value="Overdue">Overdue</option>
                     </select>
                   </div>
+
+                {/* DP-FIND-58 — department scoping. Company-wide (NULL) is
+                    visible to Tier 1 only; a named department is additionally
+                    visible to that department's Tier 2/3 operators. Stores the
+                    canonical SLUG, displays the label. */}
+                <div>
+                  <label className={`block text-[10px] font-bold tracking-wider uppercase mb-1.5 ${label}`}>Department</label>
+                  <select
+                    value={expenseForm.department}
+                    onChange={e => patchExpense({ department: e.target.value })}
+                    className={`dp-select w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none ${input}`}
+                  >
+                    <option value="">Company-wide (executive only)</option>
+                    {LEDGER_DEPARTMENTS.map(d => (
+                      <option key={d.slug} value={d.slug}>{d.label}</option>
+                    ))}
+                  </select>
+                </div>
                 </div>
               )}
 

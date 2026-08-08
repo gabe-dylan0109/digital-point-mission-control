@@ -232,7 +232,9 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
       })
       .catch(err => {
         if (cancelled) return;
-        setProfilesError(err instanceof Error ? err.message : 'Failed to load personnel.');
+        // DP-FIND-63 — masked.
+        console.error('[MissionBoard] fetchAssignableProfiles threw:', err);
+        setProfilesError('Personnel could not be loaded. Please try again.');
         setAllProfiles([]);
       })
       // Cleared in both outcomes. Leaving it set on the error path would
@@ -1129,7 +1131,11 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
                   }
                   className={`rounded-2xl px-5 py-3 text-sm font-semibold transition-colors duration-150 disabled:opacity-60 disabled:cursor-not-allowed ${dark ? 'bg-zinc-900 text-white hover:bg-zinc-800' : 'bg-zinc-100 text-black hover:bg-zinc-200'}`}
                 >
-                  {isCreatingTask ? 'Deploying…' : 'Deploy Task'}
+                  {/* DP-FIND-70 — renamed from "Deploy Task". "Deployed" is the TERMINAL
+    kanban status, so a Deploy button on the CREATE form implied the new
+    task would land there rather than in Backlog, which is where it
+    actually goes. */}
+                  {isCreatingTask ? 'Creating…' : 'Create Task'}
                 </button>
               </div>
             </form>

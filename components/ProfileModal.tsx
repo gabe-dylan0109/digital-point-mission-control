@@ -267,7 +267,9 @@ export default function ProfileModal({ user, dark, onClose, onUpdate }: ProfileM
         });
       }
     } catch (err) {
-      setProfileError(err instanceof Error ? err.message : 'Failed to save profile.');
+      // DP-FIND-63 — masked.
+      console.error('[ProfileModal] updateProfile threw:', err);
+      setProfileError('Your profile could not be saved. Please try again.');
     }
     setIsSavingProfile(false);
   };

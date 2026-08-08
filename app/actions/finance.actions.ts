@@ -90,7 +90,16 @@ export interface CreateFinancialEntryInput {
   amount: number;
   status: LedgerStatus;
   dueDate?: string;
+  /**
+   * DP-FIND-58 — canonical Department SLUG, or null/omitted for a
+   * company-wide entry. Drives the department-scoped SELECT policy: a NULL
+   * department is Tier 1 only.
+   */
+  department?: string | null;
 }
+
+/** Canonical Department union — must match the CHECK constraint on the column. */
+const VALID_DEPARTMENT_SLUGS = ['software', 'design', 'data', 'comms', 'executive-ops', 'unassigned'];
 
 /**
  * App-level gate on top of (not instead of) RLS. Aligned to tier === 1 to
@@ -127,8 +136,19 @@ export async function fetchFinancialOverview(): Promise<FinancialOverview | { er
     supabase.from('project_budgets').select('*').order('created_at', { ascending: false }).returns<ProjectBudgetRow[]>(),
   ]);
 
-  if (financialsResult.error) return { error: financialsResult.error.message };
-  if (budgetsResult.error) return { error: budgetsResult.error.message };
+  // DP-FIND-63 — the raw PostgREST message is logged server-side and an
+  // opaque message is returned. A driver error can carry table names, column
+  // names, constraint names and fragments of the failing SQL; surfacing that
+  // in a toast hands an attacker a free schema map and tells an operator
+  // nothing they can act on.
+  if (financialsResult.error) {
+    console.error('[finance] fetchFinancialOverview financials:', financialsResult.error);
+    return { error: 'Financial data could not be loaded. Please try again.' };
+  }
+  if (budgetsResult.error) {
+    console.error('[finance] fetchFinancialOverview budgets:', budgetsResult.error);
+    return { error: 'Financial data could not be loaded. Please try again.' };
+  }
 
   return {
     financials: financialsResult.data,
@@ -162,6 +182,14 @@ export async function createFinancialEntry(
   // created_by is NOT set — public.financials has no such column (verified
   // against the live schema). Adding it would fail the whole insert with
   // PGRST204.
+  // DP-FIND-58 — validated against the canonical union before the write.
+  // The column carries a CHECK constraint, so an unrecognised slug would
+  // surface as an opaque 23514 driver error rather than an actionable message.
+  const department = data.department?.trim() || null;
+  if (department !== null && !VALID_DEPARTMENT_SLUGS.includes(department)) {
+    return { error: 'Invalid department.' };
+  }
+
   const { error } = await supabase.from('financials').insert({
     transaction_type: data.transactionType,
     entity_name: data.entityName.trim(),
@@ -169,10 +197,16 @@ export async function createFinancialEntry(
     amount: data.amount,
     status: data.status,
     due_date: data.dueDate || null,
+    department,
   });
 
   if (error) {
-    return { error: error.message };
+    // DP-FIND-63 — logged in full, reported opaquely. The validation errors
+    // above are DIFFERENT and stay verbatim: those describe the operator's own
+    // input ("Amount must be greater than 0"), are actionable, and reveal
+    // nothing about the schema. Only DATABASE rejections are masked.
+    console.error('[finance] createFinancialEntry insert:', error);
+    return { error: 'The server rejected this entry. Please check the values and try again.' };
   }
 
   revalidatePath('/');

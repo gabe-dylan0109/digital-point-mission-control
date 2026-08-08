@@ -354,7 +354,10 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
         setProvisionTier(3);
       }
     } catch (err) {
-      setProvisionError(err instanceof Error ? err.message : 'Failed to provision operator.');
+      // DP-FIND-63 — masked. Provisioning touches auth.admin, whose errors
+      // can disclose account existence; that must not reach the UI.
+      console.error('[ExecutiveVault] provisionOperator threw:', err);
+      setProvisionError('The operator could not be provisioned. Please try again.');
     }
     setIsProvisioning(false);
   };
