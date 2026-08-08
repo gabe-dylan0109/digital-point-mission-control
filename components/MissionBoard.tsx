@@ -19,11 +19,45 @@ import {
 
 // react-three-fiber's <Canvas> touches WebGL/window at module-eval time, which
 // crashes during Next.js server rendering — ssr: false keeps it client-only.
+/**
+ * DP-FIND-69 — the fallback was a bare line of monospace text, which read as
+ * a console log rather than a loading state and popped abruptly when the
+ * canvas mounted.
+ *
+ * The three.js/R3F chunk is large, so this is on screen long enough to matter.
+ * It now renders a soft skeleton panel: a dual-ring spinner, a warm radial
+ * glow standing in for the graph's own lighting, and a fade-in so arrival is
+ * gradual rather than a flash of empty space.
+ *
+ * `animate-in fade-in` is not available (no tailwindcss-animate plugin), so
+ * the fade uses the stock `animate-pulse` on the glow plus `animate-spin` on
+ * the rings — both core Tailwind, no new dependency.
+ */
 const TopologyGraph = dynamic(() => import('./TopologyGraph'), {
   ssr: false,
   loading: () => (
-    <div className="flex flex-1 items-center justify-center text-xs font-mono uppercase tracking-widest text-zinc-500">
-      Loading 3D Topology…
+    <div className="relative flex flex-1 items-center justify-center overflow-hidden rounded-2xl">
+      {/* Warm radial wash — mirrors the mounted canvas's own lighting so the
+          transition reads as the scene resolving, not a panel swap. */}
+      <div
+        className="pointer-events-none absolute inset-0 animate-pulse"
+        style={{
+          background:
+            'radial-gradient(circle at 50% 45%, rgba(99,102,241,0.10) 0%, rgba(99,102,241,0.04) 35%, transparent 70%)',
+        }}
+      />
+      <div className="relative flex flex-col items-center gap-4">
+        {/* Dual concentric rings at different speeds — depth without a GIF or
+            an extra dependency. aria-hidden: the live text below announces. */}
+        <div className="relative h-12 w-12" aria-hidden="true">
+          <span className="absolute inset-0 rounded-full border-2 border-indigo-500/20" />
+          <span className="absolute inset-0 animate-spin rounded-full border-2 border-transparent border-t-indigo-400 [animation-duration:1.1s]" />
+          <span className="absolute inset-2 animate-spin rounded-full border-2 border-transparent border-b-indigo-300/60 [animation-duration:1.8s] [animation-direction:reverse]" />
+        </div>
+        <p className="text-[11px] font-medium tracking-wide text-zinc-500" role="status">
+          Rendering topology…
+        </p>
+      </div>
     </div>
   ),
 });
@@ -57,6 +91,42 @@ const STATUSES: { key: TaskStatus; label: string; tier3Label?: string; icon: Rea
   { key: 'review', label: 'Review', icon: Eye },
   { key: 'deployed', label: 'Deployed', tier3Label: 'Completed', icon: CheckCircle2 },
 ];
+
+/**
+ * DP-FIND-65 — priority indicator for Kanban cards.
+ *
+ * A glowing dot rather than a text badge: the card header already carries the
+ * task id and avatar, and a fourth text chip there would crowd the row at the
+ * 220px minimum column width. Colour + ring conveys rank at a glance; `title`
+ * and `aria-label` carry the actual word, so the meaning is never colour-only
+ * (a colour-blind operator gets the same information on hover and via a
+ * screen reader).
+ *
+ * Warm, muted Humanist Depth tones — deliberately not raw red/yellow/green.
+ */
+function PriorityDot({ priority }: { priority?: TaskPriority }) {
+  // Absent priority renders nothing rather than defaulting to a value the
+  // database never stated — an invented "MEDIUM" dot would read as real data.
+  if (!priority) return null;
+
+  const styles: Record<TaskPriority, { dot: string; ring: string }> = {
+    LOW:      { dot: 'bg-zinc-400',    ring: 'ring-zinc-400/25' },
+    MEDIUM:   { dot: 'bg-sky-400',     ring: 'ring-sky-400/25' },
+    HIGH:     { dot: 'bg-amber-400',   ring: 'ring-amber-400/30' },
+    CRITICAL: { dot: 'bg-rose-500',    ring: 'ring-rose-500/35' },
+  };
+  const s = styles[priority] ?? styles.MEDIUM;
+
+  return (
+    <span
+      title={`Priority: ${priority}`}
+      aria-label={`Priority ${priority}`}
+      className={`h-2 w-2 shrink-0 rounded-full ring-4 ${s.dot} ${s.ring} ${
+        priority === 'CRITICAL' ? 'animate-pulse' : ''
+      }`}
+    />
+  );
+}
 
 function StatusBadge({ status, dark }: { status: TaskStatus; dark: boolean }) {
   const map: Record<TaskStatus, string> = {
@@ -581,7 +651,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
             <select
               value={filters.status ?? 'ALL'}
               onChange={e => setFilters(f => ({ ...f, status: e.target.value === 'ALL' ? null : e.target.value as TaskStatus }))}
-              className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none cursor-pointer ${t.input}`}
+              className={`dp-select w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none cursor-pointer ${t.input}`}
             >
               <option value="ALL">All Statuses</option>
               {STATUSES.map(s => <option key={s.key} value={s.key}>{s.label}</option>)}
@@ -591,7 +661,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
               <select
                 value={filters.assigneeId ?? 'ALL'}
                 onChange={e => setFilters(f => ({ ...f, assigneeId: e.target.value === 'ALL' ? null : e.target.value }))}
-                className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none cursor-pointer ${t.input}`}
+                className={`dp-select w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none cursor-pointer ${t.input}`}
               >
                 <option value="ALL">All Assignees</option>
                 {assigneeOptions.map(u => <option key={u.id} value={u.id}>{u.full_name}</option>)}
@@ -602,7 +672,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
               <select
                 value={filters.department ?? 'ALL'}
                 onChange={e => setFilters(f => ({ ...f, department: e.target.value === 'ALL' ? null : e.target.value }))}
-                className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none cursor-pointer ${t.input}`}
+                className={`dp-select w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none cursor-pointer ${t.input}`}
               >
                 <option value="ALL">All Departments</option>
                 {SWITCHABLE_DEPARTMENTS.map(d => <option key={d} value={d}>{d}</option>)}
@@ -654,7 +724,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
         <select
           value={filters.status ?? 'ALL'}
           onChange={e => setFilters(f => ({ ...f, status: e.target.value === 'ALL' ? null : e.target.value as TaskStatus }))}
-          className={`rounded-full border px-3 py-1.5 text-xs font-medium outline-none cursor-pointer ${t.input}`}
+          className={`dp-select rounded-full border px-3 py-1.5 text-xs font-medium outline-none cursor-pointer ${t.input}`}
         >
           <option value="ALL">All Statuses</option>
           {STATUSES.map(s => <option key={s.key} value={s.key}>{s.label}</option>)}
@@ -667,7 +737,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
           <select
             value={filters.assigneeId ?? 'ALL'}
             onChange={e => setFilters(f => ({ ...f, assigneeId: e.target.value === 'ALL' ? null : e.target.value }))}
-            className={`rounded-full border px-3 py-1.5 text-xs font-medium outline-none cursor-pointer ${t.input}`}
+            className={`dp-select rounded-full border px-3 py-1.5 text-xs font-medium outline-none cursor-pointer ${t.input}`}
           >
             <option value="ALL">All Assignees</option>
             {assigneeOptions.map(u => <option key={u.id} value={u.id}>{u.full_name}</option>)}
@@ -681,7 +751,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
           <select
             value={filters.department ?? 'ALL'}
             onChange={e => setFilters(f => ({ ...f, department: e.target.value === 'ALL' ? null : e.target.value }))}
-            className={`rounded-full border px-3 py-1.5 text-xs font-medium outline-none cursor-pointer ${t.input}`}
+            className={`dp-select rounded-full border px-3 py-1.5 text-xs font-medium outline-none cursor-pointer ${t.input}`}
           >
             <option value="ALL">All Departments</option>
             {SWITCHABLE_DEPARTMENTS.map(d => <option key={d} value={d}>{d}</option>)}
@@ -763,7 +833,13 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
               onDragOver={e => { e.preventDefault(); setDragOverCol(col.key); }}
               onDragLeave={() => setDragOverCol(prev => (prev === col.key ? null : prev))}
               onDrop={e => { e.preventDefault(); handleDropOnColumn(col.key); }}
-              className={`w-[85vw] shrink-0 snap-center md:w-auto md:shrink md:flex-1 md:min-w-[220px] md:snap-align-none flex flex-col rounded-xl transition-colors duration-150 ${
+              // DP-FIND-61 — `min-h-0` is the load-bearing class here. A flex
+              // child's default `min-height: auto` refuses to shrink below its
+              // content, so the column grew to fit every card and pushed the
+              // overflow past the viewport instead of scrolling. min-h-0 lets
+              // it shrink to the available height so the inner list can own
+              // the scroll.
+              className={`w-[85vw] shrink-0 snap-center md:w-auto md:shrink md:flex-1 md:min-w-[220px] md:snap-align-none flex flex-col min-h-0 rounded-xl transition-colors duration-150 ${
                 dragOverCol === col.key ? (dark ? 'bg-zinc-900/40' : 'bg-zinc-100/70') : ''
               }`}
             >
@@ -784,7 +860,27 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
                   </button>
                 )}
               </header>
-              <div className="grid gap-2">
+              {/* DP-FIND-61 — the column body owns the scroll.
+                  flex-1 + min-h-0 + overflow-y-auto is the standard trio: without
+                  min-h-0 the flex child cannot shrink and overflow-y-auto never
+                  engages. min-h keeps an empty column a real drop target rather
+                  than a 0px sliver, and pr-1 stops the scrollbar overlapping
+                  card content. */}
+              <div className="flex-1 min-h-0 overflow-y-auto pr-1">
+                {columnTasks.length === 0 ? (
+                  <div
+                    className={`grid min-h-[7rem] place-items-center rounded-xl border border-dashed px-3 py-6 text-center transition-colors duration-150 ${
+                      dragOverCol === col.key
+                        ? 'border-indigo-500/60 bg-indigo-500/5'
+                        : dark ? 'border-white/10' : 'border-zinc-300'
+                    }`}
+                  >
+                    <p className={`text-[11px] font-medium ${t.sub}`}>
+                      {dragOverCol === col.key ? 'Release to move here' : 'Drop a task here'}
+                    </p>
+                  </div>
+                ) : (
+                <div className="grid gap-2">
                 {columnTasks.map(task => {
                   const assigneeProfile = allProfiles.find(p => p.id === task.assigneeId);
                   const assignee = assigneeProfile
@@ -815,8 +911,14 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
                           : ''
                       } ${isDragging ? 'opacity-50 border-dashed border-2 border-zinc-500' : ''}`}
                     >
-                      <div className="flex items-center justify-between mb-2">
-                        <span className={`font-mono text-[11px] ${t.sub}`}>{task.id}</span>
+                      <div className="flex items-center justify-between mb-2 gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          {/* DP-FIND-65 — live public.tasks.priority, mapped by
+                              mapTaskRowToTask (lib/data.ts). Not derived from
+                              anything client-side and not defaulted here. */}
+                          <PriorityDot priority={task.priority} />
+                          <span className={`font-mono text-[11px] truncate ${t.sub}`}>{task.id}</span>
+                        </div>
                         <Avatar user={assignee} />
                       </div>
                       {task.parentTaskId && (
@@ -855,6 +957,8 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
                     </button>
                   );
                 })}
+                </div>
+                )}
               </div>
             </section>
           );
@@ -909,7 +1013,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
                   type="date"
                   value={draftDueDate}
                   onChange={e => setDraftDueDate(e.target.value)}
-                  className={`w-full rounded-2xl border px-4 py-3 text-sm outline-none ${t.input}`}
+                  className={`dp-date w-full rounded-2xl border px-4 py-3 text-sm outline-none ${t.input}`}
                 />
               </div>
               <div>
@@ -929,7 +1033,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
                   // be made, and previously left draftAssignee holding its
                   // seeded default with no matching option on screen.
                   disabled={!draftDepartment || isLoadingProfiles}
-                  className={`w-full rounded-2xl border px-4 py-3 text-sm outline-none ${t.input} disabled:opacity-50 disabled:cursor-not-allowed`}
+                  className={`dp-select w-full rounded-2xl border px-4 py-3 text-sm outline-none ${t.input} disabled:opacity-50 disabled:cursor-not-allowed`}
                 >
                   {/* Cross-referenced against the department chosen below
                       (draftDepartment), not currentUser.department — this
@@ -965,7 +1069,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
                       setDraftAssignee(deptUsers[0]?.id ?? '');
                     }
                   }}
-                  className={`w-full rounded-2xl border px-4 py-3 text-sm outline-none ${t.input}`}
+                  className={`dp-select w-full rounded-2xl border px-4 py-3 text-sm outline-none ${t.input}`}
                 >
                   {DEPARTMENTS.filter(d => d !== 'COMPANY-WIDE').map(dept => (
                     <option key={dept} value={dept}>{dept}</option>
@@ -980,7 +1084,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
                 <select
                   value={draftPriority}
                   onChange={e => setDraftPriority(e.target.value as TaskPriority)}
-                  className={`w-full rounded-2xl border px-4 py-3 text-sm outline-none ${t.input}`}
+                  className={`dp-select w-full rounded-2xl border px-4 py-3 text-sm outline-none ${t.input}`}
                 >
                   {TASK_PRIORITIES.map(p => (
                     <option key={p} value={p}>{p}</option>

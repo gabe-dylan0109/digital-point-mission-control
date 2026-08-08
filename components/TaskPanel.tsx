@@ -601,7 +601,7 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
                         // roster and an unresolved one are different states
                         // that `length === 0` alone conflates.
                         disabled={isLoadingProfiles || assignableProfiles.length === 0}
-                        className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none cursor-pointer disabled:cursor-not-allowed disabled:opacity-60 ${input}`}
+                        className={`dp-select w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none cursor-pointer disabled:cursor-not-allowed disabled:opacity-60 ${input}`}
                       >
                         {assignableProfiles.length === 0 && !profilesError && (
                           <option value={draftTask.assigneeId ?? ''}>Loading…</option>
@@ -662,7 +662,7 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
                           assigneeId: assigneeStillValid ? draftTask.assigneeId : (deptProfiles[0]?.id ?? draftTask.assigneeId),
                         });
                       }}
-                      className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none cursor-pointer ${input}`}
+                      className={`dp-select w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none cursor-pointer ${input}`}
                     >
                       {draftTask.unmapped && (
                         <option value={DEPARTMENT_LABELS.unassigned}>{DEPARTMENT_LABELS.unassigned}</option>
@@ -686,7 +686,7 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
                   <select
                     value={draftTask.priority}
                     onChange={e => updateDraft({ priority: e.target.value as TaskPriority })}
-                    className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none cursor-pointer ${input}`}
+                    className={`dp-select w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none cursor-pointer ${input}`}
                   >
                     {TASK_PRIORITIES.map(p => (
                       <option key={p} value={p}>{p}</option>
@@ -711,7 +711,7 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
                     value={draftTask.dueDate ?? ''}
                     onChange={e => updateDraft({ dueDate: e.target.value })}
                     disabled={!canEditDueDate}
-                    className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none ${canEditDueDate ? 'cursor-pointer' : 'cursor-not-allowed opacity-60'} ${input}`}
+                    className={`dp-date w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none ${canEditDueDate ? 'cursor-pointer' : 'cursor-not-allowed opacity-60'} ${input}`}
                   />
                 </div>
 

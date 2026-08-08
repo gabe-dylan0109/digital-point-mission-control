@@ -74,7 +74,7 @@ function InteractiveStatusSelect({
     <select
       value={status}
       onChange={e => onChange(e.target.value)}
-      className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wide border border-transparent outline-none cursor-pointer focus:ring-0 select-none ${m.color} ${dark ? 'bg-zinc-900/60' : 'bg-zinc-100/60'}`}
+      className={`dp-select inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wide border border-transparent outline-none cursor-pointer focus:ring-0 select-none ${m.color} ${dark ? 'bg-zinc-900/60' : 'bg-zinc-100/60'}`}
       style={{
         appearance: 'none',
         WebkitAppearance: 'none',
@@ -252,7 +252,7 @@ export default function DepartmentOps({ currentUser, tasks, dark, onUpdateTask, 
               setActiveDepartment(e.target.value);
               setSelectedTaskId(null);
             }}
-            className={`${t.select} border text-sm rounded-lg px-4 py-2 outline-none transition-colors cursor-pointer`}
+            className={`dp-select ${t.select} border text-sm rounded-lg px-4 py-2 outline-none transition-colors cursor-pointer`}
           >
             {departments.map(dept => (
               <option key={dept} value={dept}>{dept}</option>
@@ -311,7 +311,7 @@ export default function DepartmentOps({ currentUser, tasks, dark, onUpdateTask, 
           <span className={`text-[10px] font-bold uppercase tracking-widest ${t.textSub}`}>
             Hierarchical Task Grid
           </span>
-          <span className={`font-mono text-[10px] ${t.textSub}`}>{parentMissions.length} Objectives</span>
+          <span className={`font-mono text-[10px] ${t.textSub}`}>{parentMissions.length} {parentMissions.length === 1 ? 'Objective' : 'Objectives'}</span>
         </div>
 
         <div className="divide-y divide-zinc-800/50 overflow-y-auto" style={{ maxHeight: 'calc(100vh - 360px)' }}>
@@ -392,7 +392,7 @@ export default function DepartmentOps({ currentUser, tasks, dark, onUpdateTask, 
                                       onChange={e => {
                                         onUpdateTask?.({ ...child, dueDate: e.target.value || undefined });
                                       }}
-                                      className={`text-[10px] rounded-lg border px-2 py-0.5 outline-none cursor-pointer shrink-0 ${
+                                      className={`dp-date text-[10px] rounded-lg border px-2 py-0.5 outline-none cursor-pointer shrink-0 ${
                                         dark
                                           ? 'bg-zinc-900 border-zinc-700 text-zinc-300 focus:border-zinc-500'
                                           : 'bg-zinc-50 border-zinc-200 text-zinc-700 focus:border-zinc-400'
@@ -497,7 +497,7 @@ export default function DepartmentOps({ currentUser, tasks, dark, onUpdateTask, 
                               setSelectedTaskId(parent.id);
                               setSubTaskDueDate(e.target.value);
                             }}
-                            className={`text-[10px] rounded-lg border px-2 py-1 outline-none cursor-pointer shrink-0 ${
+                            className={`dp-date text-[10px] rounded-lg border px-2 py-1 outline-none cursor-pointer shrink-0 ${
                               dark
                                 ? 'bg-zinc-900 border-zinc-700 text-zinc-300 focus:border-zinc-500'
                                 : 'bg-zinc-50 border-zinc-200 text-zinc-700 focus:border-zinc-400'
@@ -510,7 +510,7 @@ export default function DepartmentOps({ currentUser, tasks, dark, onUpdateTask, 
                               setSubTaskAssigneeId(e.target.value);
                             }}
                             style={{ colorScheme: 'dark' }}
-                            className={`text-[10px] rounded-lg border px-2 py-1 outline-none cursor-pointer shrink-0 ${
+                            className={`dp-select text-[10px] rounded-lg border px-2 py-1 outline-none cursor-pointer shrink-0 ${
                               dark
                                 ? 'bg-zinc-900 border-zinc-700 text-zinc-300 focus:border-zinc-500'
                                 : 'bg-zinc-50 border-zinc-200 text-zinc-700 focus:border-zinc-400'

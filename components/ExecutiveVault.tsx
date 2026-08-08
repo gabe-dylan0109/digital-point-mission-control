@@ -828,7 +828,7 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
                     patchClientDealLocal(record.id, 'stage', e.target.value);
                     persistClientDeal(record.id, { stage: e.target.value });
                   }}
-                  className={`w-full rounded-xl border px-3.5 py-2 text-sm outline-none ${t.input}`}
+                  className={`dp-select w-full rounded-xl border px-3.5 py-2 text-sm outline-none ${t.input}`}
                 >
                   {STAGE_OPTIONS.map(option => (
                     <option key={option} value={option}>{option}</option>
@@ -856,7 +856,7 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
                     patchClientDealLocal(record.id, 'ownerId', e.target.value);
                     persistClientDeal(record.id, { ownerId: e.target.value || null });
                   }}
-                  className={`w-full rounded-xl border px-3.5 py-2 text-sm outline-none ${t.input}`}
+                  className={`dp-select w-full rounded-xl border px-3.5 py-2 text-sm outline-none ${t.input}`}
                 >
                   {/* owner_id is ON DELETE SET NULL, so unowned is a real,
                       representable state and needs a selectable option. */}
@@ -945,7 +945,7 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
                     patchComplianceLocal(record.id, 'status', e.target.value);
                     persistCompliance(record.id, { status: e.target.value });
                   }}
-                  className={`w-full rounded-xl border px-3.5 py-2 text-sm outline-none ${t.input}`}
+                  className={`dp-select w-full rounded-xl border px-3.5 py-2 text-sm outline-none ${t.input}`}
                 >
                   {STATUS_OPTIONS.map(option => (
                     <option key={option} value={option}>{option}</option>
@@ -1014,7 +1014,7 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
                 value={record.clearance}
                 onChange={e => updateAccessRecord(record.id, 'clearance', e.target.value)}
                 disabled={accessBusyId === record.id}
-                className={`w-full rounded-xl border px-3.5 py-2 text-sm outline-none disabled:opacity-50 disabled:cursor-not-allowed ${t.input}`}
+                className={`dp-select w-full rounded-xl border px-3.5 py-2 text-sm outline-none disabled:opacity-50 disabled:cursor-not-allowed ${t.input}`}
               >
                 {/* The stored value may not be in CLEARANCE_OPTIONS (it is a
                     free text column). Surfacing it as an extra option keeps
@@ -1031,7 +1031,7 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
                 value={record.vaultAccess}
                 onChange={e => updateAccessRecord(record.id, 'vaultAccess', e.target.value)}
                 disabled={accessBusyId === record.id}
-                className={`w-full rounded-xl border px-3.5 py-2 text-sm font-bold outline-none disabled:opacity-50 disabled:cursor-not-allowed ${t.input}`}
+                className={`dp-select w-full rounded-xl border px-3.5 py-2 text-sm font-bold outline-none disabled:opacity-50 disabled:cursor-not-allowed ${t.input}`}
               >
                 {VAULT_ACCESS_OPTIONS.map(option => (
                   <option key={option} value={option}>{option}</option>
@@ -1071,7 +1071,7 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
               <select
                 value={provisionDepartment}
                 onChange={e => setProvisionDepartment(e.target.value)}
-                className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none ${t.input}`}
+                className={`dp-select w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none ${t.input}`}
               >
                 {PROVISION_DEPARTMENTS.map(dept => (
                   <option key={dept} value={dept}>{dept}</option>
@@ -1083,7 +1083,7 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
               <select
                 value={provisionTier}
                 onChange={e => setProvisionTier(Number(e.target.value))}
-                className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none ${t.input}`}
+                className={`dp-select w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none ${t.input}`}
               >
                 <option value={1}>Tier 1</option>
                 <option value={2}>Tier 2</option>
@@ -1133,7 +1133,7 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
           <div className={`flex items-center justify-between rounded-xl border p-5 mb-6 ${t.banner}`}>
             <div>
               <p className={`text-[10px] font-bold tracking-widest uppercase mb-1 ${t.sub}`}>Review Bottleneck</p>
-              <p className={`text-2xl font-bold ${t.text}`}>{reviewExecCount} Tasks Pending</p>
+              <p className={`text-2xl font-bold ${t.text}`}>{reviewExecCount} {reviewExecCount === 1 ? 'Task' : 'Tasks'} Pending</p>
             </div>
           </div>
 
@@ -1252,7 +1252,7 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
                   type="date"
                   value={draftExecDueDate}
                   onChange={e => setDraftExecDueDate(e.target.value)}
-                  className={`w-full rounded-2xl border px-4 py-3 text-sm outline-none ${t.input}`}
+                  className={`dp-date w-full rounded-2xl border px-4 py-3 text-sm outline-none ${t.input}`}
                 />
               </div>
               <div>
@@ -1260,7 +1260,7 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
                 <select
                   value={draftExecAssignee}
                   onChange={e => setDraftExecAssignee(e.target.value)}
-                  className={`w-full rounded-2xl border px-4 py-3 text-sm outline-none ${t.input}`}
+                  className={`dp-select w-full rounded-2xl border px-4 py-3 text-sm outline-none ${t.input}`}
                 >
                   {/* Live profiles, not the mock USERS roster — those ids
                       ('u-dylan') are not UUIDs and would be rejected by the

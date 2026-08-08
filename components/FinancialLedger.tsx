@@ -726,7 +726,7 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
                         type="date"
                         value={invoiceForm.dueDate}
                         onChange={e => patchInvoice({ dueDate: e.target.value })}
-                        className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none ${input}`}
+                        className={`dp-date w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none ${input}`}
                       />
                     </div>
                   </div>
@@ -735,7 +735,7 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
                     <select
                       value={invoiceForm.status}
                       onChange={e => patchInvoice({ status: e.target.value as LedgerStatus })}
-                      className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none ${input}`}
+                      className={`dp-select w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none ${input}`}
                     >
                       <option value="Pending">Pending</option>
                       <option value="Paid">Paid</option>
@@ -777,7 +777,7 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
                         type="date"
                         value={expenseForm.expenseDate}
                         onChange={e => patchExpense({ expenseDate: e.target.value })}
-                        className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none ${input}`}
+                        className={`dp-date w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none ${input}`}
                       />
                     </div>
                   </div>
@@ -786,7 +786,7 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
                     <select
                       value={expenseForm.status}
                       onChange={e => patchExpense({ status: e.target.value as LedgerStatus })}
-                      className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none ${input}`}
+                      className={`dp-select w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none ${input}`}
                     >
                       <option value="Pending">Pending</option>
                       <option value="Paid">Paid</option>

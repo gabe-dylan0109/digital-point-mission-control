@@ -29,5 +29,85 @@ input:-webkit-autofill:active {
   border-radius: 10px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #3f3f46; 
+  background: #3f3f46;
+}
+
+/* ══════════════════════════════════════════════════════════════════════════
+   DP-FIND-60 — NATIVE INPUT CHROME (Humanist Depth)
+   ══════════════════════════════════════════════════════════════════════════
+   <select> and <input type="date"> render OS-native chrome that Tailwind
+   utilities alone cannot reach: the dropdown caret, the calendar glyph, and
+   the option list are all UA shadow DOM. Restyling them requires
+   `appearance: none` plus vendor pseudo-element selectors, which is why this
+   lives in CSS rather than as another className on 20 separate elements.
+
+   Applied via .dp-select / .dp-date so every control is upgraded from ONE
+   definition — a per-element className would drift the moment a new input is
+   added. Layout, colour, and border classes stay on the elements themselves,
+   so this only replaces the chrome the browser would otherwise impose.
+
+   IMPORTANT: nothing here touches value, name, or event binding. `onChange`,
+   form capture and controlled-component behaviour are entirely unaffected —
+   these are presentation-only rules. */
+
+.dp-select {
+  -webkit-appearance: none;
+  -moz-appearance: none;
+  appearance: none;
+  /* Inline SVG caret as a data URI — no network request, no external asset,
+     and it inherits nothing from the UA stylesheet. Right padding reserves
+     space so long option text never slides under the caret. */
+  background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2371717a' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'%3E%3C/polyline%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 0.85rem center;
+  background-size: 1rem;
+  padding-right: 2.5rem;
+}
+
+/* The open dropdown list is drawn by the OS and is largely unstyleable, but
+   the option rows DO honour these in Chromium — without them a dark select
+   opens to a white list, which is the most jarring part of the default
+   chrome. */
+.dp-select option {
+  background-color: #121212;
+  color: #e4e4e7;
+}
+
+.dp-date {
+  -webkit-appearance: none;
+  -moz-appearance: none;
+  appearance: none;
+}
+
+/* WebKit renders the date field as a cluster of shadow-DOM parts. The picker
+   button is inverted to read as light-on-dark, and the clear/spin buttons are
+   removed — they are inconsistent across browsers and duplicate the field's
+   own controls. */
+.dp-date::-webkit-calendar-picker-indicator {
+  filter: invert(0.65);
+  cursor: pointer;
+  opacity: 0.8;
+  transition: opacity 150ms ease;
+}
+.dp-date::-webkit-calendar-picker-indicator:hover {
+  opacity: 1;
+}
+.dp-date::-webkit-inner-spin-button,
+.dp-date::-webkit-clear-button {
+  display: none;
+}
+/* An empty date input otherwise shows near-black placeholder text on a dark
+   field — technically present, practically invisible. */
+.dp-date::-webkit-datetime-edit {
+  color: inherit;
+}
+
+/* Shared focus treatment. Replaces the OS focus ring, which ignores the app's
+   palette entirely. `focus-visible` (not `focus`) so a mouse click does not
+   leave a ring behind while keyboard navigation still gets one. */
+.dp-select:focus-visible,
+.dp-date:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.45);
+  border-color: rgb(99, 102, 241);
 }

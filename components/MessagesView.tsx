@@ -635,7 +635,7 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
                     <div className="min-w-0">
                       <p className={`font-semibold truncate ${t.textH}`}>{groupTitle || 'Group conversation'}</p>
                       <p className="text-sm text-zinc-500 leading-relaxed">
-                        {activeThread.participantIds.length} members
+                        {activeThread.participantIds.length} {activeThread.participantIds.length === 1 ? 'member' : 'members'}
                       </p>
                     </div>
                   </div>
