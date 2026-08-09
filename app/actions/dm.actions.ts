@@ -3,6 +3,7 @@
 import { createServerClient } from '@supabase/ssr';
 import { cookies } from 'next/headers';
 import { revalidatePath } from 'next/cache';
+import { getSignedAvatarUrls } from './armory.actions';
 import type { DMMessage, DMThread, DMThreadParticipant, DMProfile } from '../../lib/types';
 
 // Not exported — a 'use server' file may only export async functions.
@@ -284,7 +285,34 @@ export async function fetchMessageableProfiles(): Promise<DMProfile[] | { error:
     .order('full_name', { ascending: true })
     .returns<{ id: string; full_name: string; department: string | null; avatar_url: string | null }[]>();
 
-  if (error) return { error: error.message };
+  if (error) {
+    console.error('[dm] fetchMessageableProfiles:', error);
+    return { error: 'Personnel could not be loaded. Please try again.' };
+  }
+
+  // BREAK FOUND AND FIXED — avatar pipeline audit.
+  //
+  // This previously returned `avatarUrl: row.avatar_url`, i.e. the RAW
+  // STORAGE PATH ('<uid>/avatar.png'). Since Wave 1 made the bucket private,
+  // that column no longer holds a URL — so MessagesView rendered
+  // <img src="<uid>/avatar.png">, which the browser resolves RELATIVE to the
+  // app origin, 404s, and falls back to initials. Every DM avatar was
+  // silently broken: degraded rather than crashed, which is exactly why it
+  // survived the wave.
+  //
+  // Signed here, server-side, in ONE batched call for the whole roster
+  // rather than per row.
+  const paths = data.map(r => r.avatar_url).filter((p): p is string => Boolean(p));
+  let signed: Record<string, string> = {};
+  if (paths.length > 0) {
+    try {
+      signed = await getSignedAvatarUrls(paths);
+    } catch (err) {
+      // An avatar is decorative. A signing failure must degrade to initials,
+      // never take down the messageable-profiles list.
+      console.error('[dm] avatar signing failed:', err);
+    }
+  }
 
   return data.map(row => ({
     id: row.id,
@@ -293,7 +321,9 @@ export async function fetchMessageableProfiles(): Promise<DMProfile[] | { error:
     initials: (row.full_name || '??').trim().split(/\s+/).slice(0, 2)
       .map(part => part[0]?.toUpperCase() ?? '').join('') || '??',
     department: row.department ?? 'Unassigned',
-    avatarUrl: row.avatar_url,
+    // Unsignable resolves to null, not the bare path — a path would render as
+    // a broken relative <img> exactly as before.
+    avatarUrl: row.avatar_url ? (signed[row.avatar_url] ?? null) : null,
   }));
 }
 
