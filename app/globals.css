@@ -7,6 +7,26 @@ body {
   padding: 0;
 }
 
+/* ══════════════════════════════════════════════════════════════════════════
+   3D TOPOLOGY PALETTE (Phase 4 foundation)
+   ══════════════════════════════════════════════════════════════════════════
+   Declared here so DOM chrome around the canvas (HUD, labels, empty state)
+   and the WebGL scene draw from ONE set of values. The scene itself cannot
+   read CSS custom properties, so components/topology/TopologyCanvas.tsx
+   mirrors these in its exported TOPO constant — the two must be changed
+   together. */
+:root {
+  --topo-bg:      #05070D;
+  --topo-grid:    #566E92;
+  --topo-cyan:    #22D3EE;
+  --topo-blue:    #2563EB;
+  --topo-indigo:  #6366F1;
+  --topo-emerald: #10B981;
+  --topo-amber:   #F59E0B;
+  --topo-rose:    #F43F5E;
+  --topo-muted:   #7C8899;
+}
+
 /* Override Chrome Autofill styling to match dark theme */
 input:-webkit-autofill,
 input:-webkit-autofill:hover, 
