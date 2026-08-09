@@ -90,6 +90,14 @@ export interface TaskRow {
   // for them without a type error.
   parent_task_id: string | null;
   description: string | null;
+  /**
+   * Added by 20260809120000_tasks_classification.sql and CONFIRMED APPLIED to
+   * the live database before this interface was widened. fetchTasks() uses
+   * `.select('*')`, so no query change was required — declaring it here is
+   * what stops mapTaskRowToTask from discarding it, exactly as the omission
+   * of due_date/parent_task_id once did.
+   */
+  classification: 'standard' | 'executive';
 }
 
 /**

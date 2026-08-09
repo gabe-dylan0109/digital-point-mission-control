@@ -174,7 +174,7 @@ export function normalizeTask(task: Task): Task {
  *   - priority (on the row) has no destination field on Task at all yet
  *     and is dropped here.
  */
-export function mapTaskRowToTask(row: { id: string; display_id: string; title: string; department: string; status: string; created_by: string; due_date?: string | null; assignee_id?: string | null; parent_task_id?: string | null; description?: string | null; priority?: string | null }): Task {
+export function mapTaskRowToTask(row: { id: string; display_id: string; title: string; department: string; status: string; created_by: string; due_date?: string | null; assignee_id?: string | null; parent_task_id?: string | null; description?: string | null; priority?: string | null; classification?: string | null }): Task {
   return {
     id: row.display_id || row.id,
     title: row.title,
@@ -217,6 +217,13 @@ export function mapTaskRowToTask(row: { id: string; display_id: string; title: s
     // out-of-vocabulary value — it is a type-narrowing guard, not a mock
     // substitute for live data.
     priority: (row.priority as TaskPriority) ?? 'MEDIUM',
+    // public.tasks.classification, bound directly from the row — NOT derived.
+    // The column is NOT NULL DEFAULT 'standard', so the fallback below only
+    // covers a caller that constructed a partial row, never real DB data.
+    // Narrowed by an explicit equality test rather than a cast: a cast would
+    // let any stray string through as a valid classification and silently
+    // widen what the topology treats as non-executive.
+    classification: row.classification === 'executive' ? 'executive' : 'standard',
     projectId: undefined,
   };
 }

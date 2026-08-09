@@ -116,6 +116,17 @@ export interface Task {
    * 'MEDIUM') but never read back or shown anywhere.
    */
   priority: TaskPriority;
+  /**
+   * public.tasks.classification — RBAC axis for the 3D topology.
+   * NOT NULL DEFAULT 'standard' at the database, so this is required rather
+   * than optional: a task always has a classification, and making it optional
+   * would let a construction site omit it and read as undefined downstream.
+   *
+   * Verified live before plumbing (PostgREST: `select=classification` returns
+   * rows, whereas an unknown column returns 42703) — the column exists, so
+   * fetchTasks()'s `.select('*')` already carries it over the wire.
+   */
+  classification: 'standard' | 'executive';
   dueDate?: string;
   description?: string;
   externalUrl?: string;

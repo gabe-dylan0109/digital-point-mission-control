@@ -1,9 +1,10 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { Billboard, Grid, OrbitControls, Text } from '@react-three/drei';
 import { Bloom, EffectComposer } from '@react-three/postprocessing';
+import { animated, useSpring } from '@react-spring/three';
 import * as THREE from 'three';
 import type { TopologyNode } from '../../types/topology';
 import { coherence, emissive, pulseHz, radius } from '../../lib/topology/derive';
@@ -56,6 +57,24 @@ export interface TopologyCanvasProps {
   /** Opens the EXISTING task drawer. Wired by the host; never forked here. */
   onSelectNode: (nodeId: string) => void;
   isLoading?: boolean;
+  /**
+   * Scene content injected by the active encoding — NOW plane, drop lines,
+   * axis labels. The shell owns camera/fog/grid/bloom; the encoding owns
+   * everything spatial, and this is the seam between them.
+   */
+  children?: ReactNode;
+  /**
+   * Per-node colour override. Encodings that carry their own semantics (e.g.
+   * Time-Depth forcing overdue nodes to rose) supply this; without it the
+   * shell falls back to its status palette.
+   */
+  colorFor?: (node: TopologyNode) => string;
+  /**
+   * Fetch/mapping failure. Rendered as an explicit overlay — an empty grid
+   * must never stand in for a failed load, because "no tasks" and "we could
+   * not read your tasks" are opposite facts that look identical.
+   */
+  error?: string | null;
 }
 
 /** Deterministic per-node seed so a node's cloud never reshuffles. */
@@ -161,18 +180,91 @@ function useVisibleLabels(
   }, [nearest, hoveredId]);
 }
 
+/**
+ * One node group, spring-animated on position.
+ *
+ * Extracted into its own component because useSpring is a hook and cannot be
+ * called inside the nodes.map() loop. Springs also give each orb its own
+ * independent settle, so a window rescale reads as the field reflowing rather
+ * than every node snapping in lockstep.
+ */
+function NodeGroup({
+  node,
+  position,
+  scale,
+  color,
+  onHover,
+  onSelect,
+  invalidate,
+  label,
+}: {
+  node: TopologyNode;
+  position: [number, number, number];
+  scale: number;
+  color: string;
+  onHover: (id: string | null) => void;
+  onSelect: (id: string) => void;
+  invalidate: () => void;
+  label: ReactNode;
+}) {
+  const reducedMotion = useMemo(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return false;
+    return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  }, []);
+
+  const spring = useSpring({
+    position,
+    scale,
+    // immediate under reduced motion: the position still updates, it just
+    // arrives without the travel. Disabling the update entirely would strand
+    // nodes at stale coordinates.
+    immediate: reducedMotion,
+    config: { mass: 1, tension: 170, friction: 26 },
+    // frameloop="demand" renders only on request, so the spring must drive
+    // invalidation for its whole duration or it would advance one frame and
+    // freeze mid-flight.
+    onChange: () => invalidate(),
+  });
+
+  const colorObj = useMemo(() => new THREE.Color(color), [color]);
+
+  return (
+    <animated.group
+      position={spring.position as unknown as [number, number, number]}
+      scale={spring.scale as unknown as number}
+      onPointerOver={e => { e.stopPropagation(); onHover(node.id); invalidate(); }}
+      onPointerOut={e => { e.stopPropagation(); onHover(null); invalidate(); }}
+      onClick={e => { e.stopPropagation(); onSelect(node.id); }}
+    >
+      <Orb
+        radius={radius(node)}
+        color={colorObj}
+        coherence={coherence(node)}
+        emissive={emissive(node)}
+        pulseHz={pulseHz(node)}
+        seed={seedFromId(node.id)}
+      />
+      {label}
+    </animated.group>
+  );
+}
+
 function Scene({
   nodes,
   positions,
   onSelectNode,
   onHover,
   hoveredId,
+  children,
+  colorFor,
 }: {
   nodes: TopologyNode[];
   positions: Record<string, [number, number, number]>;
   onSelectNode: (id: string) => void;
   onHover: (id: string | null) => void;
   hoveredId: string | null;
+  children?: ReactNode;
+  colorFor?: (node: TopologyNode) => string;
 }) {
   const visibleLabels = useVisibleLabels(nodes, positions, hoveredId);
   const invalidate = useThree(s => s.invalidate);
@@ -212,7 +304,12 @@ function Scene({
         followCamera={false}
       />
 
-      {nodes.map((node, i) => {
+      {/* Encoding-supplied scene content (NOW plane, drop lines, axis
+          labels). Rendered BEFORE the orbs so transparent planes composite
+          behind them under additive blending. */}
+      {children}
+
+      {nodes.map(node => {
         const p = positions[node.id];
         // Unplaced nodes are skipped, never defaulted to the origin.
         if (!p) return null;
@@ -221,53 +318,35 @@ function Scene({
         const base = radius(node);
 
         return (
-          <group
+          <NodeGroup
             key={node.id}
+            node={node}
             position={p}
-            // Scale-in staggered by index; 1.12x on hover per spec.
             scale={(entered ? 1 : 0.001) * (isHovered ? 1.12 : 1)}
-            onPointerOver={e => {
-              e.stopPropagation();
-              onHover(node.id);
-              invalidate();
-            }}
-            onPointerOut={e => {
-              e.stopPropagation();
-              onHover(null);
-              invalidate();
-            }}
-            onClick={e => {
-              e.stopPropagation();
-              onSelectNode(node.id);
-            }}
-          >
-            <Orb
-              radius={base}
-              color={new THREE.Color(STATUS_COLOR[node.status])}
-              coherence={coherence(node)}
-              emissive={emissive(node)}
-              pulseHz={pulseHz(node)}
-              seed={seedFromId(node.id) + i}
-            />
-
-            {visibleLabels.has(node.id) && (
-              // Billboarded via drei's <Billboard> wrapper — <Text> itself
-              // exposes no `billboard` prop in drei 9.x (verified against the
-              // installed type definitions, not assumed).
-              <Billboard position={[0, base + 0.34, 0]} follow>
-                <Text
-                  fontSize={0.17}
-                  color={isHovered ? '#FFFFFF' : TOPO.muted}
-                  anchorX="center"
-                  anchorY="middle"
-                  outlineWidth={0.012}
-                  outlineColor={TOPO.bg}
-                >
-                  {node.ref}
-                </Text>
-              </Billboard>
-            )}
-          </group>
+            color={colorFor ? colorFor(node) : STATUS_COLOR[node.status]}
+            onHover={onHover}
+            onSelect={onSelectNode}
+            invalidate={invalidate}
+            label={
+              visibleLabels.has(node.id) ? (
+                // Billboarded via drei's <Billboard> wrapper — <Text> itself
+                // exposes no `billboard` prop in drei 9.x (verified against
+                // the installed type definitions, not assumed).
+                <Billboard position={[0, base + 0.34, 0]} follow>
+                  <Text
+                    fontSize={0.17}
+                    color={isHovered ? '#FFFFFF' : TOPO.muted}
+                    anchorX="center"
+                    anchorY="middle"
+                    outlineWidth={0.012}
+                    outlineColor={TOPO.bg}
+                  >
+                    {node.ref}
+                  </Text>
+                </Billboard>
+              ) : null
+            }
+          />
         );
       })}
 
@@ -298,11 +377,25 @@ function Scene({
   );
 }
 
+/** Whole days between now and an ISO date. Negative = overdue. */
+function daysFromToday(iso: string | null): number | null {
+  if (!iso) return null;
+  const then = new Date(iso);
+  if (Number.isNaN(then.getTime())) return null;
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  then.setHours(0, 0, 0, 0);
+  return Math.round((then.getTime() - today.getTime()) / 86400000);
+}
+
 export default function TopologyCanvas({
   nodes,
   positions,
   onSelectNode,
   isLoading = false,
+  children,
+  colorFor,
+  error = null,
 }: TopologyCanvasProps) {
   const [hoveredId, setHoveredId] = useState<string | null>(null);
 
@@ -330,7 +423,10 @@ export default function TopologyCanvas({
           onSelectNode={onSelectNode}
           onHover={handleHover}
           hoveredId={hoveredId}
-        />
+          colorFor={colorFor}
+        >
+          {children}
+        </Scene>
         <AutoFit positions={positions} />
       </Canvas>
 
@@ -349,12 +445,29 @@ export default function TopologyCanvas({
 
       {/* ── Empty state: centred over the grid, which stays visible so the
              scene reads as empty rather than broken. */}
-      {!isLoading && nodes.length === 0 && (
+      {!isLoading && !error && nodes.length === 0 && (
         <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 text-center px-6">
           <p className="text-sm font-semibold text-white/90">No tasks to plot</p>
           <p className="text-xs" style={{ color: TOPO.muted }}>
             Tasks appear here as they are created.
           </p>
+        </div>
+      )}
+
+      {/* ── Error overlay. Explicit and distinct from the empty state: a
+             failed fetch must never render as an empty grid, which would
+             read as "you have zero tasks" — the opposite of the truth. */}
+      {error && !isLoading && (
+        <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 px-6 text-center">
+          <div
+            className="rounded-2xl border px-5 py-4 backdrop-blur-md"
+            style={{ background: 'rgba(5,7,13,0.78)', borderColor: 'rgba(244,63,94,0.35)' }}
+          >
+            <p className="text-sm font-semibold" style={{ color: TOPO.rose }}>Topology unavailable</p>
+            <p className="mt-1 max-w-xs text-xs" style={{ color: TOPO.muted }}>
+              {error} No tasks are shown because none could be read — this is not an empty board.
+            </p>
+          </div>
         </div>
       )}
 
@@ -377,7 +490,13 @@ export default function TopologyCanvas({
             {hovered.subtaskTotal > 0 && (
               <span>{hovered.subtaskDone}/{hovered.subtaskTotal}</span>
             )}
-            {hovered.isOverdue && <span style={{ color: TOPO.rose }}>Overdue</span>}
+            {(() => {
+              const d = daysFromToday(hovered.dueDate);
+              if (d === null) return <span>Undated</span>;
+              if (d < 0) return <span style={{ color: TOPO.rose }}>{Math.abs(d)}d overdue</span>;
+              if (d === 0) return <span style={{ color: TOPO.amber }}>Due today</span>;
+              return <span>{d}d remaining</span>;
+            })()}
           </div>
         </div>
       )}

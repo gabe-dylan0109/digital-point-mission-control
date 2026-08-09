@@ -17,47 +17,29 @@ import {
   CircleDashed, Timer, Eye, CheckCircle2, Search, X, LayoutGrid, Boxes, SlidersHorizontal
 } from 'lucide-react';
 
-// react-three-fiber's <Canvas> touches WebGL/window at module-eval time, which
-// crashes during Next.js server rendering — ssr: false keeps it client-only.
+// The legacy TopologyGraph dynamic import lived here. Encoding 01
+// (TimeDepthView, imported below) replaced it as the 3D view, and both
+// components/TopologyGraph.tsx and its only dependency components/DynamicOrb.tsx
+// have since been deleted — they were a second, unreferenced three.js entry point.
+
+
 /**
- * DP-FIND-69 — the fallback was a bare line of monospace text, which read as
- * a console log rather than a loading state and popped abruptly when the
- * canvas mounted.
+ * ENCODING 01 — Time-Depth Prism, the default 3D view.
  *
- * The three.js/R3F chunk is large, so this is on screen long enough to matter.
- * It now renders a soft skeleton panel: a dual-ring spinner, a warm radial
- * glow standing in for the graph's own lighting, and a fade-in so arrival is
- * gradual rather than a flash of empty space.
- *
- * `animate-in fade-in` is not available (no tailwindcss-animate plugin), so
- * the fade uses the stock `animate-pulse` on the glow plus `animate-spin` on
- * the rings — both core Tailwind, no new dependency.
+ * ssr:false AND dynamic: react-three-fiber touches WebGL/window at module
+ * scope (crashes Next's server render), and the three.js + drei +
+ * postprocessing payload is large. A static import would pull all of it into
+ * the Kanban route's initial bundle even for users who never open the 3D view.
  */
-const TopologyGraph = dynamic(() => import('./TopologyGraph'), {
+const TimeDepthView = dynamic(() => import('./topology/TimeDepthView'), {
   ssr: false,
   loading: () => (
-    <div className="relative flex flex-1 items-center justify-center overflow-hidden rounded-2xl">
-      {/* Warm radial wash — mirrors the mounted canvas's own lighting so the
-          transition reads as the scene resolving, not a panel swap. */}
-      <div
-        className="pointer-events-none absolute inset-0 animate-pulse"
-        style={{
-          background:
-            'radial-gradient(circle at 50% 45%, rgba(99,102,241,0.10) 0%, rgba(99,102,241,0.04) 35%, transparent 70%)',
-        }}
-      />
-      <div className="relative flex flex-col items-center gap-4">
-        {/* Dual concentric rings at different speeds — depth without a GIF or
-            an extra dependency. aria-hidden: the live text below announces. */}
-        <div className="relative h-12 w-12" aria-hidden="true">
-          <span className="absolute inset-0 rounded-full border-2 border-indigo-500/20" />
-          <span className="absolute inset-0 animate-spin rounded-full border-2 border-transparent border-t-indigo-400 [animation-duration:1.1s]" />
-          <span className="absolute inset-2 animate-spin rounded-full border-2 border-transparent border-b-indigo-300/60 [animation-duration:1.8s] [animation-direction:reverse]" />
-        </div>
-        <p className="text-[11px] font-medium tracking-wide text-zinc-500" role="status">
-          Rendering topology…
-        </p>
-      </div>
+    <div className="relative flex flex-1 items-center justify-center overflow-hidden rounded-2xl"
+         style={{ background: 'var(--topo-bg)' }}>
+      <div className="h-14 w-14 animate-spin rounded-full border-2 border-transparent"
+           style={{ borderTopColor: 'var(--topo-cyan)', borderRightColor: 'var(--topo-blue)' }}
+           aria-hidden="true" />
+      <span className="sr-only" role="status">Rendering topology</span>
     </div>
   ),
 });
@@ -822,8 +804,18 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
       </div>
 
       {viewMode === 'topology' ? (
-        <div className={`flex-1 rounded-xl border overflow-hidden ${dark ? 'border-zinc-800' : 'border-zinc-400'}`}>
-          <TopologyGraph tasks={filtered} dark={dark} onSelectTask={setSelectedTask} />
+        <div className="flex flex-1 min-h-0 flex-col">
+          {/* `filtered` is already the silo-scoped, search/filter-applied set
+              the Kanban renders — the 3D view never sees a wider array than
+              the board does. */}
+          <TimeDepthView
+            tasks={filtered}
+            currentUser={currentUser}
+            allProfiles={allProfiles}
+            onSelectTask={setSelectedTask}
+            error={profilesError}
+            isLoading={isLoadingProfiles}
+          />
         </div>
       ) : (
       <div className="flex gap-3 flex-1 overflow-x-auto pb-3 snap-x snap-mandatory scroll-smooth md:snap-none">
