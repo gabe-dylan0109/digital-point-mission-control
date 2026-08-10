@@ -67,7 +67,10 @@ export async function fetchThreads(): Promise<DMThread[] | { error: string }> {
     .eq('user_id', user.id)
     .returns<DMParticipantRow[]>();
 
-  if (myError) return { error: myError.message };
+  if (myError) {
+    console.error('[dm] fetchThreads participant lookup failed:', myError);
+    return { error: 'Conversations could not be loaded.' };
+  }
   if (!myRows.length) return [];
 
   const threadIds = myRows.map(r => r.thread_id);
@@ -84,9 +87,22 @@ export async function fetchThreads(): Promise<DMThread[] | { error: string }> {
       .returns<{ id: string; updated_at: string }[]>(),
   ]);
 
-  if (participantsResult.error) return { error: participantsResult.error.message };
-  if (messagesResult.error) return { error: messagesResult.error.message };
-  if (threadsResult.error) return { error: threadsResult.error.message };
+  // Checked individually, not collapsed into one predicate: TypeScript narrows
+  // `.data` to non-null only through a per-result guard, and a combined check
+  // leaves all three possibly-null downstream. Each is masked identically —
+  // an RLS refusal discloses table names and tells the operator nothing.
+  if (participantsResult.error) {
+    console.error('[dm] fetchThreads participants failed:', participantsResult.error);
+    return { error: 'Conversations could not be loaded.' };
+  }
+  if (messagesResult.error) {
+    console.error('[dm] fetchThreads messages failed:', messagesResult.error);
+    return { error: 'Conversations could not be loaded.' };
+  }
+  if (threadsResult.error) {
+    console.error('[dm] fetchThreads threads failed:', threadsResult.error);
+    return { error: 'Conversations could not be loaded.' };
+  }
 
   // last_read_at is carried for EVERY participant, not just the caller.
   // Previously only the caller's marker survived this mapping, which made
@@ -148,7 +164,10 @@ export async function fetchMessages(threadId: string): Promise<DMMessage[] | { e
     .order('created_at', { ascending: true })
     .returns<DMMessageRow[]>();
 
-  if (error) return { error: error.message };
+  if (error) {
+    console.error('[dm] fetchMessages failed:', error);
+    return { error: 'Messages could not be loaded.' };
+  }
 
   return data.map(row => ({
     id: row.id,
@@ -182,7 +201,12 @@ export async function sendDM(
     content: body,
   });
 
-  if (error) return { error: error.message };
+  if (error) {
+    // RLS refusal here reads `new row violates row-level security policy for
+    // table "dm_messages"` — a schema disclosure, and useless to the operator.
+    console.error('[dm] sendDM insert failed:', error);
+    return { error: 'The message could not be sent. Please try again.' };
+  }
 
   revalidatePath('/');
   return { success: true };
@@ -216,7 +240,10 @@ export async function openOrCreateThread(
     .eq('user_id', user.id)
     .returns<{ thread_id: string }[]>();
 
-  if (mineError) return { error: mineError.message };
+  if (mineError) {
+    console.error('[dm] openOrCreateThread participant lookup failed:', mineError);
+    return { error: 'The server rejected this request. Please try again.' };
+  }
 
   if (mine.length) {
     // Of those, any the target is also in — the intersection is the existing
@@ -228,36 +255,50 @@ export async function openOrCreateThread(
       .in('thread_id', mine.map(r => r.thread_id))
       .returns<{ thread_id: string }[]>();
 
-    if (sharedError) return { error: sharedError.message };
+    if (sharedError) {
+      console.error('[dm] openOrCreateThread shared-thread lookup failed:', sharedError);
+      return { error: 'The server rejected this request. Please try again.' };
+    }
     if (shared.length) return { threadId: shared[0].thread_id };
   }
 
-  const { data: created, error: createError } = await supabase
-    .from('dm_threads')
-    .insert({})
-    .select('id')
-    .single<{ id: string }>();
+  // ── REGRESSION FIX — this path was still bypassing the RPC ──────────────
+  //
+  // Wave 1 (DP-FIND-80) converted createGroupThread() to the atomic
+  // create_dm_thread RPC, but openOrCreateThread() carried an IDENTICAL
+  // three-step insert pattern in a separate function and was left untouched.
+  // Since "+ New Chat" resolves to THIS function, the fix never reached the
+  // path operators actually use — the group modal worked, one-to-one chat
+  // still hit the RLS bootstrap trap and surfaced
+  // `new row violates row-level security policy for table "dm_threads"`.
+  //
+  // Same RPC, same atomicity guarantee: thread and both participants commit
+  // or roll back together, so a failure can no longer strand an orphaned
+  // thread that RLS then hides from everyone including its creator.
+  try {
+    // The caller is included deliberately — create_dm_thread REQUIRES
+    // auth.uid() among participant_ids and refuses otherwise.
+    const { data, error } = await supabase
+      .rpc('create_dm_thread', { participant_ids: [user.id, targetUserId] });
 
-  if (createError || !created) {
-    return { error: createError?.message ?? 'Failed to create conversation.' };
+    // Scalar uuid return; .returns<>() is for row/array shapes.
+    const threadId = typeof data === 'string' ? data : null;
+
+    if (error) {
+      console.error('[dm] create_dm_thread (1:1) failed:', error);
+      return { error: 'The server rejected this request. Please try again.' };
+    }
+    if (!threadId) {
+      console.error('[dm] create_dm_thread (1:1) returned no id');
+      return { error: 'The server rejected this request. Please try again.' };
+    }
+
+    revalidatePath('/');
+    return { threadId };
+  } catch (err) {
+    console.error('[dm] openOrCreateThread threw:', err);
+    return { error: 'The server rejected this request. Please try again.' };
   }
-
-  // Caller first: the participants INSERT policy admits `user_id = auth.uid()`
-  // on any thread, which is what bootstraps membership on a brand-new row.
-  // Only then does is_thread_participant() become true, permitting the
-  // second insert.
-  const { error: selfError } = await supabase
-    .from('dm_participants')
-    .insert({ thread_id: created.id, user_id: user.id });
-  if (selfError) return { error: selfError.message };
-
-  const { error: targetError } = await supabase
-    .from('dm_participants')
-    .insert({ thread_id: created.id, user_id: targetUserId });
-  if (targetError) return { error: targetError.message };
-
-  revalidatePath('/');
-  return { threadId: created.id };
 }
 
 /**
@@ -408,6 +449,9 @@ export async function markThreadRead(
     .eq('thread_id', threadId)
     .eq('user_id', user.id);
 
-  if (error) return { error: error.message };
+  if (error) {
+    console.error('[dm] markThreadRead failed:', error);
+    return { error: 'The read marker could not be updated.' };
+  }
   return { success: true };
 }

@@ -455,6 +455,27 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
   // DP-DIR-004: newStatus is passed straight through — public.tasks.status
   // natively stores this same lowercase vocabulary (verified, Schema Truth
   // Pass 2026-08-04), so there is no longer a translation step here.
+  /**
+   * UUID LEAK FIX — parent uuid -> human display key.
+   *
+   * task.parentTaskId holds the raw public.tasks.id (uuid), because that is
+   * what the FK column stores. The card rendered it directly, so a delegated
+   * sub-task announced "Objective: 8086c631-4f2a-...". The UUID was always in
+   * that field; it only became VISIBLE once DP-FIND-81 made delegation
+   * actually succeed, so sub-tasks with parents started existing.
+   *
+   * Resolved against the tasks already in memory — no extra query. Task.rowId
+   * (added in Wave 1) is what makes the lookup possible at all; before it,
+   * the client held no uuid to match against.
+   */
+  const parentRefByRowId = useMemo(() => {
+    const map = new Map<string, { ref: string; title: string }>();
+    for (const t of tasks) {
+      if (t.rowId) map.set(t.rowId, { ref: t.id, title: t.title });
+    }
+    return map;
+  }, [tasks]);
+
   /** Status of the card currently in flight, for drop-target affordances. */
   const draggedStatus = draggedTaskId
     ? tasks.find(tk => tk.id === draggedTaskId)?.status ?? null
@@ -998,11 +1019,22 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
                         </div>
                         <Avatar user={assignee} />
                       </div>
-                      {task.parentTaskId && (
-                        <div className="text-[10px] text-zinc-500 uppercase tracking-wider mb-1">
-                          Objective: {task.parentTaskId}
-                        </div>
-                      )}
+                      {task.parentTaskId && (() => {
+                        const parentRef = parentRefByRowId.get(task.parentTaskId);
+                        // A parent outside the caller's visible set (RLS, or a
+                        // department silo) resolves to nothing. Render a
+                        // neutral label rather than the uuid — the operator
+                        // learns the task is delegated without being shown a
+                        // primary key they cannot act on.
+                        return (
+                          <div
+                            className="text-[10px] text-zinc-500 uppercase tracking-wider mb-1 truncate"
+                            title={parentRef ? parentRef.title : undefined}
+                          >
+                            Objective: {parentRef ? parentRef.ref : 'Parent task'}
+                          </div>
+                        );
+                      })()}
                       <p className={`text-[13px] font-medium leading-snug mb-2 ${t.text}`}>{task.title}</p>
                       <div className="flex items-center justify-between">
                         <StatusBadge status={task.status} dark={dark} />
