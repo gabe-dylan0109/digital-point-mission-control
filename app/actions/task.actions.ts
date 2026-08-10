@@ -27,6 +27,9 @@ function getSupabaseServerClient() {
   );
 }
 
+/** Canonical uuid shape. Used to reject display keys before they reach a uuid column. */
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 interface CreateTaskInput {
   title: string;
   department: string;
@@ -169,6 +172,18 @@ export async function createTask(
     return { error: 'Due date must be a valid calendar date (YYYY-MM-DD).' };
   }
 
+  // DP-FIND-81 (SERVER GUARD) — parent_task_id is a uuid column. The client
+  // used to send the display key ('DP-002'), which reached Postgres and came
+  // back as `22P02 invalid input syntax for type uuid: "DP-002"` — a raw SQL
+  // error rendered straight into the DOM. The client is fixed, but a Server
+  // Action is a real network endpoint and cannot assume its caller: shape is
+  // validated here, and a bad value is refused with a readable message
+  // instead of being handed to the driver.
+  const parentTaskId = data.parentTaskId?.trim() || null;
+  if (parentTaskId !== null && !UUID_RE.test(parentTaskId)) {
+    return { error: 'Invalid parent task reference.' };
+  }
+
   const displayId = await generateDisplayId(supabase, data.department);
 
   // status is still omitted — the column defaults to 'backlog' server-side
@@ -189,11 +204,14 @@ export async function createTask(
     // not a valid uuid and would fail the FK/type check outright.
     assignee_id: data.assigneeId || null,
     description: data.description?.trim() || null,
-    parent_task_id: data.parentTaskId || null,
+    parent_task_id: parentTaskId,
   });
 
   if (error) {
-    return { error: error.message };
+    // DP-FIND-81 surfaced here as `22P02 invalid input syntax for type uuid`
+    // rendered straight into the DOM. Logged, then masked.
+    console.error('[tasks] createTask insert failed:', error);
+    return { error: 'The server rejected this request.' };
   }
 
   revalidatePath('/');
@@ -374,24 +392,44 @@ export async function createSubtask(
   const trimmed = title.trim();
   if (!trimmed) return { error: 'Subtask title is required.' };
 
-  const { data: parent, error: parentError } = await supabase
-    .from('tasks')
-    .select('id')
-    .eq('display_id', displayId)
-    .maybeSingle<{ id: string }>();
+  // Wrapped end-to-end: this action resolves a display key to a uuid and then
+  // writes, so it is exactly where a key/uuid confusion surfaces as a raw
+  // Postgres error. Every failure below is logged in full and reported
+  // opaquely.
+  try {
+    // Resolves display_id -> uuid SERVER-SIDE. This is the correct pattern and
+    // is why createSubtask never suffered DP-FIND-81: it never trusted the
+    // client to supply a primary key.
+    const { data: parent, error: parentError } = await supabase
+      .from('tasks')
+      .select('id')
+      .eq('display_id', displayId)
+      .maybeSingle<{ id: string }>();
 
-  if (parentError) return { error: parentError.message };
-  if (!parent) return { error: 'Parent task not found.' };
+    if (parentError) {
+      console.error('[tasks] createSubtask parent lookup failed:', parentError);
+      return { error: 'The server rejected this request.' };
+    }
+    // Distinguished from a driver failure on purpose: "not found" is
+    // actionable by the operator and leaks nothing about the schema.
+    if (!parent) return { error: 'Parent task not found.' };
 
-  // is_completed omitted — the column defaults to false server-side.
-  const { error } = await supabase
-    .from('subtasks')
-    .insert({ task_id: parent.id, title: trimmed });
+    // is_completed omitted — the column defaults to false server-side.
+    const { error } = await supabase
+      .from('subtasks')
+      .insert({ task_id: parent.id, title: trimmed });
 
-  if (error) return { error: error.message };
+    if (error) {
+      console.error('[tasks] createSubtask insert failed:', error);
+      return { error: 'The server rejected this request.' };
+    }
 
-  revalidatePath('/');
-  return { success: true };
+    revalidatePath('/');
+    return { success: true };
+  } catch (err) {
+    console.error('[tasks] createSubtask threw:', err);
+    return { error: 'The server rejected this request.' };
+  }
 }
 
 export async function updateSubtaskStatus(

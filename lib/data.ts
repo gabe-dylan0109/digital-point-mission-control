@@ -177,6 +177,9 @@ export function normalizeTask(task: Task): Task {
 export function mapTaskRowToTask(row: { id: string; display_id: string; title: string; department: string; status: string; created_by: string; due_date?: string | null; assignee_id?: string | null; parent_task_id?: string | null; description?: string | null; priority?: string | null; classification?: string | null }): Task {
   return {
     id: row.display_id || row.id,
+    // DP-FIND-81: the ACTUAL primary key, carried alongside the display key so
+    // write paths and parent/child comparisons stop conflating the two.
+    rowId: row.id,
     title: row.title,
     // DP-DIR-004: public.tasks.status is verified (Schema Truth Pass,
     // 2026-08-04) to natively store this app's own lowercase vocabulary —

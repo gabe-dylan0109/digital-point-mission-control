@@ -348,36 +348,47 @@ export async function createGroupThread(
   // De-duplicate and drop the caller if the UI included them — the caller is
   // added unconditionally below, and a duplicate row would violate the
   // (thread_id, user_id) composite primary key.
-  const members = Array.from(new Set(userIds.filter(id => id && id !== user.id)));
-  if (members.length < 2) {
+  // De-duplicate. The caller is included deliberately — create_dm_thread
+  // REQUIRES auth.uid() to be present in the array and refuses otherwise, so
+  // stripping the caller here (as the previous implementation did) would make
+  // every call fail its own authorisation check.
+  const members = Array.from(new Set([user.id, ...userIds.filter(Boolean)]));
+  if (members.length < 3) {
     return { error: 'Select at least two people for a group conversation.' };
   }
 
-  const { data: created, error: createError } = await supabase
-    .from('dm_threads')
-    .insert({})
-    .select('id')
-    .single<{ id: string }>();
+  try {
+    // DP-FIND-80 — ONE atomic RPC replaces three sequential round trips.
+    //
+    // The old flow inserted the thread, then the caller, then the members. It
+    // was non-atomic: a failure after step 1 left an orphaned dm_threads row
+    // that RLS then hid from EVERYONE, including its creator — unreadable and
+    // undeletable. A function body is a single transaction, so the thread and
+    // its participants now commit or roll back together.
+    // No .returns<>() — create_dm_thread returns a SCALAR uuid, and that
+    // helper is for row/array shapes. Narrowed explicitly below instead.
+    const { data, error } = await supabase
+      .rpc('create_dm_thread', { participant_ids: members });
 
-  if (createError || !created) {
-    return { error: createError?.message ?? 'Failed to create group.' };
+    const threadId = typeof data === 'string' ? data : null;
+
+    if (error) {
+      // Logged in full for observability, returned opaque. A raw Postgres
+      // message here can carry table, column and constraint names.
+      console.error('[dm] create_dm_thread RPC failed:', error);
+      return { error: 'The server rejected this request.' };
+    }
+    if (!threadId) {
+      console.error('[dm] create_dm_thread returned no id');
+      return { error: 'The server rejected this request.' };
+    }
+
+    revalidatePath('/');
+    return { threadId };
+  } catch (err) {
+    console.error('[dm] createGroupThread threw:', err);
+    return { error: 'The server rejected this request.' };
   }
-
-  // Caller first: the participants INSERT policy admits `user_id = auth.uid()`
-  // on any thread, which bootstraps membership. Only then does
-  // is_thread_participant() become true, permitting the rest.
-  const { error: selfError } = await supabase
-    .from('dm_participants')
-    .insert({ thread_id: created.id, user_id: user.id });
-  if (selfError) return { error: selfError.message };
-
-  const { error: membersError } = await supabase
-    .from('dm_participants')
-    .insert(members.map(id => ({ thread_id: created.id, user_id: id })));
-  if (membersError) return { error: membersError.message };
-
-  revalidatePath('/');
-  return { threadId: created.id };
 }
 
 /** Moves the caller's read marker to now, clearing their unread count. */

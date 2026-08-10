@@ -322,7 +322,13 @@ export default function DepartmentOps({ currentUser, tasks, dark, onUpdateTask, 
           ) : (
             parentMissions.map(parent => {
               const isExpanded = !!expandedParentIds[parent.id];
-              const children = deptTasks.filter(t => t.parentTaskId === parent.id);
+              // DP-FIND-81 (READ): parentTaskId holds a uuid, so it must be
+              // compared against parent.rowId. Comparing it to parent.id (the
+              // display key) was ALWAYS false — every parent silently rendered
+              // zero children even when sub-tasks existed.
+              const children = parent.rowId
+                ? deptTasks.filter(t => t.parentTaskId === parent.rowId)
+                : [];
               const statusDotMap: Record<string, string> = {
                 backlog: 'bg-zinc-500', in_progress: 'bg-amber-400',
                 review: 'bg-indigo-400', deployed: 'bg-emerald-500',
@@ -462,7 +468,12 @@ export default function DepartmentOps({ currentUser, tasks, dark, onUpdateTask, 
                               priority: 'MEDIUM',
                               assigneeId: subTaskAssigneeId,
                               dueDate: subTaskDueDate || undefined,
-                              parentTaskId: parent.id,
+                              // DP-FIND-81 (WRITE): parent.rowId, NOT parent.id.
+                              // parent.id is the display key ('DP-002'); sending
+                              // it to a uuid column raised
+                              // 22P02 invalid input syntax for type uuid and
+                              // crashed every delegation.
+                              parentTaskId: parent.rowId,
                             });
                             setIsDelegating(false);
 

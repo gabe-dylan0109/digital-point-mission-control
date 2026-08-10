@@ -28,6 +28,11 @@ yarn-error.log*
 # local env files
 .env*.local
 
+# throwaway admin scripts — these carry plaintext credentials and the
+# service-role key. Ignored so a `git add -A` cannot commit one into history,
+# which is effectively unrecoverable without rewriting the branch.
+force-passwords.mjs
+
 # vercel
 .vercel
 

@@ -109,7 +109,11 @@ export default function TimeDepthView({
     return tasks
       .map<TopologyNode>(task => {
         const slug = toDepartmentSlug(task.department);
-        const sub = subByParent.get(task.id) ?? { total: 0, done: 0 };
+        // DP-FIND-81 (READ): subByParent is keyed by parentTaskId, which is a
+        // uuid. Looking it up by task.id (the display key) never matched, so
+        // every topology node reported subtaskTotal 0 — which in turn drove
+        // coherence() to its no-subtasks branch and mis-rendered the orb.
+        const sub = (task.rowId ? subByParent.get(task.rowId) : undefined) ?? { total: 0, done: 0 };
         const dueDate = task.dueDate ?? null;
 
         return {

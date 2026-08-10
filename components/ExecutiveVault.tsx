@@ -276,9 +276,19 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
       // explicitly set. Flagged as a DISPLAY default only — it is not written
       // back to the database, so an unset clearance stays unset.
       clearance: row.clearance ?? `Tier ${row.tier}`,
-      // Same: an unset vault_access displays from tier (only Tier 1 has the
-      // Vault) rather than inventing a stored decision.
-      vaultAccess: row.vault_access ?? (row.tier === 1 ? 'GRANTED' : 'DENIED'),
+      // DP-FIND-78 — the tier-derived fallback is GONE.
+      //
+      // This previously read `row.vault_access ?? (row.tier === 1 ? 'GRANTED'
+      // : 'DENIED')`. Because the column was nullable and had never been
+      // populated, EVERY Tier 1 row displayed "GRANTED" for a grant that
+      // existed nowhere in the database — the UI asserting an access decision
+      // the backend had never made. That is the display lie.
+      //
+      // Migration 20260810120000 backfills the column and makes it NOT NULL
+      // DEFAULT 'DENIED', so a null is no longer reachable. The `?? 'DENIED'`
+      // below is a fail-CLOSED guard for a row read before that migration
+      // lands — never a tier-derived guess, and never 'GRANTED'.
+      vaultAccess: row.vault_access ?? 'DENIED',
     })));
   }, []);
 

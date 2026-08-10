@@ -880,7 +880,12 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
                   const assignee = assigneeProfile
                     ? { name: assigneeProfile.full_name, initials: deriveInitials(assigneeProfile.full_name) }
                     : undefined;
-                  const subTasks   = tasks.filter(t => t.parentTaskId === task.id);
+                  // DP-FIND-81 (READ): same conflation as DepartmentOps —
+                  // parentTaskId is a uuid, task.id is the display key, so this
+                  // never matched and the roll-up bar never appeared.
+                  const subTasks   = task.rowId
+                    ? tasks.filter(t => t.parentTaskId === task.rowId)
+                    : [];
                   const subTotal   = subTasks.length;
                   const subDone    = subTasks.filter(t => t.status === 'deployed').length;
                   const subPct     = subTotal > 0 ? Math.round((subDone / subTotal) * 100) : 0;

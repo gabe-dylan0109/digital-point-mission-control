@@ -95,7 +95,27 @@ export interface User {
  * rendered as a visible amber "UNMAPPED" chip in the UI.
  */
 export interface Task {
+  /**
+   * DISPLAY KEY ('DP-041'), not the database primary key.
+   * mapTaskRowToTask sets `id: row.display_id || row.id`, and the whole UI is
+   * built around showing this. It must NEVER be written into a uuid column.
+   */
   id: string;
+  /**
+   * DP-FIND-81 — the real public.tasks.id (uuid).
+   *
+   * The UUID was previously not carried onto Task at all, so every consumer
+   * that needed the primary key reached for `id` and got the display key
+   * instead. That is the single root cause of two separate defects:
+   *   • WRITE: parent_id received 'DP-002' -> 22P02 invalid input syntax for uuid
+   *   • READ:  `t.parentTaskId === task.id` compared a uuid against a display
+   *            key and was ALWAYS false, so sub-task roll-ups silently
+   *            rendered zero children everywhere.
+   *
+   * Optional because Task is also constructed in-session before a row exists;
+   * every write path must therefore check it rather than assume it.
+   */
+  rowId?: string;
   title: string;
   status: TaskStatus;
   department: string;
