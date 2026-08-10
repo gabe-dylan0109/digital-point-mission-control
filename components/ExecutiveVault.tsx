@@ -342,6 +342,10 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
   // onSubmit handler, matching every other form in this app (FinancialLedger,
   // MissionBoard, TaskPanel) rather than useFormStatus/form actions.
   const [provisionEmail, setProvisionEmail] = useState('');
+  // DP-FIND-85 — the operator's real name, captured at provisioning instead of
+  // being derived from the email local-part (which is what put
+  // 'gabrieldylan0109+rodney' into the roster).
+  const [provisionName, setProvisionName] = useState('');
   const [provisionDepartment, setProvisionDepartment] = useState(PROVISION_DEPARTMENTS[0]);
   const [provisionTier, setProvisionTier] = useState(3);
   const [isProvisioning, setIsProvisioning] = useState(false);
@@ -354,12 +358,13 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
     setProvisionSuccess(false);
     setIsProvisioning(true);
     try {
-      const result = await provisionOperator(provisionEmail.trim(), provisionDepartment, provisionTier);
+      const result = await provisionOperator(provisionEmail.trim(), provisionDepartment, provisionTier, provisionName.trim());
       if ('error' in result) {
         setProvisionError(result.error);
       } else {
         setProvisionSuccess(true);
         setProvisionEmail('');
+        setProvisionName('');
         setProvisionDepartment(PROVISION_DEPARTMENTS[0]);
         setProvisionTier(3);
       }
@@ -1067,7 +1072,18 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
             <h3 className={`text-sm font-bold uppercase tracking-wide ${t.text}`}>Provision New Operator</h3>
           </div>
           <p className={`text-xs mb-5 ${t.sub}`}>Invite a new team member and assign their initial department and clearance tier.</p>
-          <form onSubmit={handleProvisionSubmit} className="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
+          <form onSubmit={handleProvisionSubmit} className="grid grid-cols-1 sm:grid-cols-6 gap-3 items-end">
+            <div className="sm:col-span-2">
+              <label className={`block text-[10px] font-bold tracking-wider uppercase mb-1.5 ${t.sub}`}>Display Name</label>
+              <input
+                type="text"
+                required
+                value={provisionName}
+                onChange={e => setProvisionName(e.target.value)}
+                placeholder="Rodney Mensah"
+                className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none ${t.input}`}
+              />
+            </div>
             <div className="sm:col-span-2">
               <label className={`block text-[10px] font-bold tracking-wider uppercase mb-1.5 ${t.sub}`}>Email</label>
               <input

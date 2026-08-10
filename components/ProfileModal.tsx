@@ -1,11 +1,11 @@
 'use client';
 
-import { useState, useMemo, useRef } from 'react';
+import { useState, useMemo, useRef, useEffect } from 'react';
 import Image from 'next/image';
 import { createBrowserClient } from '@supabase/ssr';
 import type { User } from '../lib/types';
-import { selectDirectory } from '../lib/data';
-import { updateProfile } from '../app/actions/profile.actions';
+import { isExecutive } from '../lib/data';
+import { updateProfile, fetchDirectory, type DirectoryRow } from '../app/actions/profile.actions';
 import { getSignedAvatarUrls } from '../app/actions/armory.actions';
 import { X, Loader2, Upload } from 'lucide-react';
 
@@ -138,8 +138,30 @@ export default function ProfileModal({ user, dark, onClose, onUpdate }: ProfileM
     []
   );
 
-  const directory      = selectDirectory(user);
-  const canViewDirectory = directory !== null;
+  // DP-FIND-84 — live directory, replacing selectDirectory()'s stub (which
+  // returned a literal [] for executives, so the tab was permanently empty).
+  // Visibility is decided by RLS on public.profiles, not here.
+  const [directory, setDirectory] = useState<DirectoryRow[] | null>(null);
+  const [directoryError, setDirectoryError] = useState<string | null>(null);
+  const canViewDirectory = isExecutive(user);
+
+  useEffect(() => {
+    if (!canViewDirectory) return;
+    let cancelled = false;
+    fetchDirectory()
+      .then(result => {
+        if (cancelled) return;
+        if ('error' in result) { setDirectoryError(result.error); setDirectory([]); }
+        else { setDirectoryError(null); setDirectory(result); }
+      })
+      .catch(err => {
+        if (cancelled) return;
+        console.error('[ProfileModal] fetchDirectory threw:', err);
+        setDirectoryError('The directory could not be loaded.');
+        setDirectory([]);
+      });
+    return () => { cancelled = true; };
+  }, [canViewDirectory]);
 
   const modal = dark ? 'bg-bgPanel border-zinc-700' : 'bg-white border-zinc-200';
   const input = dark ? 'bg-bgInput border-zinc-800 text-white' : 'bg-zinc-50 border-zinc-200 text-zinc-900';
@@ -376,7 +398,7 @@ export default function ProfileModal({ user, dark, onClose, onUpdate }: ProfileM
                     src={avatarUrl ?? `/headshots/${user.name}.png`}
                     alt={user.name}
                     size={80}
-                    initials={user.initials || deriveInitials(user.name)}
+                    initials={deriveInitials(displayName || user.name)}
                     className="text-lg"
                   />
                 </button>
@@ -396,7 +418,10 @@ export default function ProfileModal({ user, dark, onClose, onUpdate }: ProfileM
                       User.name before it ever reaches this component —
                       `full_name` itself is never a prop here). */}
                   <div className={`text-xl font-bold leading-tight truncate ${dark ? 'text-white' : 'text-zinc-900'}`}>
-                    {user.name || user.email}
+                    {/* DP-FIND-85: never fall back to the email here. The
+                        header is a display-name slot; showing an identifier in
+                        it is exactly the leak. */}
+                    {displayName?.trim() || user.name || 'Unnamed Operator'}
                   </div>
                   <div className={`text-sm leading-snug ${dark ? 'text-zinc-400' : 'text-zinc-500'}`}>
                     {user.role}
@@ -549,30 +574,46 @@ export default function ProfileModal({ user, dark, onClose, onUpdate }: ProfileM
           )}
 
           {/* ── Directory Tab ─────────────────────────────────────────────── */}
-          {activeTab === 'directory' && directory && directory.length === 0 && (
+          {/* Loading — distinct from empty. Without this, the moment before
+              the fetch resolves is indistinguishable from "nobody exists". */}
+          {activeTab === 'directory' && directory === null && !directoryError && (
+            <div className={`rounded-2xl border p-6 text-center text-sm ${dark ? 'border-zinc-800 text-zinc-400' : 'border-zinc-200 text-zinc-500'}`}>
+              Loading directory…
+            </div>
+          )}
+
+          {/* Failure — explicitly NOT the empty state. "We could not read the
+              directory" and "the directory is empty" are opposite facts. */}
+          {activeTab === 'directory' && directoryError && (
+            <div className="rounded-2xl border border-rose-500/40 bg-rose-500/10 p-6 text-center text-sm text-rose-400">
+              {directoryError}
+            </div>
+          )}
+
+          {activeTab === 'directory' && !directoryError && directory && directory.length === 0 && (
             <div className={`rounded-2xl border p-6 text-center text-sm ${dark ? 'border-zinc-800 text-zinc-400' : 'border-zinc-200 text-zinc-500'}`}>
               No directory entries yet.
             </div>
           )}
 
-          {activeTab === 'directory' && directory && directory.length > 0 && (
+          {activeTab === 'directory' && !directoryError && directory && directory.length > 0 && (
             <div className="space-y-4">
               {directory.map(directoryUser => (
                 <div key={directoryUser.id} className={`rounded-2xl border p-4 ${dark ? 'border-zinc-800' : 'border-zinc-200'}`}>
                   <div className="flex items-center gap-4 mb-3">
                     <Avatar
-                      src={directoryUser.avatarUrl ?? `/headshots/${directoryUser.name}.png`}
-                      alt={directoryUser.name}
+                      src={directoryUser.avatar_url ?? `/headshots/${directoryUser.full_name}.png`}
+                      alt={directoryUser.full_name}
                       size={48}
-                      initials={directoryUser.initials || deriveInitials(directoryUser.name)}
+                      initials={deriveInitials(directoryUser.full_name)}
                       className="text-xs"
                     />
                     <div>
                       <div className={`text-sm font-semibold ${dark ? 'text-white' : 'text-zinc-900'}`}>
-                        {directoryUser.name}
+                        {directoryUser.full_name}
                       </div>
                       <div className={`text-xs uppercase tracking-[0.2em] ${dark ? 'text-zinc-500' : 'text-zinc-500'}`}>
-                        {directoryUser.role}
+                        {`Tier ${directoryUser.tier}`}
                       </div>
                     </div>
                   </div>
@@ -582,7 +623,7 @@ export default function ProfileModal({ user, dark, onClose, onUpdate }: ProfileM
                         Department
                       </label>
                       <div className={`text-sm border-b pb-2 capitalize ${dark ? 'text-white border-zinc-700' : 'text-zinc-900 border-zinc-200'}`}>
-                        {directoryUser.department}
+                        {directoryUser.department ?? 'Unassigned'}
                       </div>
                     </div>
                     <div>
@@ -590,7 +631,7 @@ export default function ProfileModal({ user, dark, onClose, onUpdate }: ProfileM
                         System Email
                       </label>
                       <div className={`text-sm border-b pb-2 ${dark ? 'text-white border-zinc-700' : 'text-zinc-900 border-zinc-200'}`}>
-                        {directoryUser.email}
+                        {'—'}
                       </div>
                     </div>
                   </div>
@@ -631,7 +672,7 @@ export default function ProfileModal({ user, dark, onClose, onUpdate }: ProfileM
               src={avatarUrl ?? `/headshots/${user.name}.png`}
               alt={user.name}
               size={256}
-              initials={user.initials || deriveInitials(user.name)}
+              initials={deriveInitials(displayName || user.name)}
               className="shadow-2xl ring-1 ring-white/20 text-5xl"
             />
             <button

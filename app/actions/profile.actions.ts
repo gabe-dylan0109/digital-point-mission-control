@@ -120,3 +120,55 @@ export async function updateProfile(
   revalidatePath('/');
   return { success: true };
 }
+
+
+/** One row of the company directory. Shaped to what ProfileModal renders. */
+export interface DirectoryRow {
+  id: string;
+  full_name: string;
+  department: string | null;
+  tier: number;
+  avatar_url: string | null;
+}
+
+/**
+ * DP-FIND-84 — the Company Directory was EMPTY because nothing fetched it.
+ *
+ * lib/data.ts's selectDirectory() was a stub: `isExecutive ? [] : null`. It
+ * returned a literal empty array for every executive, so the tab rendered
+ * "No directory entries yet." permanently regardless of how many operators
+ * existed. There was no bug in the rendering — there was simply no data path.
+ *
+ * Rows come from public.profiles under the CALLER'S OWN session (anon key +
+ * cookies), never a service-role client, so RLS decides what is visible:
+ * profiles_select_roster grants Tier 1 the full roster and everyone else
+ * their own department. The directory therefore cannot show more than the
+ * viewer is already entitled to see.
+ *
+ * NOTE ON EMAIL: public.profiles has NO email column — addresses live in
+ * auth.users, reachable only with service-role privileges. Rather than widen
+ * this to an admin client to populate one field, the row omits it and the UI
+ * renders an em-dash. Showing nothing is correct; inventing an address is not.
+ */
+export async function fetchDirectory(): Promise<DirectoryRow[] | { error: string }> {
+  const supabase = getSupabaseServerClient();
+
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) {
+    throw new Error('Unauthorized');
+  }
+
+  const { data, error } = await supabase
+    .from('profiles')
+    .select('id, full_name, department, tier, avatar_url')
+    .order('tier', { ascending: true })
+    .order('full_name', { ascending: true })
+    .returns<DirectoryRow[]>();
+
+  if (error) {
+    console.error('[profile] fetchDirectory failed:', error);
+    return { error: 'The directory could not be loaded.' };
+  }
+
+  return data;
+}

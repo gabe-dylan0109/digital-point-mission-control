@@ -1058,14 +1058,21 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
                   onChange={e => {
                     const newDept = e.target.value;
                     setDraftDepartment(newDept);
-                    // State reset fallback: if the currently selected
-                    // assignee doesn't belong to the newly chosen
-                    // department, fall back to the first valid member of
-                    // that department rather than leaving a stale,
-                    // now-invalid cross-department assignee in place.
+                    // SILENT ASSIGNEE SWAP — FIXED.
+                    //
+                    // This used to fall back to `deptUsers[0]?.id` — the first
+                    // operator in the new department, chosen by array index.
+                    // Changing department therefore silently reassigned the
+                    // task to an arbitrary person the executive never picked,
+                    // with the select showing a confident name as if it were a
+                    // deliberate choice. Clearing an invalid assignee is
+                    // correct; substituting a different one is not.
+                    //
+                    // Reset to '' so the "Select assignee" empty state shows
+                    // and the choice must be made explicitly.
                     const deptUsers = allProfiles.filter(p => p.department === newDept);
                     if (!deptUsers.some(u => u.id === draftAssignee)) {
-                      setDraftAssignee(deptUsers[0]?.id ?? '');
+                      setDraftAssignee('');
                     }
                   }}
                   className={`dp-select w-full rounded-2xl border px-4 py-3 text-sm outline-none ${t.input}`}

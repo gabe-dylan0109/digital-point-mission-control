@@ -54,7 +54,16 @@ const VALID_TIERS = [1, 2, 3];
 export async function provisionOperator(
   email: string,
   department: string,
-  tier: number
+  tier: number,
+  /**
+   * DP-FIND-85 — the operator's real name, supplied by the executive.
+   *
+   * Previously not a parameter at all: full_name was derived as
+   * `email.split('@')[0]`, which wrote 'gabrieldylan0109+rodney' into the
+   * roster. The raw identifier the UI was rendering had been persisted at
+   * provisioning time — this is where that leak originated.
+   */
+  displayName: string
 ): Promise<{ success: true } | { error: string }> {
   const supabase = getSupabaseServerClient();
 
@@ -79,6 +88,15 @@ export async function provisionOperator(
   // request originated from that UI.
   if (!email || !email.includes('@')) {
     return { error: 'A valid email address is required.' };
+  }
+  const cleanName = displayName?.trim() ?? '';
+  if (!cleanName) {
+    return { error: 'A display name is required.' };
+  }
+  // Refuse an email pasted into the name field — the exact input that created
+  // DP-FIND-85. The RPC re-checks this server-side; both layers are kept.
+  if (cleanName.includes('@')) {
+    return { error: 'Display name must be a name, not an email address.' };
   }
   if (!VALID_DEPARTMENTS.includes(department)) {
     return { error: 'Invalid department.' };
@@ -108,23 +126,42 @@ export async function provisionOperator(
   }
 
   const newUserId = inviteData.user.id;
-  const fullName = email.split('@')[0];
 
-  // upsert, not insert: if a database trigger auto-creates a profiles row
-  // on new auth.users signup (provisioning a default tier), this still
-  // correctly overwrites it with the tier/department this caller assigned,
-  // rather than failing on a duplicate-key conflict.
-  const { error: profileError } = await admin
-    .from('profiles')
-    .upsert({
-      id: newUserId,
-      full_name: fullName,
-      department,
-      tier,
-    });
+  // DP-FIND-87 — the profile write now goes through provision_operator(),
+  // which validates and tier-gates INSIDE the database. The previous
+  // `admin.from('profiles').upsert(...)` ran on a service-role client, so it
+  // bypassed RLS entirely and trusted the tier/department it was handed, with
+  // only this file's own check standing in the way.
+  //
+  // Called on `supabase` (the caller's cookie-scoped client), NOT `admin`:
+  // the RPC reads auth.uid() to assert Tier 1, and a service-role client has
+  // no auth.uid(), so invoking it as admin would fail its own guard.
+  const { error: profileError } = await supabase.rpc('provision_operator', {
+    p_user_id: newUserId,
+    p_display_name: cleanName,
+    p_department: department,
+    p_tier: tier,
+  });
 
   if (profileError) {
-    return { error: profileError.message };
+    // ORPHAN CLEANUP — the honest limit of atomicity here.
+    //
+    // The auth user and the profile row live in two systems that cannot share
+    // a transaction (auth.users belongs to GoTrue). If the profile write
+    // fails, the invited auth user already exists and would otherwise linger
+    // as an account with no profile — which app/page.tsx renders as the
+    // "Identity Sync Failure" screen, and which blocks re-inviting the same
+    // address. Rolling it back by hand is the closest achievable equivalent
+    // to atomicity across the boundary.
+    console.error('[admin] provision_operator failed, rolling back auth user:', profileError);
+    const { error: cleanupError } = await admin.auth.admin.deleteUser(newUserId);
+    if (cleanupError) {
+      console.error('[admin] orphan auth user could not be removed:', newUserId, cleanupError);
+      return {
+        error: 'The operator could not be provisioned, and a partial account may remain. Contact an administrator.',
+      };
+    }
+    return { error: 'The operator could not be provisioned. Please try again.' };
   }
 
   revalidatePath('/');

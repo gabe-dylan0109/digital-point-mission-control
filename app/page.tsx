@@ -173,7 +173,15 @@ export default async function Page() {
     );
   }
 
-  const name = profile.full_name || user.email || 'Unknown User';
+  // DP-FIND-85 — the email fallback is GONE.
+  //
+  // This seeded User.name for the ENTIRE app, so an empty full_name surfaced
+  // the operator's raw email in the Sidebar, the profile header, assignee
+  // dropdowns and every avatar tooltip. profiles.full_name is NOT NULL and,
+  // as of 20260810180000, CHECK-constrained against '' and '%@%' — so the
+  // fallback is unreachable for conforming rows. It is kept only as a
+  // last-resort label, and it must never be an identifier.
+  const name = profile.full_name?.trim() || 'Unnamed Operator';
 
   // DP-FIND-46 — mint the avatar's signed URL server-side, once per render.
   // Wrapped in try/catch and defaulting to undefined: an avatar is decorative,
