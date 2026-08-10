@@ -167,14 +167,17 @@ export function normalizeTask(task: Task): Task {
  *   - assigneeId: approximated as the task's creator (created_by) so a
  *     user at least sees tasks they made in Tier 3's "assigned to me"
  *     filtering — this is NOT real assignment data.
- *   - parentTaskId/dueDate/projectId: no backend equivalent yet; left
- *     null/undefined. Sub-task rollups, due-date sorting, and
- *     project-scoped views will not reflect anything real against live
- *     data until the schema grows these columns.
+ *   - projectId: NOW REAL — bound from row.project_id, which is NOT NULL in
+ *     the database. It stays optional on the Task interface only because
+ *     locally-constructed Tasks predate the column; every DB-sourced task
+ *     carries one, which is what makes the swimlane grouping trustworthy.
+ *   - parentTaskId/dueDate: no backend equivalent yet; left null/undefined.
+ *     Sub-task rollups and due-date sorting will not reflect anything real
+ *     against live data until the schema grows these columns.
  *   - priority (on the row) has no destination field on Task at all yet
  *     and is dropped here.
  */
-export function mapTaskRowToTask(row: { id: string; display_id: string; title: string; department: string; status: string; created_by: string; due_date?: string | null; assignee_id?: string | null; parent_task_id?: string | null; description?: string | null; priority?: string | null; classification?: string | null }): Task {
+export function mapTaskRowToTask(row: { id: string; display_id: string; title: string; department: string; status: string; created_by: string; due_date?: string | null; assignee_id?: string | null; parent_task_id?: string | null; description?: string | null; priority?: string | null; classification?: string | null; project_id?: string | null }): Task {
   return {
     id: row.display_id || row.id,
     // DP-FIND-81: the ACTUAL primary key, carried alongside the display key so
@@ -231,7 +234,10 @@ export function mapTaskRowToTask(row: { id: string; display_id: string; title: s
     // let any stray string through as a valid classification and silently
     // widen what the topology treats as non-executive.
     classification: row.classification === 'executive' ? 'executive' : 'standard',
-    projectId: undefined,
+    // Bound at last. This was hardcoded `undefined` because no column
+    // existed; 20260814120000 added one, and the swimlane grouping depends
+    // entirely on it.
+    projectId: row.project_id ?? undefined,
   };
 }
 

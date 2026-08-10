@@ -16,6 +16,7 @@ import { provisionOperator } from '../app/actions/admin.actions';
 import { fetchFinancialOverview } from '../app/actions/finance.actions';
 import { TRANSACTION_TYPE } from '../lib/finance.constants';
 import { createTask, fetchAssignableProfiles, type AssignableProfileRow } from '../app/actions/task.actions';
+import { fetchProjects, type ProjectRow } from '../app/actions/project.actions';
 import {
   fetchClientDeals, createClientDeal, updateClientDeal, deleteClientDeal,
   type UpdateClientDealInput,
@@ -383,6 +384,24 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
   // exactly that reason.
   // `execProject` state removed with the switcher above it — same reason.
   const [execSearch, setExecSearch] = useState('');
+  /** Projects for the Exec Ops task form — tasks.project_id is NOT NULL. */
+  const [execProjects, setExecProjects] = useState<ProjectRow[]>([]);
+  const [execProjectId, setExecProjectId] = useState('');
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchProjects()
+      .then(result => {
+        if (cancelled || 'error' in result) return;
+        setExecProjects(result);
+        // Preselect the first available project so the Vault's quick-add form
+        // stays a one-field flow. The dropdown below still lets it be changed,
+        // and the Server Action refuses a blank value regardless.
+        setExecProjectId(prev => prev || result[0]?.id || '');
+      })
+      .catch(err => console.error('[ExecutiveVault] fetchProjects threw:', err));
+    return () => { cancelled = true; };
+  }, []);
   const [selectedExecTask, setSelectedExecTask] = useState<Task | null>(null);
   const [showNewExecTask, setShowNewExecTask] = useState(false);
   const [draftExecTitle, setDraftExecTitle] = useState('');
@@ -445,11 +464,17 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
    * `status` is not sent: public.tasks.status is NOT NULL defaulting to
    * 'backlog', which is exactly the intended initial state — passing it
    * would duplicate a database default rather than add information.
-   * `projectId` is likewise not sent: no project_id column exists.
+   * `projectId` IS sent and is mandatory — tasks.project_id is NOT NULL as of
+   * the multi-project migration, so an omitted value is rejected by the
+   * database, not defaulted.
    */
   const handleNewExecTask = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!draftExecTitle.trim() || !draftExecDueDate.trim()) return;
+    if (!execProjectId) {
+      setExecTaskError('No project available. A Tier 1 operator must authorise one first.');
+      return;
+    }
 
     setExecTaskError(null);
     setIsCreatingExecTask(true);
@@ -459,6 +484,9 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
       priority: 'MEDIUM',
       assigneeId: draftExecAssignee || null,
       dueDate: draftExecDueDate,
+      // Mandatory: tasks.project_id is NOT NULL. Preselected on load, so the
+      // Vault's quick-add stays fast; the guard below refuses a blank.
+      projectId: execProjectId,
     });
     setIsCreatingExecTask(false);
 
@@ -1283,6 +1311,23 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
                   onChange={e => setDraftExecDueDate(e.target.value)}
                   className={`dp-date w-full rounded-2xl border px-4 py-3 text-sm outline-none ${t.input}`}
                 />
+              </div>
+              <div>
+                <label className={`block text-xs font-bold mb-2 ${t.sub}`}>Project <span className="text-[10px] font-medium text-zinc-500">(Required)</span></label>
+                <select
+                  value={execProjectId}
+                  onChange={e => setExecProjectId(e.target.value)}
+                  className={`dp-select w-full rounded-2xl border px-4 py-3 text-sm outline-none ${t.input}`}
+                >
+                  {/* Mandatory, not optional: tasks.project_id is NOT NULL, so
+                      a blank selection is refused by the database. The empty
+                      option only ever appears when no project exists at all —
+                      it explains the state rather than offering a choice. */}
+                  {execProjects.length === 0 && <option value="">No projects authorised</option>}
+                  {execProjects.map(p => (
+                    <option key={p.id} value={p.id}>{p.display_key} — {p.title}</option>
+                  ))}
+                </select>
               </div>
               <div>
                 <label className={`block text-xs font-bold mb-2 ${t.sub}`}>Assign To</label>

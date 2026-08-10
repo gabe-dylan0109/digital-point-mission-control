@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useMemo, useEffect, useRef } from 'react';
+import { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import dynamic from 'next/dynamic';
 import type { Task, TaskStatus, TaskPriority, User } from '../lib/types';
 
@@ -13,8 +13,9 @@ import {
 import TaskPanel from './TaskPanel';
 import ExecutiveMetricBar from './ExecutiveMetricBar';
 import { createTask, updateTaskStatus, fetchAssignableProfiles, type AssignableProfileRow } from '../app/actions/task.actions';
+import { fetchProjects, createProject, type ProjectRow } from '../app/actions/project.actions';
 import {
-  CircleDashed, Timer, Eye, CheckCircle2, Search, X, LayoutGrid, Boxes, SlidersHorizontal
+  CircleDashed, Timer, Eye, CheckCircle2, Search, X, LayoutGrid, Boxes, SlidersHorizontal, Plus
 } from 'lucide-react';
 
 // The legacy TopologyGraph dynamic import lived here. Encoding 01
@@ -190,7 +191,24 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
   /** DP-FIND-08 — surfaced when a drop is refused or a persist fails. */
   const [transitionError, setTransitionError] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<'kanban' | 'topology'>('kanban');
+  // ── PROJECTS. Scoped by projects_select_scoped, so a Tier 2/3 operator
+  // receives their own department plus the 'Global' default — the same set
+  // their tasks can belong to.
+  const [projects, setProjects] = useState<ProjectRow[]>([]);
+  const [projectsLoading, setProjectsLoading] = useState(true);
+  const [projectsError, setProjectsError] = useState<string | null>(null);
+
+  const [showNewProject, setShowNewProject] = useState(false);
+  const [projTitle, setProjTitle] = useState('');
+  const [projDepartment, setProjDepartment] = useState(currentUser.department);
+  const [projBudget, setProjBudget] = useState('');
+  const [projDueDate, setProjDueDate] = useState('');
+  const [isCreatingProject, setIsCreatingProject] = useState(false);
+  const [projError, setProjError] = useState<string | null>(null);
+
   const [showNewTask, setShowNewTask] = useState(false);
+  /** Mandatory on the task form — tasks.project_id is NOT NULL. */
+  const [draftProjectId, setDraftProjectId] = useState('');
   const [draftTitle, setDraftTitle] = useState('');
   const [draftAssignee, setDraftAssignee] = useState(currentUser.id);
   const [draftDueDate, setDraftDueDate] = useState('');
@@ -348,14 +366,12 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
     return () => window.removeEventListener('dp:open-task', handleOpenTask);
   }, [visibleTasks]);
 
-  // The board-narrowing project filter (activeProject/PROJECTS, a mock
-  // dimension with no backing column on public.tasks — mapTaskRowToTask
-  // always sets projectId: undefined for every live task) has been removed
-  // entirely. It used to require a Tier-3-only carve-out just to keep the
-  // board from going blank for that one tier, which was the tell: every
-  // live task's projectId is undefined, so `tk.projectId === activeProject.id`
-  // could never match for Tier 1/2, silently hiding every real task from
-  // the two tiers who actually run the Global Mission Board.
+  // The old board-narrowing project filter (activeProject/PROJECTS) was a mock
+  // dimension with no backing column, and stayed removed. tasks.project_id now
+  // exists, but project scoping is expressed as SWIMLANES rather than as a
+  // filter: a filter shows one project and hides the rest, which is what used
+  // to blank the board. Lanes show every project the operator can see at once,
+  // so nothing is silently withheld.
 
   // Sprint 13 — composable filter pipeline (assignee/department/status).
   // SECURITY CRITICAL: applyFilters() only ever receives visibleTasks
@@ -401,9 +417,9 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
 
   // Executive Metric Bar — Tier 1 exclusive (Sprint 3). Derived fresh from
   // the full RBAC-visible task corpus on every render; no stored counters.
-  // No project-scoping here either, for the same reason applyFilters() no
-  // longer gets it above — every live task's projectId is undefined, so
-  // this used to zero out the metrics bar for real data entirely.
+  // Deliberately NOT project-scoped: this bar is a Tier 1 view of the whole
+  // RBAC-visible corpus. Narrowing it to one project would make the headline
+  // numbers disagree with the lanes rendered directly beneath them.
   const executiveMetrics = useMemo(() => {
     if (!exec) return null;
     return deriveExecutiveMetrics(visibleTasks);
@@ -476,6 +492,105 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
     return map;
   }, [tasks]);
 
+  /**
+   * TIER 1 ONLY. `exec` is isExecutive(currentUser) — the codebase's canonical
+   * check. This gates the AFFORDANCE; createProject re-asserts tier 1 on the
+   * server and projects_insert_tier1 enforces it at the database. Three
+   * layers, of which only the last two are security.
+   */
+  const handleCreateProject = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!projTitle.trim() || isCreatingProject) return;
+
+    setProjError(null);
+    setIsCreatingProject(true);
+
+    // Blank budget -> undefined -> persisted as NULL, never 0. GH₵0.00 would
+    // read as a deliberate nil allocation rather than "not set yet".
+    const parsedBudget = projBudget.trim() === '' ? undefined : Number(projBudget);
+    if (parsedBudget !== undefined && (!Number.isFinite(parsedBudget) || parsedBudget < 0)) {
+      setIsCreatingProject(false);
+      setProjError('Budget must be a positive amount, or left blank.');
+      return;
+    }
+
+    const result = await createProject({
+      title: projTitle.trim(),
+      department: projDepartment,
+      totalBudget: parsedBudget,
+      dueDate: projDueDate || null,
+    });
+    setIsCreatingProject(false);
+
+    if ('error' in result) {
+      // Draft retained — a rejected project must not discard the input.
+      setProjError(result.error);
+      return;
+    }
+
+    setShowNewProject(false);
+    setProjTitle('');
+    setProjBudget('');
+    setProjDueDate('');
+    await loadProjects();
+    // Preselect the new project so the next task lands in it.
+    setDraftProjectId(result.project.id);
+  };
+
+  const loadProjects = useCallback(async () => {
+    setProjectsLoading(true);
+    try {
+      const result = await fetchProjects();
+      if ('error' in result) { setProjectsError(result.error); setProjects([]); }
+      else { setProjectsError(null); setProjects(result); }
+    } catch (err) {
+      console.error('[MissionBoard] fetchProjects threw:', err);
+      setProjectsError('Projects could not be loaded.');
+      setProjects([]);
+    }
+    setProjectsLoading(false);
+  }, []);
+
+  useEffect(() => { loadProjects(); }, [loadProjects]);
+
+  /** id -> project, for swimlane headers and the task form. */
+  const projectById = useMemo(
+    () => new Map(projects.map(p => [p.id, p])),
+    [projects]
+  );
+
+  /**
+   * SWIMLANES. Tasks grouped by project, in the projects' own creation order
+   * so lane order is stable across renders rather than following whichever
+   * task happened to load first.
+   *
+   * A task whose project is not in `projects` (RLS withheld it, or it was
+   * archived) is collected into an "Unscoped" lane rather than dropped — a
+   * task silently vanishing from the board is worse than one shown without a
+   * project header.
+   */
+  const swimlanes = useMemo(() => {
+    const byProject = new Map<string, Task[]>();
+    const unscoped: Task[] = [];
+
+    for (const task of filtered) {
+      if (task.projectId && projectById.has(task.projectId)) {
+        const list = byProject.get(task.projectId) ?? [];
+        list.push(task);
+        byProject.set(task.projectId, list);
+      } else {
+        unscoped.push(task);
+      }
+    }
+
+    const lanes: { project: ProjectRow | null; tasks: Task[] }[] = projects
+      .filter(p => byProject.has(p.id))
+      .map(p => ({ project: p as ProjectRow | null, tasks: byProject.get(p.id) ?? [] }));
+
+    if (unscoped.length > 0) lanes.push({ project: null, tasks: unscoped });
+    return lanes;
+  }, [filtered, projects, projectById]);
+
   /** Status of the card currently in flight, for drop-target affordances. */
   const draggedStatus = draggedTaskId
     ? tasks.find(tk => tk.id === draggedTaskId)?.status ?? null
@@ -537,6 +652,10 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
       return;
     }
     if (!draftTitle.trim()) return;
+    if (!draftProjectId) {
+      setNewTaskError('Select a project. Every task must belong to one.');
+      return;
+    }
     if (!draftDueDate.trim()) return;
 
     setNewTaskError(null);
@@ -561,6 +680,10 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
       // been populated from live profiles, but its selection was discarded
       // at this boundary because public.tasks had nowhere to put it.
       assigneeId: draftAssignee,
+      // Command & Control: tasks.project_id is NOT NULL, so this is mandatory.
+      // The submit button is disabled until a project is chosen, and the
+      // Server Action refuses a blank one independently.
+      projectId: draftProjectId,
     });
     setIsCreatingTask(false);
 
@@ -877,8 +1000,102 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
           >
             <Boxes size={14} />
           </button>
+
+          {/* TIER 1 ONLY — project authorisation is a command decision.
+              Gating the affordance here is UX; createProject and
+              projects_insert_tier1 are the actual boundaries. */}
+          {exec && (
+            <button
+              type="button"
+              onClick={() => setShowNewProject(true)}
+              className="ml-2 flex items-center gap-1.5 rounded-full bg-gradient-to-r from-cyan-500 to-blue-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-md shadow-blue-900/20 transition-opacity hover:opacity-90"
+            >
+              <Plus size={13} />
+              New Project
+            </button>
+          )}
         </div>
       </div>
+
+      {/* ── New Project modal (Tier 1) ─────────────────────────────────── */}
+      {showNewProject && exec && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
+          onClick={() => setShowNewProject(false)}
+        >
+          <form
+            onSubmit={handleCreateProject}
+            onClick={e => e.stopPropagation()}
+            className={`w-full max-w-md rounded-3xl border p-6 shadow-2xl ${dark ? 'bg-bgModal border-zinc-800' : 'bg-white border-zinc-200'}`}
+          >
+            <div className="mb-5 flex items-start justify-between gap-4">
+              <div>
+                <h2 className={`text-xl font-semibold ${dark ? 'text-white' : 'text-zinc-900'}`}>Authorise Project</h2>
+                <p className={`mt-0.5 text-xs ${t.sub}`}>Tier 1 command authority.</p>
+              </div>
+              <button type="button" onClick={() => setShowNewProject(false)} className={t.sub}>
+                <X size={20} />
+              </button>
+            </div>
+
+            <label className={`block text-xs font-bold mb-2 ${t.sub}`}>
+              Title <span className="text-[10px] font-medium text-zinc-500">(Required)</span>
+            </label>
+            <input
+              value={projTitle}
+              onChange={e => setProjTitle(e.target.value)}
+              maxLength={120}
+              placeholder="Gov AI Tender"
+              className={`mb-4 w-full rounded-2xl border px-4 py-3 text-sm outline-none ${t.input}`}
+            />
+
+            <label className={`block text-xs font-bold mb-2 ${t.sub}`}>Department</label>
+            <select
+              value={projDepartment}
+              onChange={e => setProjDepartment(e.target.value)}
+              className={`dp-select mb-4 w-full rounded-2xl border px-4 py-3 text-sm outline-none ${t.input}`}
+            >
+              {SWITCHABLE_DEPARTMENTS.map(d => <option key={d} value={d}>{d}</option>)}
+            </select>
+
+            <label className={`block text-xs font-bold mb-2 ${t.sub}`}>
+              Total Budget <span className="text-[10px] font-medium text-zinc-500">(Optional)</span>
+            </label>
+            <input
+              type="number"
+              min={0}
+              step="0.01"
+              value={projBudget}
+              onChange={e => setProjBudget(e.target.value)}
+              placeholder="Leave blank if not yet agreed"
+              className={`mb-1 w-full rounded-2xl border px-4 py-3 text-sm outline-none ${t.input}`}
+            />
+            {/* Stated because the distinction is load-bearing downstream: the
+                Ledger renders NULL as 'N/A' and 0 as GH₵0.00. */}
+            <p className={`mb-4 text-[10px] ${t.sub}`}>Blank stores no budget — not GH₵0.00.</p>
+
+            <label className={`block text-xs font-bold mb-2 ${t.sub}`}>
+              Due Date <span className="text-[10px] font-medium text-zinc-500">(Optional)</span>
+            </label>
+            <input
+              type="date"
+              value={projDueDate}
+              onChange={e => setProjDueDate(e.target.value)}
+              className={`dp-date mb-4 w-full rounded-2xl border px-4 py-3 text-sm outline-none ${t.input}`}
+            />
+
+            {projError && <p className="mb-3 text-xs font-medium text-rose-400">{projError}</p>}
+
+            <button
+              type="submit"
+              disabled={!projTitle.trim() || isCreatingProject}
+              className="w-full rounded-2xl bg-gradient-to-r from-cyan-500 to-blue-600 py-3 text-sm font-semibold text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {isCreatingProject ? 'Authorising…' : 'Authorise Project'}
+            </button>
+          </form>
+        </div>
+      )}
 
       {/* DP-FIND-08 — a refused drop must SAY why. Without this the card simply
           fails to move and the operator concludes the drag did not register. */}
@@ -910,9 +1127,67 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
           />
         </div>
       ) : (
-      <div className="flex gap-3 flex-1 overflow-x-auto pb-3 snap-x snap-mandatory scroll-smooth md:snap-none">
+      <div className="flex flex-1 min-h-0 flex-col gap-6 overflow-y-auto pb-3">
+        {/* ── PROJECT SWIMLANES ──────────────────────────────────────────
+            Vertically stacked lanes, each wrapping its OWN horizontal strip
+            of status columns. The board was previously one flat strip;
+            grouping by project makes operational scope readable without
+            opening anything.
+
+            Drag-and-drop is unaffected: handleDropOnColumn only ever changes
+            `status`, never `project_id`, so a card cannot leave its lane by
+            being dragged. Cross-project moves are deliberately not a drag
+            gesture — that is a scope change, not a workflow step. */}
+        {swimlanes.length === 0 && (
+          <div className={`rounded-xl border border-dashed py-12 text-center ${dark ? 'border-zinc-800' : 'border-zinc-300'}`}>
+            <p className={`text-sm font-medium ${t.sub}`}>No tasks match the current filters.</p>
+          </div>
+        )}
+
+        {swimlanes.map(({ project, tasks: laneTasks }) => (
+          <section key={project?.id ?? '__unscoped'} className="flex flex-col min-h-0">
+            {/* Lane header — project identity and state at a glance. */}
+            <div className={`mb-3 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border px-4 py-2.5 ${
+              dark ? 'border-zinc-800 bg-zinc-900/40' : 'border-zinc-300 bg-zinc-100/70'
+            }`}>
+              {project ? (
+                <>
+                  <span className="font-mono text-[11px] text-cyan-400">{project.display_key}</span>
+                  <h2 className={`text-sm font-bold tracking-tight ${dark ? 'text-white' : 'text-zinc-900'}`}>
+                    {project.title}
+                  </h2>
+                  <span className={`text-[11px] ${t.sub}`}>{project.department}</span>
+                  <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${
+                    project.status === 'ACTIVE'
+                      ? 'bg-emerald-500/15 text-emerald-400'
+                      : project.status === 'ON_HOLD'
+                        ? 'bg-amber-500/15 text-amber-400'
+                        : `${dark ? 'bg-zinc-800' : 'bg-zinc-300'} ${t.sub}`
+                  }`}>
+                    {project.status.replace('_', ' ')}
+                  </span>
+                  {project.due_date && (
+                    <span className={`text-[11px] ${t.sub}`}>Due {fmtDate(project.due_date)}</span>
+                  )}
+                  <span className={`ml-auto font-mono text-[11px] ${t.sub}`}>
+                    {laneTasks.length} {laneTasks.length === 1 ? 'task' : 'tasks'}
+                  </span>
+                </>
+              ) : (
+                <>
+                  {/* Tasks whose project is unreadable (RLS) or archived.
+                      Shown rather than dropped — a task disappearing from the
+                      board is worse than one lacking a header. */}
+                  <h2 className={`text-sm font-bold ${dark ? 'text-zinc-300' : 'text-zinc-700'}`}>Unscoped</h2>
+                  <span className={`text-[11px] ${t.sub}`}>Project not visible to you</span>
+                  <span className={`ml-auto font-mono text-[11px] ${t.sub}`}>{laneTasks.length}</span>
+                </>
+              )}
+            </div>
+
+          <div className="flex gap-3 overflow-x-auto pb-2 snap-x snap-mandatory scroll-smooth md:snap-none">
         {STATUSES.map(col => {
-          const columnTasks = filtered.filter(tk => tk.status === col.key);
+          const columnTasks = laneTasks.filter(tk => tk.status === col.key);
           return (
             <section
               key={col.key}
@@ -1072,6 +1347,9 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
             </section>
           );
         })}
+          </div>
+          </section>
+        ))}
       </div>
       )}
 
@@ -1117,6 +1395,35 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
                 />
               </div>
               <div>
+                <label className={`block text-xs font-bold mb-2 ${t.sub}`}>
+                  Project <span className="text-[10px] font-medium text-zinc-500">(Required)</span>
+                </label>
+                {/* Command & Control: no orphaned tasks. The blank option is
+                    present so nothing is silently preselected — an operator
+                    must choose, rather than discovering later that the task
+                    landed in whichever project happened to sort first. */}
+                <select
+                  value={draftProjectId}
+                  onChange={e => setDraftProjectId(e.target.value)}
+                  disabled={projectsLoading || projects.length === 0}
+                  className={`dp-select mb-4 w-full rounded-2xl border px-4 py-3 text-sm outline-none ${t.input} disabled:opacity-50`}
+                >
+                  <option value="">
+                    {projectsLoading ? 'Loading projects…' : 'Select a project'}
+                  </option>
+                  {projects.map(p => (
+                    <option key={p.id} value={p.id}>{p.display_key} — {p.title}</option>
+                  ))}
+                </select>
+                {!projectsLoading && projects.length === 0 && (
+                  <p className="mb-4 text-[11px] font-medium text-amber-400">
+                    No projects available. A Tier 1 operator must authorise one before tasks can be created.
+                  </p>
+                )}
+                {projectsError && (
+                  <p className="mb-4 text-[11px] font-medium text-rose-400">{projectsError}</p>
+                )}
+
                 <label className={`block text-xs font-bold mb-2 ${t.sub}`}>Due Date <span className="text-[10px] font-medium text-zinc-500">(Required)</span></label>
                 <input
                   type="date"
@@ -1238,6 +1545,8 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
                   type="submit"
                   disabled={
                     !draftTitle.trim() ||
+                    // Mandatory hierarchy field — blocks submission outright.
+                    !draftProjectId ||
                     !draftDepartment ||
                     !draftDueDate.trim() ||
                     isLoadingProfiles ||

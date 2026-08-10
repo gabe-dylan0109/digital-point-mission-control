@@ -488,6 +488,12 @@ export default function DepartmentOps({ currentUser, tasks, dark, onUpdateTask, 
                               // 22P02 invalid input syntax for type uuid and
                               // crashed every delegation.
                               parentTaskId: parent.rowId,
+                              // A sub-task belongs to the SAME project as its
+                              // parent — inherited, never chosen separately.
+                              // Letting a child sit in a different project
+                              // would break the swimlane grouping and mean a
+                              // task tree spanning two operational scopes.
+                              projectId: parent.projectId ?? '',
                             });
                             setDelegatingByTask(prev => ({ ...prev, [parent.id]: false }));
 

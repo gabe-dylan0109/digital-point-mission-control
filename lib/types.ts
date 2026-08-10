@@ -159,6 +159,11 @@ export interface Task {
   dueDate?: string;
   description?: string;
   externalUrl?: string;
+  /**
+   * public.tasks.project_id — NOT NULL at the database as of
+   * 20260814120000, so every live task has one. Kept optional on the type
+   * only because Task is also constructed in-session before a row exists.
+   */
   projectId?: string;
   unmapped?: boolean;
   /** Sprint 12 — references into ARMORY_ASSETS by id. Reference, never duplication. */

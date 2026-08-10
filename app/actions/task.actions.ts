@@ -83,6 +83,15 @@ interface CreateTaskInput {
    * sub-task delegation persist instead of living in local state.
    */
   parentTaskId?: string | null;
+  /**
+   * REQUIRED as of 20260814120000 — public.tasks.project_id is NOT NULL.
+   *
+   * Typed required (not optional) so every construction site must supply it:
+   * an optional field would compile at a call site that forgot it and then
+   * fail at the database with a null-violation, which is a far worse place to
+   * discover the omission.
+   */
+  projectId: string;
 }
 
 /**
@@ -212,6 +221,20 @@ export async function createTask(
     return { error: 'Invalid parent task reference.' };
   }
 
+  // ── COMMAND & CONTROL: no orphaned tasks ────────────────────────────────
+  // tasks.project_id is NOT NULL, so an omitted project would surface as an
+  // opaque 23502 null-violation from the driver. Checked here to refuse it
+  // with something the operator can act on, and validated as a uuid because
+  // the column is a uuid FK — a display key ('PRJ-001') would raise 22P02,
+  // the same class of failure DP-FIND-81 produced for parent_task_id.
+  const projectId = data.projectId?.trim();
+  if (!projectId) {
+    return { error: 'A project is required. Every task must belong to a project.' };
+  }
+  if (!UUID_RE.test(projectId)) {
+    return { error: 'Invalid project reference.' };
+  }
+
   // ── DP-FIND-07 — SUBTASK DEADLINE BOUND ─────────────────────────────────
   //
   // SCOPE NOTE: public.subtasks (the checklist table) has NO due_date column —
@@ -308,6 +331,7 @@ export async function createTask(
     assignee_id: data.assigneeId || null,
     description: data.description?.trim() || null,
     parent_task_id: parentTaskId,
+    project_id: projectId,
   });
 
   if (error) {

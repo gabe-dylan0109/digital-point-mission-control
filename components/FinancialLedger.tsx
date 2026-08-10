@@ -14,6 +14,7 @@ import {
 // lib/finance.constants.ts.
 import { TRANSACTION_TYPE, isEntryOverdue } from '../lib/finance.constants';
 import { exportFinancialsToCsv } from '../lib/export';
+import { fetchProjects, type ProjectRow } from '../app/actions/project.actions';
 import { Plus, X, BarChart3, PieChart, Loader2, AlertTriangle, Download } from 'lucide-react';
 
 interface FinancialLedgerProps {
@@ -34,14 +35,6 @@ const STATUS_STYLES: Record<DisplayStatus, string> = {
   Pending: 'bg-amber-500/15 text-amber-400 border-amber-500/30',
   Overdue: 'bg-rose-500/15 text-rose-400 border-rose-500/30',
 };
-
-const BUDGET_COLORS: { bar: string; track: string }[] = [
-  { bar: 'bg-blue-500', track: 'bg-blue-950/40' },
-  { bar: 'bg-cyan-500', track: 'bg-cyan-950/40' },
-  { bar: 'bg-amber-500', track: 'bg-amber-950/40' },
-  { bar: 'bg-rose-500', track: 'bg-rose-950/40' },
-  { bar: 'bg-emerald-500', track: 'bg-emerald-950/40' },
-];
 
 // DP-FIND-58 — `department` carries a canonical Department SLUG. '' means
 // company-wide, which the server stores as NULL and RLS shows to Tier 1 only.
@@ -96,6 +89,27 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const [chartMode, setChartMode] = useState<'bar' | 'pie'>('bar');
+
+  /**
+   * Live projects, replacing the semi-dead public.project_budgets panel.
+   * project_budgets had no relation to anything; projects.total_budget is a
+   * real column on a table tasks now hang off, so these figures finally
+   * describe something the rest of the app agrees with.
+   */
+  const [projects, setProjects] = useState<ProjectRow[]>([]);
+  const [projectsLoading, setProjectsLoading] = useState(true);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchProjects()
+      .then(result => {
+        if (cancelled) return;
+        setProjects('error' in result ? [] : result);
+      })
+      .catch(err => console.error('[FinancialLedger] fetchProjects threw:', err))
+      .finally(() => { if (!cancelled) setProjectsLoading(false); });
+    return () => { cancelled = true; };
+  }, []);
 
   const [showAddModal, setShowAddModal] = useState(false);
   const [entryType, setEntryType] = useState<'invoice' | 'expense'>('invoice');
@@ -163,7 +177,6 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
   // arrays below preserve the existing Accounts Receivable / Accounts
   // Payable sections exactly, with no layout change.
   const allFinancials: FinancialRow[] = useMemo(() => overview?.financials ?? [], [overview]);
-  const projectBudgets = useMemo(() => overview?.projectBudgets ?? [], [overview]);
 
   /**
    * Exports what is CURRENTLY on screen — allFinancials, i.e. the rows RLS
@@ -620,16 +633,18 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
             </div>
           </div>
 
-          {/* ── Project Budgets — RESTORED, TIER 1 ONLY ─────────────────────
-              Reinstated at the Executive Director's request for presentation.
-              Gated on isFinanceAuthorized, which is Tier 1 (matching
-              financials_write_tier1), so Tier 2 — who can now reach this view
-              at all after DP-FIND-91 — never sees it.
-              THIS PANEL IS STILL SEMI-DEAD and the gate is the mitigation, not
-              a fix: public.project_budgets has no relation to tasks, projects
-              or spend, so nothing in the product can populate it. Every figure
-              is hand-entered directly into that table or absent. It is shown to
-              Tier 1 only, where an executive can be expected to know that. */}
+          {/* ── Project Budgets — LIVE, TIER 1 ONLY ─────────────────────────
+              Now backed by public.projects.total_budget rather than the
+              orphaned public.project_budgets table. That table had no relation
+              to anything, so its figures described nothing; projects is the
+              table tasks now hang off, so these budgets sit on the same
+              hierarchy the board renders.
+
+              Still Tier 1 only (isFinanceAuthorized), matching
+              financials_write_tier1 — budget totals are command information.
+              Note projects_select_scoped ALSO scopes this: a Tier 1 caller
+              receives every project, so the panel is complete for the only
+              audience that can see it. */}
           {isFinanceAuthorized && (
           <div className={`rounded-2xl border p-6 mb-6 shadow-md ${card}`}>
             <div className="flex items-baseline justify-between mb-5 gap-4">
@@ -637,65 +652,59 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
               <span className={`text-[10px] font-bold uppercase tracking-widest ${sub}`}>Tier 1 only</span>
             </div>
 
-            {projectBudgets.length === 0 ? (
+            {projectsLoading ? (
+              <p className={`text-sm text-center py-8 ${sub}`}>Loading projects…</p>
+            ) : projects.length === 0 ? (
               <div className={`rounded-xl border border-dashed py-10 px-6 text-center ${dark ? 'border-zinc-800' : 'border-zinc-300'}`}>
-                <p className={`text-sm font-medium ${sub}`}>No project budgets recorded.</p>
-                <p className={`mt-1 text-xs ${sub}`}>
-                  public.project_budgets has no link to tasks or spend, so these must be entered directly.
-                </p>
+                <p className={`text-sm font-medium ${sub}`}>No projects authorised yet.</p>
+                <p className={`mt-1 text-xs ${sub}`}>Create one from the Mission Board.</p>
               </div>
             ) : (
-              <div className="space-y-4">
-                {projectBudgets.map((p, idx) => {
-                  // Postgres numeric arrives as a string; coerced and guarded so
-                  // a null column renders GH₵0.00 rather than "GH₵NaN".
-                  const rawTotal = Number(p.allocated_amount);
-                  const rawSpent = Number(p.spent_amount);
-                  const total = Number.isFinite(rawTotal) ? rawTotal : 0;
-                  const spent = Number.isFinite(rawSpent) ? rawSpent : 0;
-                  const remaining = total - spent;
-                  const pct = total > 0 ? Math.round((spent / total) * 100) : 0;
-                  const barPct = Math.max(0, Math.min(100, pct));
-                  const isOver = remaining < 0;
-                  const colors = BUDGET_COLORS[idx % BUDGET_COLORS.length];
+              <div className="space-y-3">
+                {projects.map(p => {
+                  // NULL and 0 are DIFFERENT states and must not be conflated:
+                  // NULL means no budget has been agreed, 0 means a real nil
+                  // allocation. Rendering NULL as GH₵0.00 would assert a
+                  // decision nobody made.
+                  const hasBudget = p.total_budget !== null && p.total_budget !== undefined;
+                  const amount = hasBudget ? Number(p.total_budget) : 0;
+                  const safeAmount = Number.isFinite(amount) ? amount : 0;
 
                   return (
-                    <div key={p.id} className={`rounded-xl border p-5 ${dark ? 'border-zinc-800 bg-zinc-950/40' : 'border-zinc-200 bg-zinc-50/60'}`}>
-                      <div className="flex items-baseline justify-between gap-4 mb-4">
-                        <span className={`text-sm font-semibold tracking-tight ${text}`}>{p.project_name}</span>
-                        <span className={`shrink-0 rounded-full px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide ${
-                          isOver ? 'bg-rose-500/15 text-rose-400' : `${dark ? 'bg-zinc-800/70' : 'bg-zinc-200/70'} ${sub}`
-                        }`}>
-                          {pct}% used
-                        </span>
-                      </div>
-                      <div className="grid grid-cols-3 gap-4 mb-4">
-                        <div>
-                          <p className={`text-[10px] font-semibold uppercase tracking-widest mb-1 ${sub}`}>Allocated</p>
-                          <p className={`text-sm font-mono font-semibold ${text}`}>{ghs(total)}</p>
-                        </div>
-                        <div>
-                          <p className={`text-[10px] font-semibold uppercase tracking-widest mb-1 ${sub}`}>Spent</p>
-                          <p className={`text-sm font-mono font-semibold ${text}`}>{ghs(spent)}</p>
-                        </div>
-                        <div>
-                          <p className={`text-[10px] font-semibold uppercase tracking-widest mb-1 ${sub}`}>
-                            {isOver ? 'Over by' : 'Remaining'}
-                          </p>
-                          <p className={`text-sm font-mono font-semibold ${isOver ? 'text-rose-400' : text}`}>
-                            {ghs(Math.abs(remaining))}
-                          </p>
-                        </div>
-                      </div>
-                      <div className={`w-full h-2.5 rounded-full overflow-hidden ${colors.track}`}>
-                        <div
-                          className={`h-full rounded-full transition-all duration-500 ${isOver ? 'bg-rose-500' : colors.bar}`}
-                          style={{ width: `${barPct}%` }}
-                        />
-                      </div>
+                    <div
+                      key={p.id}
+                      className={`flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border p-4 ${dark ? 'border-zinc-800 bg-zinc-950/40' : 'border-zinc-200 bg-zinc-50/60'}`}
+                    >
+                      <span className="font-mono text-[11px] text-cyan-400">{p.display_key}</span>
+                      <span className={`text-sm font-semibold tracking-tight ${text}`}>{p.title}</span>
+                      <span className={`text-[11px] ${sub}`}>{p.department}</span>
+                      <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${
+                        p.status === 'ACTIVE'
+                          ? 'bg-emerald-500/15 text-emerald-400'
+                          : p.status === 'ON_HOLD'
+                            ? 'bg-amber-500/15 text-amber-400'
+                            : `${dark ? 'bg-zinc-800' : 'bg-zinc-200'} ${sub}`
+                      }`}>
+                        {p.status.replace('_', ' ')}
+                      </span>
+                      <span className={`ml-auto font-mono text-sm font-semibold ${hasBudget ? text : sub}`}>
+                        {hasBudget ? ghs(safeAmount) : 'N/A'}
+                      </span>
                     </div>
                   );
                 })}
+
+                {/* Total across projects that actually HAVE a budget. Projects
+                    with none are excluded rather than counted as zero, so the
+                    figure means "committed", not "committed plus unknown". */}
+                <div className={`flex items-center justify-between border-t pt-3 ${dark ? 'border-zinc-800' : 'border-zinc-300'}`}>
+                  <span className={`text-[10px] font-bold uppercase tracking-widest ${sub}`}>
+                    Total allocated ({projects.filter(p => p.total_budget !== null).length} of {projects.length})
+                  </span>
+                  <span className={`font-mono text-sm font-bold ${text}`}>
+                    {ghs(projects.reduce((sum, p) => sum + (Number(p.total_budget) || 0), 0))}
+                  </span>
+                </div>
               </div>
             )}
           </div>
