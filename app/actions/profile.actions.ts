@@ -3,6 +3,7 @@
 import { createServerClient } from '@supabase/ssr';
 import { cookies } from 'next/headers';
 import { revalidatePath } from 'next/cache';
+import { getSignedAvatarUrls } from './armory.actions';
 
 // Not exported — a 'use server' file may only export async functions, and
 // this is just shared setup, not an action of its own. Mirrors the exact
@@ -159,7 +160,10 @@ export async function fetchDirectory(): Promise<DirectoryRow[] | { error: string
   }
 
   const { data, error } = await supabase
-    .from('profiles')
+    // Reads the MASKING VIEW, not public.profiles. The base table is now
+    // own-row only, so querying it here would return a single row (yourself).
+    // directory_profiles is the sanctioned company-wide surface.
+    .from('directory_profiles')
     .select('id, full_name, department, tier, avatar_url')
     .order('tier', { ascending: true })
     .order('full_name', { ascending: true })
@@ -168,6 +172,30 @@ export async function fetchDirectory(): Promise<DirectoryRow[] | { error: string
   if (error) {
     console.error('[profile] fetchDirectory failed:', error);
     return { error: 'The directory could not be loaded.' };
+  }
+
+  // AVATAR PROP-DRILLING FIX — sign the paths before they leave the server.
+  //
+  // profiles.avatar_url holds a STORAGE PATH ('<uid>/avatar.png'), not a URL,
+  // and the avatars bucket is private. Returning it raw meant the directory
+  // rendered <img src="<uid>/avatar.png">, which the browser resolves relative
+  // to the app origin, 404s, and silently falls back to initials — the same
+  // defect already fixed in dm.actions for DM avatars, reproduced here because
+  // this fetch was written after that fix and did not inherit it.
+  const paths = data.map(r => r.avatar_url).filter((p): p is string => Boolean(p));
+  if (paths.length > 0) {
+    try {
+      const signed = await getSignedAvatarUrls(paths);
+      for (const row of data) {
+        // Unsignable resolves to null, not the bare path — a path would render
+        // as a broken relative image exactly as before.
+        if (row.avatar_url) row.avatar_url = signed[row.avatar_url] ?? null;
+      }
+    } catch (err) {
+      // Avatars are decorative; a signing failure must not fail the directory.
+      console.error('[profile] directory avatar signing failed:', err);
+      for (const row of data) row.avatar_url = null;
+    }
   }
 
   return data;

@@ -31,12 +31,28 @@ export type VaultAccessStatus = 'GRANTED' | 'DENIED';
  * the UI derives a display role from tier + department, exactly as
  * app/page.tsx does for the current user.
  */
+/**
+ * Row shape from public.directory_profiles (NOT public.profiles).
+ *
+ * `clearance` and `vault_access` were already nullable — the column itself
+ * permits NULL — but they are now nullable for a SECOND reason: the view masks
+ * them to NULL for any caller who is neither the row's owner nor Tier 1.
+ *
+ * So a null here means one of two things, and callers must not conflate them:
+ *   • the value genuinely is not set, or
+ *   • you are not authorised to see it.
+ * Both resolve to the same fail-closed UI treatment ('DENIED' / tier-derived
+ * label), which is why the distinction does not need surfacing — but it must
+ * never be read as "this operator has no clearance".
+ */
 export interface AccessRecordRow {
   id: string;
   full_name: string;
   tier: number;
   department: string | null;
+  /** NULL when unset OR masked (caller is not the owner and not Tier 1). */
   clearance: string | null;
+  /** NULL when unset OR masked (caller is not the owner and not Tier 1). */
   vault_access: VaultAccessStatus | null;
 }
 
@@ -49,7 +65,13 @@ export async function fetchAccessRecords(): Promise<AccessRecordRow[] | { error:
   }
 
   const { data, error } = await supabase
-    .from('profiles')
+    // directory_profiles, not profiles. This is the ONE roster read that
+    // wants the sensitive columns — and the view is what makes that safe:
+    // a Tier 1 caller receives real clearance/vault_access, while the same
+    // query issued by a Tier 2/3 caller (who should never reach this screen,
+    // but could call the action directly) receives NULL for both. The mask is
+    // therefore a second, database-side guard behind assertTier1 below.
+    .from('directory_profiles')
     .select('id, full_name, tier, department, clearance, vault_access')
     .order('tier', { ascending: true })
     .order('full_name', { ascending: true })

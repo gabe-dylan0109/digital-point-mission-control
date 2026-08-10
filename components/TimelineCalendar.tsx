@@ -2,7 +2,7 @@
 
 import { useState, useMemo, useEffect } from 'react';
 import type { Task, User } from '../lib/types';
-import { selectVisibleTasks, tierAsString } from '../lib/data';
+import { selectVisibleTasks, tierAsString, canEditTaskFields } from '../lib/data';
 import { fetchAssignableProfiles, type AssignableProfileRow } from '../app/actions/task.actions';
 import TaskPanel from './TaskPanel';
 
@@ -49,6 +49,16 @@ export default function TimelineCalendar({ currentUser, tasks, setTasks, dark }:
       .catch(() => { /* pills simply render without initials */ });
     return () => { cancelled = true; };
   }, [currentUser.department]);
+
+  /**
+   * TOP-DOWN LOCKOUT — same rule as the Task drawer, from the same shared
+   * helper, so the two surfaces cannot disagree about who may move a deadline.
+   * AssignableProfileRow already carries `tier`, so no extra fetch.
+   */
+  const tierById = useMemo(
+    () => new Map(profiles.map(p => [p.id, p.tier])),
+    [profiles]
+  );
 
   const initialsById = useMemo(() => {
     const map = new Map<string, { initials: string; name: string }>();
@@ -200,11 +210,19 @@ export default function TimelineCalendar({ currentUser, tasks, setTasks, dark }:
                     // Nullable assigneeId: an unassigned task simply has no
                     // avatar to resolve, rather than resolving to a wrong one.
                     const user = tk.assigneeId ? initialsById.get(tk.assigneeId) : undefined;
+                    // Dragging a pill IS editing the due date, so it is gated
+                    // by exactly the same rule as the due-date input.
+                    const canDrag = canEditTaskFields(currentUser, tk, tierById);
                     const isDragging = draggedTaskId === tk.id;
                     return (
                       <button
                         key={tk.id}
-                        draggable
+                        // draggable={false} prevents the drag from STARTING —
+                        // dragstart never fires, so there is no half-lifted
+                        // pill to snap back and no chance of the drop handler
+                        // running at all. onClick is a separate event and is
+                        // untouched, so the pill still opens the task.
+                        draggable={canDrag}
                         onDragStart={e => {
                           e.dataTransfer.effectAllowed = 'move';
                           setDraggedTaskId(tk.id);

@@ -203,6 +203,10 @@ export function mapTaskRowToTask(row: { id: string; display_id: string; title: s
     // rollups (MissionBoard:757) and DepartmentOps' parent/child grouping
     // were likewise always empty.
     parentTaskId: row.parent_task_id ?? null,
+    // Bound at last — the row param already declared created_by, so this was
+    // a pure drop on the hand-off, the same class of omission that once lost
+    // due_date and parent_task_id.
+    createdBy: row.created_by ?? null,
     // BUG FIX (due_date lifecycle): this was hardcoded `undefined`, which
     // silently discarded a column that does exist on public.tasks — so even
     // a correctly-saved date rendered as blank/"unassigned" in the Task
@@ -688,3 +692,51 @@ export function selectNotifications(
   });
 }
 
+
+
+/**
+ * TOP-DOWN EDIT RULE — the single definition, shared by the Task drawer and
+ * the Calendar so the two cannot drift.
+ *
+ * A user may mutate a task's substantive fields (title, priority, due date)
+ * only when:
+ *   • they created it, OR
+ *   • they OUTRANK its creator — numerically LOWER tier, since Tier 1 is the
+ *     highest privilege in this model.
+ *
+ * The direction is the easy thing to get backwards: `currentUser.tier <
+ * creatorTier` means a Tier 1 may edit a Tier 2's task, and a Tier 3 may edit
+ * nobody's but their own. `>` would invert the entire hierarchy while still
+ * type-checking and still looking plausible in review.
+ *
+ * FAILS CLOSED on unknowns. An unresolvable creator tier (creator outside the
+ * caller's readable set, or a task with no created_by) denies the edit rather
+ * than defaulting to permitted — the caller cannot prove they outrank someone
+ * they cannot see.
+ *
+ * This is UX FRICTION, not a security control. updateTaskDetails and RLS
+ * remain the enforcement point; a disabled input only stops the operator
+ * wasting a round trip on a write the server will refuse.
+ */
+export function canEditTaskFields(
+  currentUser: User,
+  task: Task,
+  /** profiles.id -> tier, from the roster the caller already fetched. */
+  tierById: Map<string, number>
+): boolean {
+  // Creator always retains control of their own task.
+  if (task.createdBy && task.createdBy === currentUser.id) return true;
+
+  // No recorded creator: nobody can claim to outrank an unknown.
+  if (!task.createdBy) return false;
+
+  const creatorTier = tierById.get(task.createdBy);
+  if (creatorTier === undefined) return false; // unresolvable -> denied
+
+  // User.tier is `number | string`; normalise through the canonical helper
+  // rather than comparing a possibly-string tier numerically.
+  const parsed = Number(tierAsString(currentUser.tier).replace(/[^0-9]/g, ''));
+  if (!Number.isFinite(parsed) || parsed === 0) return false;
+
+  return parsed < creatorTier;
+}

@@ -130,6 +130,15 @@ export interface Task {
   assigneeId: string | null;
   parentTaskId: string | null;
   /**
+   * public.tasks.created_by (uuid -> profiles.id).
+   *
+   * The row has always carried this and mapTaskRowToTask has always RECEIVED
+   * it, but never bound it — so the client had no way to answer "did I create
+   * this?", which is the first half of the top-down edit rule. Without it the
+   * lockout can only be evaluated on the server, after a rejected write.
+   */
+  createdBy: string | null;
+  /**
    * public.tasks.priority is NOT NULL with a 'MEDIUM' default, so this is
    * required rather than optional. It previously had no home on this
    * interface at all, which is why the column was written (hardcoded

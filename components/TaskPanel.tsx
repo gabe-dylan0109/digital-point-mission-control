@@ -20,7 +20,7 @@ function formatUpdated(iso: string): string {
 }
 import {
   DEPARTMENT_LABELS, normalizeTask, isExecutive,
-  resolveTaskAttachments, toDepartmentSlug, tierAsString, type AuditLogEntry,
+  resolveTaskAttachments, toDepartmentSlug, tierAsString, canEditTaskFields, type AuditLogEntry,
 } from '../lib/data';
 import {
   fetchAssignableProfiles, updateTaskDetails,
@@ -204,6 +204,15 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
   // also what the department-change remap logic below filters client-side.
   const [assignableProfiles, setAssignableProfiles] = useState<AssignableProfileRow[]>([]);
   const [profilesError, setProfilesError] = useState<string | null>(null);
+  /**
+   * TOP-DOWN LOCKOUT. Evaluated from the roster this panel already loads —
+   * AssignableProfileRow carries `tier`, so no extra query is needed.
+   *
+   * While the roster is still resolving the map is empty, canEditTaskFields()
+   * cannot resolve the creator's tier, and it fails CLOSED — fields stay
+   * locked for that moment rather than flashing editable and then disabling,
+   * which would invite an edit the operator then loses.
+   */
   /** DP-FIND-51 — true while the roster is in flight; gates the select and Save. */
   const [isLoadingProfiles, setIsLoadingProfiles] = useState(true);
 
@@ -220,6 +229,17 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
   // caller (who receives the full roster by design) still mentions only
   // within the task's own department — preserving the original strict
   // department-silo rule for comments.
+  const tierById = useMemo(
+    () => new Map(assignableProfiles.map(p => [p.id, p.tier])),
+    [assignableProfiles]
+  );
+
+  /** True when this operator may change title / priority / due date. */
+  const canEditFields = useMemo(
+    () => canEditTaskFields(currentUser, draftTask, tierById),
+    [currentUser, draftTask, tierById]
+  );
+
   const assignableUsers = useMemo(
     () => assignableProfiles
       .filter(p => p.department === draftTask.department && p.id !== currentUser.id)
@@ -550,9 +570,22 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
           <input
             value={draftTask.title}
             onChange={e => updateDraft({ title: e.target.value })}
+            disabled={!canEditFields}
             className={`w-full rounded-xl border px-4 py-3 text-lg font-semibold outline-none focus:border-zinc-500 ${input}`}
           />
           </div>
+
+          {/* A disabled field with no explanation reads as a broken form. This
+              states the rule once, rather than leaving the operator to infer
+              it from three greyed-out inputs. */}
+          {!canEditFields && (
+            <div className={`mb-4 rounded-xl border px-3 py-2 text-[11px] leading-relaxed ${
+              dark ? 'border-zinc-800 bg-zinc-900/60 text-zinc-400' : 'border-zinc-300 bg-zinc-100 text-zinc-600'
+            }`}>
+              <span className="font-semibold">View-only.</span> This task was created by a higher tier —
+              you can update its status, but not its title, priority or due date.
+            </div>
+          )}
 
           {/* ── Tab strip ──────────────────────────────────────────────────── */}
           <div className={`flex items-center gap-1 mb-5 border-b ${dark ? 'border-zinc-800' : 'border-zinc-400'}`}>
@@ -699,6 +732,7 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
                   <label className={`block text-xs font-medium mb-1.5 ${label}`}>Priority</label>
                   <select
                     value={draftTask.priority}
+                    disabled={!canEditFields}
                     onChange={e => updateDraft({ priority: e.target.value as TaskPriority })}
                     className={`dp-select w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none cursor-pointer ${input}`}
                   >
@@ -724,8 +758,13 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
                     type="date"
                     value={draftTask.dueDate ?? ''}
                     onChange={e => updateDraft({ dueDate: e.target.value })}
-                    disabled={!canEditDueDate}
-                    className={`dp-date w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none ${canEditDueDate ? 'cursor-pointer' : 'cursor-not-allowed opacity-60'} ${input}`}
+                    // BOTH gates, not one replacing the other. canEditDueDate
+                    // is the Accountability Doctrine rule (a Tier 2 may not
+                    // move their OWN deadline); canEditFields is the new
+                    // top-down rule. They restrict different things, so the
+                    // field is editable only when both permit it.
+                    disabled={!canEditDueDate || !canEditFields}
+                    className={`dp-date w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none ${canEditDueDate && canEditFields ? 'cursor-pointer' : 'cursor-not-allowed opacity-60'} ${input}`}
                   />
                 </div>
 

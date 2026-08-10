@@ -320,7 +320,10 @@ export async function fetchMessageableProfiles(): Promise<DMProfile[] | { error:
   }
 
   const { data, error } = await supabase
-    .from('profiles')
+    // Reads the MASKING VIEW, not public.profiles. The base table is now
+    // own-row only, so querying it here would return a single row (yourself).
+    // directory_profiles is the sanctioned company-wide surface.
+    .from('directory_profiles')
     .select('id, full_name, department, avatar_url')
     .neq('id', user.id)
     .order('full_name', { ascending: true })

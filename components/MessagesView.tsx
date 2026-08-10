@@ -8,7 +8,7 @@ import {
   fetchThreads, sendDM, markThreadRead, fetchMessageableProfiles, createGroupThread,
   openOrCreateThread as openOrCreateThreadAction,
 } from '../app/actions/dm.actions';
-import { Search, Filter, Info, Plus, Smile, ArrowUp, MessageSquarePlus, X, Send, Check, Users } from 'lucide-react';
+import { Search, Filter, Info, Plus, Smile, ArrowUp, MessageSquarePlus, X, Check, Users } from 'lucide-react';
 
 // ─── Display helpers ──────────────────────────────────────────────────────────
 
@@ -206,16 +206,9 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
   const [isMuted, setIsMuted]                         = useState(false);
   const [showEmojiPicker, setShowEmojiPicker]         = useState(false);
   const [showAttachMenu, setShowAttachMenu]           = useState(false);
-  // Task 5 — "Send to Armory". IMPORTANT LIMITATION: ARMORY_ASSETS in
-  // lib/data.ts is a plain module-level constant with no setter anywhere in
-  // the app (even Armory.tsx's own "+ New Asset" modal doesn't persist to
-  // it). Genuinely bridging an asset into that repository would require
-  // lifting it into real state shared across app/page.tsx and Armory.tsx —
-  // neither of which is in this task's file scope. This tracks which of
-  // the (already-hardcoded, fake) Shared Assets stub items have been
-  // "sent" for local UI acknowledgment only; it does not write into the
-  // real Armory anywhere.
-  const [sentToArmory, setSentToArmory] = useState<Set<string>>(new Set());
+  // sentToArmory removed with the Shared Assets mock — it tracked which of
+  // four hardcoded fake files had been "sent" to a repository it never wrote
+  // to. Orphaned by that deletion.
 
   // Close floating popovers on thread switch
   useEffect(() => {
@@ -957,52 +950,22 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
                   );
                 })()}
 
-                {/* Shared Assets UI Stub */}
+                {/* Shared Assets — MOCK PURGED.
+                    Four fabricated files (architecture.pdf, schema_v2.json,
+                    figma_mockup_link, prod_logs.txt) were hardcoded here with
+                    invented sizes, plus a "Send to Armory" button that wrote
+                    nowhere — it only added the name to a local Set. An
+                    operator could plausibly have believed a real document had
+                    been filed into the Armory.
+                    DM attachments have no backing table (dm_messages holds
+                    only id/thread_id/sender_id/content/created_at), so the
+                    honest state is an empty one rather than a disabled
+                    facsimile. */}
                 <div className="space-y-3">
                   <h4 className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest">Shared Assets</h4>
-                  <div className="grid grid-cols-2 gap-2.5">
-                    {[
-                      { name: 'architecture.pdf', size: '2.4 MB' },
-                      { name: 'schema_v2.json', size: '142 KB' },
-                      { name: 'figma_mockup_link', size: 'External' },
-                      { name: 'prod_logs.txt', size: '89 KB' },
-                    ].map(asset => {
-                      const isSent = sentToArmory.has(asset.name);
-                      return (
-                        <div
-                          key={asset.name}
-                          className={`p-3 rounded-xl border flex flex-col justify-between h-20 ${
-                            dark ? 'bg-bgPanel border-zinc-800 hover:border-zinc-700' : 'bg-white border-zinc-200 hover:border-zinc-300'
-                          } cursor-pointer transition-colors`}
-                        >
-                          <div className="flex items-start justify-between gap-1">
-                            <span className="text-xs font-semibold truncate leading-snug">{asset.name}</span>
-                            {/* Task 5 — local acknowledgment only, see the
-                                sentToArmory comment above: this does not
-                                write into the real ARMORY_ASSETS store. */}
-                            <button
-                              type="button"
-                              onClick={e => {
-                                e.stopPropagation();
-                                if (!isSent) setSentToArmory(prev => new Set(prev).add(asset.name));
-                              }}
-                              disabled={isSent}
-                              title={isSent ? 'Sent to Armory' : 'Send to Armory'}
-                              className={`shrink-0 p-1 rounded-full transition-colors ${
-                                isSent
-                                  ? 'text-emerald-500'
-                                  : dark ? 'text-zinc-500 hover:text-white' : 'text-zinc-600 hover:text-zinc-900'
-                              }`}
-                            >
-                              {isSent ? <Check size={12} /> : <Send size={12} />}
-                            </button>
-                          </div>
-                          <span className="text-[9px] font-mono text-zinc-500 uppercase tracking-wide">
-                            {isSent ? 'Sent to Armory' : asset.size}
-                          </span>
-                        </div>
-                      );
-                    })}
+                  <div className={`rounded-xl border border-dashed px-4 py-6 text-center ${dark ? 'border-zinc-800' : 'border-zinc-300'}`}>
+                    <p className="text-xs text-zinc-500">No files shared in this conversation.</p>
+                    <p className="mt-1 text-[10px] text-zinc-600">Attachments are not yet supported in messages.</p>
                   </div>
                 </div>
 

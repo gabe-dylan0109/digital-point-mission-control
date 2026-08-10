@@ -711,7 +711,10 @@ export async function fetchAssignableProfiles(
   const isCallerExecutive = callerProfile?.tier === 1;
 
   let query = supabase
-    .from('profiles')
+    // Reads the MASKING VIEW, not public.profiles. The base table is now
+    // own-row only, so querying it here would return a single row (yourself).
+    // directory_profiles is the sanctioned company-wide surface.
+    .from('directory_profiles')
     .select('id, full_name, department, tier')
     .order('full_name', { ascending: true });
 
