@@ -259,7 +259,51 @@ export async function openOrCreateThread(
       console.error('[dm] openOrCreateThread shared-thread lookup failed:', sharedError);
       return { error: 'The server rejected this request. Please try again.' };
     }
-    if (shared.length) return { threadId: shared[0].thread_id };
+    // ── 1-ON-1 HIJACK FIX ────────────────────────────────────────────────
+    //
+    // `shared` is every thread BOTH people are in — which includes any GROUP
+    // they happen to share. Returning shared[0] therefore opened an existing
+    // group conversation when the operator asked for a private one, dropping
+    // a "direct" message into a room with an audience. Worse, which thread got
+    // hijacked depended on row order, so the behaviour looked intermittent.
+    //
+    // A 1:1 thread is defined by its participant set being EXACTLY {caller,
+    // target} — size 2, no one else. That cannot be established from the two
+    // membership rows above; it requires counting every participant of each
+    // candidate thread, which is what this does.
+    if (shared.length) {
+      const candidateIds = shared.map(r => r.thread_id);
+
+      const { data: allParticipants, error: countError } = await supabase
+        .from('dm_participants')
+        .select('thread_id, user_id')
+        .in('thread_id', candidateIds)
+        .returns<{ thread_id: string; user_id: string }[]>();
+
+      if (countError) {
+        console.error('[dm] openOrCreateThread participant count failed:', countError);
+        return { error: 'The server rejected this request. Please try again.' };
+      }
+
+      const membersByThread = new Map<string, Set<string>>();
+      for (const row of allParticipants) {
+        const set = membersByThread.get(row.thread_id) ?? new Set<string>();
+        set.add(row.user_id);
+        membersByThread.set(row.thread_id, set);
+      }
+
+      // Exact-set match, not just size 2: a thread of size 2 containing the
+      // caller and someone ELSE could otherwise slip through if the candidate
+      // list were ever built less strictly than it is above.
+      const exact = candidateIds.find(id => {
+        const members = membersByThread.get(id);
+        return members?.size === 2 && members.has(user.id) && members.has(targetUserId);
+      });
+
+      if (exact) return { threadId: exact };
+      // Falls through to create a genuine 1:1 thread. A shared GROUP is not a
+      // substitute for one, so its existence must not short-circuit creation.
+    }
   }
 
   // ── REGRESSION FIX — this path was still bypassing the RPC ──────────────

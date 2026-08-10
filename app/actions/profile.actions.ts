@@ -83,17 +83,39 @@ export async function updateProfile(
     return { error: 'Emergency contact must be 120 characters or fewer.' };
   }
 
-  // Only ever persists a URL pointing at this project's own public Storage
-  // endpoint. avatarUrl arrives from the browser (the upload handler reads
-  // it from getPublicUrl), and a Server Action is a real network endpoint
-  // regardless of what actually called it — without this check an arbitrary
-  // attacker-chosen URL could be written into a field the app renders and
-  // next/image fetches server-side.
+  // ── AVATAR PATH VALIDATION — regression fix ─────────────────────────────
+  //
+  // This previously required the value to start with
+  //   `${SUPABASE_URL}/storage/v1/object/public/avatars/`
+  // which was correct when the bucket was PUBLIC and the client sent a
+  // getPublicUrl() result.
+  //
+  // Wave 1 (DP-FIND-46) made the bucket private and switched the client to
+  // sending the raw STORAGE PATH ('<uid>/avatar.png'). The check was not
+  // updated, so it rejected every legitimate save with "Invalid avatar URL."
+  // — the client and server were validating two different formats. That is
+  // the reported bug, and it originated in my own Wave 1 change.
+  //
+  // The replacement validates the PATH shape, and does something the old
+  // prefix check could not: it binds the path to the CALLER. Storage RLS
+  // already restricts writes to `<uid>/…`, but nothing stopped a caller
+  // POSTing another operator's path into their own profiles row and
+  // displaying someone else's photo as their own.
   const avatarUrl = input.avatarUrl?.trim() || null;
   if (avatarUrl) {
-    const expectedPrefix = `${process.env.NEXT_PUBLIC_SUPABASE_URL}/storage/v1/object/public/avatars/`;
-    if (!avatarUrl.startsWith(expectedPrefix)) {
-      return { error: 'Invalid avatar URL.' };
+    // Reject absolute URLs outright. A path is what belongs in this column;
+    // an http(s) value here means either stale client code or an attempt to
+    // point the app at an external image it would then fetch server-side.
+    if (/^[a-z][a-z0-9+.-]*:/i.test(avatarUrl) || avatarUrl.startsWith('//')) {
+      return { error: 'Invalid avatar reference.' };
+    }
+    // Must live under the caller's own folder — the same predicate the
+    // storage policy enforces, re-asserted here for the profiles write.
+    // Traversal is blocked by rejecting '..' rather than by normalising,
+    // because a normaliser that gets it slightly wrong fails open.
+    const expectedPrefix = `${user.id}/`;
+    if (!avatarUrl.startsWith(expectedPrefix) || avatarUrl.includes('..')) {
+      return { error: 'Invalid avatar reference.' };
     }
   }
 

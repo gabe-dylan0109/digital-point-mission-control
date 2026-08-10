@@ -34,8 +34,13 @@ const STATUS_STYLES: Record<DisplayStatus, string> = {
   Overdue: 'bg-rose-500/15 text-rose-400 border-rose-500/30',
 };
 
-// BUDGET_COLORS removed with the Project Budgets panel — it existed solely
-// to tint those progress bars and is orphaned by that deletion.
+const BUDGET_COLORS: { bar: string; track: string }[] = [
+  { bar: 'bg-blue-500', track: 'bg-blue-950/40' },
+  { bar: 'bg-cyan-500', track: 'bg-cyan-950/40' },
+  { bar: 'bg-amber-500', track: 'bg-amber-950/40' },
+  { bar: 'bg-rose-500', track: 'bg-rose-950/40' },
+  { bar: 'bg-emerald-500', track: 'bg-emerald-950/40' },
+];
 
 // DP-FIND-58 — `department` carries a canonical Department SLUG. '' means
 // company-wide, which the server stores as NULL and RLS shows to Tier 1 only.
@@ -157,8 +162,7 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
   // arrays below preserve the existing Accounts Receivable / Accounts
   // Payable sections exactly, with no layout change.
   const allFinancials: FinancialRow[] = useMemo(() => overview?.financials ?? [], [overview]);
-  // projectBudgets no longer derived here — the panel that consumed it was
-  // removed as dead UI. fetchFinancialOverview still returns the array.
+  const projectBudgets = useMemo(() => overview?.projectBudgets ?? [], [overview]);
 
   /**
    * DP-FIND-53 — single source of truth for "is this entry submittable",
@@ -585,21 +589,87 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
             </div>
           </div>
 
-          {/* ── Project Budgets — REMOVED (DP-FIND-91, dead UI) ─────────────
-              public.project_budgets has project_name, allocated_amount and
-              spent_amount, but NO relation to anything else in the system:
-              no project_id on tasks, no projects table, no way to attribute
-              spend. The panel could only ever display figures typed directly
-              into that table by hand, disconnected from every other number in
-              the ledger.
-              It also read GH₵0.00 across the board for the entire trial,
-              because the table is empty and nothing in the product can
-              populate it.
-              Deleted rather than disabled, per the Graceful Degradation
-              doctrine: a hidden-but-present panel is debt that reads as a
-              feature. The fetch still returns projectBudgets and the
-              ProjectBudgetRow type is retained, so re-introducing this is a
-              UI change once real project relations exist. */}
+          {/* ── Project Budgets — RESTORED, TIER 1 ONLY ─────────────────────
+              Reinstated at the Executive Director's request for presentation.
+              Gated on isFinanceAuthorized, which is Tier 1 (matching
+              financials_write_tier1), so Tier 2 — who can now reach this view
+              at all after DP-FIND-91 — never sees it.
+              THIS PANEL IS STILL SEMI-DEAD and the gate is the mitigation, not
+              a fix: public.project_budgets has no relation to tasks, projects
+              or spend, so nothing in the product can populate it. Every figure
+              is hand-entered directly into that table or absent. It is shown to
+              Tier 1 only, where an executive can be expected to know that. */}
+          {isFinanceAuthorized && (
+          <div className={`rounded-2xl border p-6 mb-6 shadow-md ${card}`}>
+            <div className="flex items-baseline justify-between mb-5 gap-4">
+              <h2 className={`text-lg font-bold ${text}`}>Project Budgets</h2>
+              <span className={`text-[10px] font-bold uppercase tracking-widest ${sub}`}>Tier 1 only</span>
+            </div>
+
+            {projectBudgets.length === 0 ? (
+              <div className={`rounded-xl border border-dashed py-10 px-6 text-center ${dark ? 'border-zinc-800' : 'border-zinc-300'}`}>
+                <p className={`text-sm font-medium ${sub}`}>No project budgets recorded.</p>
+                <p className={`mt-1 text-xs ${sub}`}>
+                  public.project_budgets has no link to tasks or spend, so these must be entered directly.
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-4">
+                {projectBudgets.map((p, idx) => {
+                  // Postgres numeric arrives as a string; coerced and guarded so
+                  // a null column renders GH₵0.00 rather than "GH₵NaN".
+                  const rawTotal = Number(p.allocated_amount);
+                  const rawSpent = Number(p.spent_amount);
+                  const total = Number.isFinite(rawTotal) ? rawTotal : 0;
+                  const spent = Number.isFinite(rawSpent) ? rawSpent : 0;
+                  const remaining = total - spent;
+                  const pct = total > 0 ? Math.round((spent / total) * 100) : 0;
+                  const barPct = Math.max(0, Math.min(100, pct));
+                  const isOver = remaining < 0;
+                  const colors = BUDGET_COLORS[idx % BUDGET_COLORS.length];
+
+                  return (
+                    <div key={p.id} className={`rounded-xl border p-5 ${dark ? 'border-zinc-800 bg-zinc-950/40' : 'border-zinc-200 bg-zinc-50/60'}`}>
+                      <div className="flex items-baseline justify-between gap-4 mb-4">
+                        <span className={`text-sm font-semibold tracking-tight ${text}`}>{p.project_name}</span>
+                        <span className={`shrink-0 rounded-full px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide ${
+                          isOver ? 'bg-rose-500/15 text-rose-400' : `${dark ? 'bg-zinc-800/70' : 'bg-zinc-200/70'} ${sub}`
+                        }`}>
+                          {pct}% used
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-3 gap-4 mb-4">
+                        <div>
+                          <p className={`text-[10px] font-semibold uppercase tracking-widest mb-1 ${sub}`}>Allocated</p>
+                          <p className={`text-sm font-mono font-semibold ${text}`}>{ghs(total)}</p>
+                        </div>
+                        <div>
+                          <p className={`text-[10px] font-semibold uppercase tracking-widest mb-1 ${sub}`}>Spent</p>
+                          <p className={`text-sm font-mono font-semibold ${text}`}>{ghs(spent)}</p>
+                        </div>
+                        <div>
+                          <p className={`text-[10px] font-semibold uppercase tracking-widest mb-1 ${sub}`}>
+                            {isOver ? 'Over by' : 'Remaining'}
+                          </p>
+                          <p className={`text-sm font-mono font-semibold ${isOver ? 'text-rose-400' : text}`}>
+                            {ghs(Math.abs(remaining))}
+                          </p>
+                        </div>
+                      </div>
+                      <div className={`w-full h-2.5 rounded-full overflow-hidden ${colors.track}`}>
+                        <div
+                          className={`h-full rounded-full transition-all duration-500 ${isOver ? 'bg-rose-500' : colors.bar}`}
+                          style={{ width: `${barPct}%` }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+          )}
+
 
         </>
       )}

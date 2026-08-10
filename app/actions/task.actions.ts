@@ -222,6 +222,8 @@ export async function createTask(
   // The parent's deadline is READ FROM THE DATABASE, never accepted from the
   // client. A caller that supplies the parent's date alongside its own could
   // simply claim a later one and defeat the check entirely.
+  let parentDisplayId: string | null = null;
+
   if (parentTaskId) {
     const { data: parent, error: parentError } = await supabase
       .from('tasks')
@@ -235,6 +237,9 @@ export async function createTask(
     }
     // RLS-invisible and non-existent are the same response; both must refuse.
     if (!parent) return { error: 'Parent task not found.' };
+
+    // Retained for the hierarchical key below.
+    parentDisplayId = parent.display_id;
 
     // A parent with no deadline imposes no ceiling — there is nothing to
     // exceed. Deliberately NOT treated as "no date = today", which would
@@ -252,7 +257,37 @@ export async function createTask(
     }
   }
 
-  const displayId = await generateDisplayId(supabase, data.department);
+  // ── HIERARCHICAL SUBTASK KEYS ───────────────────────────────────────────
+  //
+  // A delegated sub-task gets its parent's key plus an ordinal — 'DP-042.1' —
+  // instead of a fresh top-level id from the global sequence. The flat scheme
+  // made a sub-task indistinguishable from an independent task in every list,
+  // notification and search result; the hierarchy is legible at a glance.
+  //
+  // The ordinal counts EXISTING children, so numbering follows creation order
+  // and never reuses a number after a deletion (deleting DP-042.2 leaves the
+  // next child as DP-042.3). Gaps are correct here: a key that once referred
+  // to a different task must not be recycled.
+  //
+  // parentDisplayId comes from the lookup already performed above for the
+  // deadline bound — no extra round trip.
+  let displayId: string;
+
+  if (parentTaskId && parentDisplayId) {
+    const { count, error: countError } = await supabase
+      .from('tasks')
+      .select('id', { count: 'exact', head: true })
+      .eq('parent_task_id', parentTaskId);
+
+    if (countError) {
+      console.error('[tasks] subtask ordinal count failed:', countError);
+      return { error: 'The server rejected this request.' };
+    }
+
+    displayId = `${parentDisplayId}.${(count ?? 0) + 1}`;
+  } else {
+    displayId = await generateDisplayId(supabase, data.department);
+  }
 
   // status is still omitted — the column defaults to 'backlog' server-side
   // (verified directly, Schema Truth Pass 2026-08-04 — DP-DIR-004 removed
