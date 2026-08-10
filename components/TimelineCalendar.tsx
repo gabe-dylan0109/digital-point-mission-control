@@ -100,7 +100,7 @@ export default function TimelineCalendar({ currentUser, tasks, setTasks, dark }:
     grid: dark ? 'border-zinc-800' : 'border-zinc-200',
     cell: dark ? 'border-zinc-800/60' : 'border-zinc-200',
     text: dark ? 'text-white' : 'text-zinc-900',
-    sub: dark ? 'text-zinc-500' : 'text-zinc-400',
+    sub: dark ? 'text-zinc-500' : 'text-zinc-600',
     pill: dark ? 'bg-bgInput border-zinc-700' : 'bg-zinc-100 border-zinc-200',
     btn: dark ? 'border-zinc-700 text-zinc-400 hover:text-white' : 'border-zinc-300 text-zinc-500 hover:text-zinc-900',
   };
@@ -172,6 +172,18 @@ export default function TimelineCalendar({ currentUser, tasks, setTasks, dark }:
         <div className="grid grid-cols-7">
           {days.map((cell, i) => {
             const dayTasks = tasksByDate[cell.fullDate] || [];
+            /**
+             * DP-FIND-92 — cap the pills per cell.
+             *
+             * A busy day rendered every task, so the cell grew and dragged the
+             * whole grid row with it — one 9-task day made every other cell in
+             * that week tall and empty. Capping at 3 keeps every row a uniform
+             * height; the remainder is surfaced as a count rather than hidden,
+             * so the day never under-reports its load.
+             */
+            const MAX_VISIBLE = 3;
+            const visibleTasks = dayTasks.slice(0, MAX_VISIBLE);
+            const overflowCount = dayTasks.length - visibleTasks.length;
             return (
               <div
                 key={i}
@@ -184,7 +196,7 @@ export default function TimelineCalendar({ currentUser, tasks, setTasks, dark }:
               >
                 <span className={`text-xs font-medium ${t.sub}`}>{cell.date}</span>
                 <div className="mt-1 space-y-1">
-                  {dayTasks.map(tk => {
+                  {visibleTasks.map(tk => {
                     // Nullable assigneeId: an unassigned task simply has no
                     // avatar to resolve, rather than resolving to a wrong one.
                     const user = tk.assigneeId ? initialsById.get(tk.assigneeId) : undefined;
@@ -213,6 +225,23 @@ export default function TimelineCalendar({ currentUser, tasks, setTasks, dark }:
                       </button>
                     );
                   })}
+
+                  {/* DP-FIND-92 — the hidden remainder is COUNTED, never
+                      silently dropped. Clicking opens the first hidden task
+                      so the overflow is reachable, not merely acknowledged. */}
+                  {overflowCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedTask(dayTasks[MAX_VISIBLE])}
+                      className={`w-full rounded-full border border-dashed px-2 py-0.5 text-[10px] font-semibold transition-colors ${
+                        dark
+                          ? 'border-zinc-700 text-zinc-400 hover:border-zinc-500 hover:text-white'
+                          : 'border-zinc-300 text-zinc-500 hover:border-zinc-500 hover:text-zinc-900'
+                      }`}
+                    >
+                      +{overflowCount} more
+                    </button>
+                  )}
                 </div>
               </div>
             );

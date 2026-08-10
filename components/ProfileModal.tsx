@@ -165,7 +165,7 @@ export default function ProfileModal({ user, dark, onClose, onUpdate }: ProfileM
 
   const modal = dark ? 'bg-bgPanel border-zinc-700' : 'bg-white border-zinc-200';
   const input = dark ? 'bg-bgInput border-zinc-800 text-white' : 'bg-zinc-50 border-zinc-200 text-zinc-900';
-  const label = dark ? 'text-zinc-500' : 'text-zinc-400';
+  const label = dark ? 'text-zinc-500' : 'text-zinc-600';
 
   const handleAvatarSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const inputEl = e.target;
@@ -428,7 +428,7 @@ export default function ProfileModal({ user, dark, onClose, onUpdate }: ProfileM
                   </div>
                   {/* Minimalist Department Indicator */}
                   <div className="mt-1.5 flex items-center gap-2 text-xs font-medium tracking-wide text-zinc-400">
-                    <span className="w-1.5 h-1.5 rounded-full bg-indigo-500 shrink-0" />
+                    <span className="w-1.5 h-1.5 rounded-full bg-blue-500 shrink-0" />
                     <span>{user.department} Department</span>
                   </div>
 
@@ -448,7 +448,7 @@ export default function ProfileModal({ user, dark, onClose, onUpdate }: ProfileM
                       type="button"
                       onClick={() => fileInputRef.current?.click()}
                       disabled={isProfileBusy}
-                      className={`flex items-center gap-1.5 text-xs font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${dark ? 'text-indigo-400 hover:text-indigo-300' : 'text-indigo-600 hover:text-indigo-500'}`}
+                      className={`flex items-center gap-1.5 text-xs font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${dark ? 'text-cyan-400 hover:text-cyan-300' : 'text-blue-600 hover:text-blue-500'}`}
                     >
                       {isUploadingAvatar
                         ? <><Loader2 size={12} className="animate-spin" /> Uploading…</>
@@ -479,7 +479,12 @@ export default function ProfileModal({ user, dark, onClose, onUpdate }: ProfileM
                   <label className={`block text-[10px] font-bold tracking-wider uppercase mb-1.5 ${label}`}>
                     System Email
                   </label>
-                  <div className={`text-sm border-b pb-2 ${dark ? 'text-white border-zinc-700' : 'text-zinc-900 border-zinc-200'}`}>
+                  {/* DP-FIND-92 — break-all, not truncate. An email is more
+                      useful wrapped than elided: `operations.director@…` tells
+                      the reader nothing. break-all wraps at any character so a
+                      long address stays fully readable without widening the
+                      modal. */}
+                  <div className={`text-sm border-b pb-2 break-all ${dark ? 'text-white border-zinc-700' : 'text-zinc-900 border-zinc-200'}`}>
                     {user.email}
                   </div>
                 </div>
@@ -513,7 +518,7 @@ export default function ProfileModal({ user, dark, onClose, onUpdate }: ProfileM
                   type="button"
                   onClick={handleSaveProfile}
                   disabled={isProfileBusy || !displayName.trim() || !isDirty}
-                  className="shrink-0 flex items-center gap-2 rounded-xl bg-indigo-600 text-white px-4 py-2 text-sm font-semibold hover:bg-indigo-500 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                  className="shrink-0 flex items-center gap-2 rounded-xl bg-blue-600 text-white px-4 py-2 text-sm font-semibold hover:bg-blue-500 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   {isSavingProfile && <Loader2 size={14} className="animate-spin" />}
                   {isSavingProfile ? 'Saving…' : 'Save Profile'}
@@ -630,7 +635,7 @@ export default function ProfileModal({ user, dark, onClose, onUpdate }: ProfileM
                       <label className={`block text-[10px] font-bold tracking-wider uppercase mb-1.5 ${label}`}>
                         System Email
                       </label>
-                      <div className={`text-sm border-b pb-2 ${dark ? 'text-white border-zinc-700' : 'text-zinc-900 border-zinc-200'}`}>
+                      <div className={`text-sm border-b pb-2 break-all ${dark ? 'text-white border-zinc-700' : 'text-zinc-900 border-zinc-200'}`}>
                         {'—'}
                       </div>
                     </div>

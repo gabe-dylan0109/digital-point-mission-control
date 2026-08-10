@@ -56,6 +56,54 @@ function downloadHref(url: string): string {
 }
 
 export default function Armory({ dark }: ArmoryProps) {
+  /**
+   * DP-FIND-92 — forced download without leaving the ERP session.
+   *
+   * The plain `<a download>` was unreliable here for two reasons:
+   *   1. `download` is IGNORED cross-origin, and Supabase Storage is a
+   *      different origin — so the browser navigated to the file instead of
+   *      saving it, tearing the operator out of the app mid-task.
+   *   2. `target="_blank"` mitigated that only by opening a tab that then
+   *      sat on a raw storage URL.
+   *
+   * Fetching to a Blob and handing the browser an object URL makes the
+   * download SAME-ORIGIN from its point of view, so `download` is honoured
+   * and no navigation occurs at all.
+   *
+   * CORS: Supabase Storage returns permissive CORS headers on signed URLs, so
+   * the fetch succeeds. If a future asset host does not, the catch below
+   * falls back to opening the link — degraded, but never a dead button.
+   */
+  const [downloadingId, setDownloadingId] = useState<string | null>(null);
+
+  const handleDownload = async (assetId: string, url: string, filename: string) => {
+    setDownloadingId(assetId);
+    try {
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const blob = await res.blob();
+      const objectUrl = URL.createObjectURL(blob);
+
+      const a = document.createElement('a');
+      a.href = objectUrl;
+      a.download = filename || 'asset';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+
+      // Released on the next tick — revoking synchronously can cancel the
+      // download in some browsers before it has started reading the blob.
+      setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+    } catch (err) {
+      // Never a dead button: fall back to opening the asset rather than
+      // failing silently.
+      console.error('[Armory] blob download failed, falling back to open:', err);
+      window.open(url, '_blank', 'noopener,noreferrer');
+    } finally {
+      setDownloadingId(null);
+    }
+  };
+
   const [armoryTab, setArmoryTab] = useState<ArmoryTab>('assets');
   // DB-backed mirror of public.armory_assets — populated only by
   // loadAssets(); every mutation goes through a Server Action first. This
@@ -162,7 +210,7 @@ export default function Armory({ dark }: ArmoryProps) {
     bg: dark ? 'bg-bgApp text-zinc-300' : 'bg-zinc-50 text-zinc-600',
     card: dark ? 'bg-bgPanel border-zinc-800 hover:border-zinc-600' : 'bg-white border-zinc-200 hover:border-zinc-300',
     text: dark ? 'text-white' : 'text-zinc-900',
-    sub: dark ? 'text-zinc-500' : 'text-zinc-400',
+    sub: dark ? 'text-zinc-500' : 'text-zinc-600',
   };
 
   return (
@@ -259,15 +307,19 @@ export default function Armory({ dark }: ArmoryProps) {
 
               <div className="mt-4 pt-4 border-t border-current/10 flex items-center gap-2">
                 {safeHref(asset.url) ? (
-                  <a
-                    href={downloadHref(safeHref(asset.url)!)}
-                    download
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors ${dark ? 'border-zinc-700 text-zinc-200 hover:border-zinc-500 hover:text-white' : 'border-zinc-300 text-zinc-700 hover:border-zinc-500 hover:text-black'}`}
+                  <button
+                    type="button"
+                    onClick={() => handleDownload(
+                      asset.id,
+                      downloadHref(safeHref(asset.url)!),
+                      asset.title || 'asset'
+                    )}
+                    disabled={downloadingId === asset.id}
+                    className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors disabled:opacity-60 ${dark ? 'border-zinc-700 text-zinc-200 hover:border-zinc-500 hover:text-white' : 'border-zinc-300 text-zinc-700 hover:border-zinc-500 hover:text-black'}`}
                   >
-                    <Download size={13} /> Download
-                  </a>
+                    <Download size={13} />
+                    {downloadingId === asset.id ? 'Downloading…' : 'Download'}
+                  </button>
                 ) : (
                   // No link to download. Stated, rather than rendering a
                   // Download button that would resolve to href="#".
@@ -340,7 +392,7 @@ export default function Armory({ dark }: ArmoryProps) {
                   aria-label="Upload asset file"
                   className={`rounded-3xl border-dashed border-2 p-8 text-center cursor-pointer transition-colors ${
                     isDragging
-                      ? 'border-indigo-500 bg-indigo-500/10 text-indigo-400'
+                      ? 'border-blue-500 bg-blue-500/10 text-cyan-400'
                       : assetFile
                         ? 'border-emerald-500/60 ' + (dark ? 'bg-emerald-500/5 text-zinc-300' : 'bg-emerald-50 text-zinc-600')
                         : (dark ? 'border-zinc-700 bg-bgDropzone text-zinc-400' : 'border-zinc-300 bg-zinc-50 text-zinc-500')

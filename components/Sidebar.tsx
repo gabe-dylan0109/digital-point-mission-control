@@ -21,7 +21,12 @@ interface SidebarProps {
   auditLog: AuditLogEntry[];
 }
 
-const NAV_ITEMS: { id: ViewId; label: string; icon: React.ElementType; execOnly?: boolean }[] = [
+const NAV_ITEMS: {
+  id: ViewId; label: string; icon: React.ElementType;
+  execOnly?: boolean;
+  /** DP-FIND-91 — visible to Tier 1 AND Tier 2, hidden from Tier 3. */
+  deptHeadOk?: boolean;
+}[] = [
   { id: 'board', label: 'Mission Board', icon: LayoutGrid },
   { id: 'ops', label: 'Department Ops', icon: Layers },
   { id: 'armory', label: 'The Armory', icon: Package },
@@ -41,7 +46,13 @@ const NAV_ITEMS: { id: ViewId; label: string; icon: React.ElementType; execOnly?
   // 1, but legacy seed users carry the descriptive string
   // 'Tier 1 — Executive', which a strict === 1 would silently reject.
   // isExecutive() is this codebase's canonical check and handles both.
-  { id: 'finance', label: 'Financial Ledger', icon: DollarSign, execOnly: true },
+  // DP-FIND-91 — opened to Tier 2. This is now coherent with the database:
+  // migration 20260808150000 replaced the Tier-1-only SELECT policy with
+  // financials_select_scoped, which grants Tier 2/3 their OWN department's
+  // rows. Before that migration this nav entry would have led to an empty
+  // ledger; it no longer does. WRITES remain Tier 1 only, enforced by
+  // financials_write_tier1 and re-checked in finance.actions.ts.
+  { id: 'finance', label: 'Financial Ledger', icon: DollarSign, deptHeadOk: true },
   { id: 'vault', label: 'Executive Vault', icon: Lock, execOnly: true },
 ];
 
@@ -99,6 +110,9 @@ export default function Sidebar({
   const visibleNavItems = useMemo(
     () => NAV_ITEMS.filter(item => {
       if (isTier3 && (item.id === 'ops' || item.id === 'vault' || item.id === 'finance')) return false;
+      // Tier 3 is excluded above. A deptHeadOk item is therefore visible to
+      // whoever remains (Tier 1 and Tier 2); execOnly stays Tier 1 only.
+      if (item.deptHeadOk) return true;
       return !item.execOnly || exec;
     }),
     [isTier3, exec]
@@ -155,7 +169,7 @@ export default function Sidebar({
               <span>Notifications</span>
             </div>
             {unreadCount > 0 && (
-              <span className="font-mono text-[10px] bg-indigo-600 text-white px-2 py-0.5 rounded-full font-bold">
+              <span className="font-mono text-[10px] bg-blue-600 text-white px-2 py-0.5 rounded-full font-bold">
                 {unreadCount}
               </span>
             )}

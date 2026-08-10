@@ -26,7 +26,7 @@ export default function NotificationsPanel({
 }: NotificationsPanelProps) {
   const panelBg = dark ? 'bg-zinc-950 border-zinc-800 text-zinc-300' : 'bg-white border-zinc-200 text-zinc-800';
   const itemHover = dark ? 'hover:bg-zinc-900/50' : 'hover:bg-zinc-50';
-  const unreadBg = dark ? 'bg-indigo-500/10 border-indigo-500/20' : 'bg-indigo-50/50 border-indigo-100';
+  const unreadBg = dark ? 'bg-blue-500/10 border-blue-500/20' : 'bg-cyan-50/50 border-cyan-100';
 
   // Sort: newest first
   const sorted = [...notifications].sort(
@@ -46,7 +46,7 @@ export default function NotificationsPanel({
           {notifications.some(n => !readIds.includes(n.id)) && (
             <button
               onClick={onMarkAllAsRead}
-              className="text-[10px] font-bold text-indigo-400 hover:text-indigo-300 transition-colors uppercase"
+              className="text-[10px] font-bold text-cyan-400 hover:text-cyan-300 transition-colors uppercase"
               title="Mark all as read"
             >
               Clear All
@@ -103,7 +103,7 @@ export default function NotificationsPanel({
                       e.stopPropagation();
                       onMarkAsRead(item.id);
                     }}
-                    className="p-1 rounded-full hover:bg-indigo-500/20 text-indigo-400 shrink-0"
+                    className="p-1 rounded-full hover:bg-blue-500/20 text-cyan-400 shrink-0"
                     title="Mark read"
                   >
                     <Check size={12} />

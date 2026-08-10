@@ -634,7 +634,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
       {exec && (
         <div className={`flex flex-wrap gap-x-3 gap-y-1 items-center px-3 py-1.5 text-[10px] uppercase tracking-tight ${dark ? 'bg-zinc-950/40 border border-zinc-800/80 text-zinc-400' : 'bg-zinc-300/50 border border-zinc-400 text-zinc-700'} shrink-0 mb-2 rounded-lg`}>
           <div className="flex items-center gap-1.5">
-            <span className="font-semibold text-indigo-400">Intelligence ·</span>
+            <span className="font-semibold text-cyan-400">Intelligence ·</span>
           </div>
           <div className="flex items-center gap-1.5">
             <span>Overdue (All):</span>
@@ -648,7 +648,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
           <div className="h-3 w-px bg-zinc-800/40" />
           <div className="flex items-center gap-1.5">
             <span>Access Denied (7d):</span>
-            <span className="font-mono font-bold text-indigo-400 transition-colors duration-150">{accessDeniedCount7d}</span>
+            <span className="font-mono font-bold text-cyan-400 transition-colors duration-150">{accessDeniedCount7d}</span>
           </div>
           {executiveMetrics && <ExecutiveMetricBar metrics={executiveMetrics} dark={dark} />}
           <div className="h-3 w-px bg-zinc-800/40" />
@@ -943,7 +943,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
                   <div
                     className={`grid min-h-[7rem] place-items-center rounded-xl border border-dashed px-3 py-6 text-center transition-colors duration-150 ${
                       dragOverCol === col.key
-                        ? 'border-indigo-500/60 bg-indigo-500/5'
+                        ? 'border-blue-500/60 bg-blue-500/5'
                         : dark ? 'border-white/10' : 'border-zinc-300'
                     }`}
                   >
@@ -1015,7 +1015,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
                           {/* Progress bar track */}
                           <div className={`w-full h-1 rounded-full mb-1.5 ${dark ? 'bg-zinc-800' : 'bg-zinc-300'}`}>
                             <div
-                              className={`h-full rounded-full transition-all duration-500 ${subAllDone ? 'bg-emerald-500' : 'bg-indigo-500/70'}`}
+                              className={`h-full rounded-full transition-all duration-500 ${subAllDone ? 'bg-emerald-500' : 'bg-blue-500/70'}`}
                               style={{ width: `${subPct}%` }}
                             />
                           </div>

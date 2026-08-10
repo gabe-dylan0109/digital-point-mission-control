@@ -34,13 +34,8 @@ const STATUS_STYLES: Record<DisplayStatus, string> = {
   Overdue: 'bg-rose-500/15 text-rose-400 border-rose-500/30',
 };
 
-const BUDGET_COLORS: { bar: string; track: string }[] = [
-  { bar: 'bg-indigo-500', track: 'bg-indigo-950/40' },
-  { bar: 'bg-cyan-500', track: 'bg-cyan-950/40' },
-  { bar: 'bg-amber-500', track: 'bg-amber-950/40' },
-  { bar: 'bg-rose-500', track: 'bg-rose-950/40' },
-  { bar: 'bg-emerald-500', track: 'bg-emerald-950/40' },
-];
+// BUDGET_COLORS removed with the Project Budgets panel — it existed solely
+// to tint those progress bars and is orphaned by that deletion.
 
 // DP-FIND-58 — `department` carries a canonical Department SLUG. '' means
 // company-wide, which the server stores as NULL and RLS shows to Tier 1 only.
@@ -109,8 +104,15 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
   // here too as defense in depth, and finance.actions.ts independently
   // re-checks on the server since a client-side hide is not an
   // authorization boundary.
-  const isFinanceAuthorized =
-    tierAsString(currentUser.tier).includes('Tier 1') || tierAsString(currentUser.tier).includes('Tier 2');
+  // DP-FIND-91 — READ is now Tier 1 + Tier 2 (financials_select_scoped), but
+  // WRITE remains Tier 1 ONLY (financials_write_tier1, re-asserted by
+  // assertFinanceAuthorized in finance.actions.ts).
+  //
+  // This previously admitted Tier 2, which produced the worst failure mode:
+  // the "+ Add Entry" button appeared, the modal opened, the operator filled
+  // it in, and the insert was then refused by RLS. An affordance must not
+  // promise an action the database will reject.
+  const isFinanceAuthorized = tierAsString(currentUser.tier).includes('Tier 1');
 
   const loadOverview = useCallback(async () => {
     setIsLoading(true);
@@ -155,7 +157,8 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
   // arrays below preserve the existing Accounts Receivable / Accounts
   // Payable sections exactly, with no layout change.
   const allFinancials: FinancialRow[] = useMemo(() => overview?.financials ?? [], [overview]);
-  const projectBudgets = useMemo(() => overview?.projectBudgets ?? [], [overview]);
+  // projectBudgets no longer derived here — the panel that consumed it was
+  // removed as dead UI. fetchFinancialOverview still returns the array.
 
   /**
    * DP-FIND-53 — single source of truth for "is this entry submittable",
@@ -230,10 +233,10 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
   const text = dark ? 'text-white' : 'text-zinc-900';
   const sub = dark ? 'text-zinc-400' : 'text-zinc-500';
   const rowBorder = dark ? 'border-zinc-800' : 'border-zinc-100';
-  const headText = dark ? 'text-zinc-500' : 'text-zinc-400';
+  const headText = dark ? 'text-zinc-500' : 'text-zinc-600';
   const modal = dark ? 'bg-zinc-900 border-zinc-700' : 'bg-white border-zinc-200';
   const input = dark ? 'bg-zinc-950 border-zinc-800 text-white' : 'bg-zinc-50 border-zinc-200 text-zinc-900';
-  const label = dark ? 'text-zinc-500' : 'text-zinc-400';
+  const label = dark ? 'text-zinc-500' : 'text-zinc-600';
 
   const resetForms = () => {
     setInvoiceForm(EMPTY_INVOICE_FORM);
@@ -392,7 +395,7 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
         {isFinanceAuthorized && (
           <button
             onClick={() => setShowAddModal(true)}
-            className="shrink-0 flex items-center gap-2 rounded-xl bg-gradient-to-br from-indigo-600 to-indigo-500 text-white px-4 py-2.5 text-sm font-semibold shadow-lg shadow-indigo-500/20 hover:from-indigo-500 hover:to-indigo-400 transition-colors"
+            className="shrink-0 flex items-center gap-2 rounded-xl bg-gradient-to-br from-blue-600 to-blue-500 text-white px-4 py-2.5 text-sm font-semibold shadow-lg shadow-blue-500/20 hover:from-blue-500 hover:to-cyan-400 transition-colors"
           >
             <Plus size={16} />
             Add Entry
@@ -582,116 +585,22 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
             </div>
           </div>
 
-          {/* ── Project Budgets ──────────────────────────────────────────────
-              Renders public.project_budgets verbatim via
-              fetchFinancialOverview().projectBudgets. Every figure below is a
-              live column or a value derived from one — nothing is seeded,
-              defaulted to a sample, or padded out when the table is empty. */}
-          <div className={`rounded-2xl border p-6 shadow-md ${card}`}>
-            <div className="flex items-baseline justify-between mb-5 gap-4">
-              <h2 className={`text-lg font-bold ${text}`}>Project Budgets</h2>
-              {projectBudgets.length > 0 && (
-                <span className={`text-xs font-medium ${sub}`}>
-                  {projectBudgets.length} {projectBudgets.length === 1 ? 'project' : 'projects'}
-                </span>
-              )}
-            </div>
+          {/* ── Project Budgets — REMOVED (DP-FIND-91, dead UI) ─────────────
+              public.project_budgets has project_name, allocated_amount and
+              spent_amount, but NO relation to anything else in the system:
+              no project_id on tasks, no projects table, no way to attribute
+              spend. The panel could only ever display figures typed directly
+              into that table by hand, disconnected from every other number in
+              the ledger.
+              It also read GH₵0.00 across the board for the entire trial,
+              because the table is empty and nothing in the product can
+              populate it.
+              Deleted rather than disabled, per the Graceful Degradation
+              doctrine: a hidden-but-present panel is debt that reads as a
+              feature. The fetch still returns projectBudgets and the
+              ProjectBudgetRow type is retained, so re-introducing this is a
+              UI change once real project relations exist. */}
 
-            {projectBudgets.length === 0 ? (
-              /* Honest empty state — the table genuinely has no rows. It says
-                 so plainly rather than rendering a zeroed placeholder row,
-                 which would read as a real project budgeted at nil. */
-              <div className={`rounded-xl border border-dashed py-10 px-6 text-center ${dark ? 'border-zinc-800' : 'border-zinc-300'}`}>
-                <p className={`text-sm font-medium ${sub}`}>No project budgets recorded yet.</p>
-                <p className={`mt-1 text-xs ${sub}`}>
-                  Allocations will appear here once they are added to the ledger.
-                </p>
-              </div>
-            ) : (
-              <div className="space-y-4">
-                {projectBudgets.map((p, idx) => {
-                  // Postgres `numeric` arrives over PostgREST as a string, so
-                  // these are coerced rather than trusted as numbers. The
-                  // Number.isFinite guards mean a null/absent/garbage column
-                  // renders GH₵0.00 instead of "GH₵NaN" — a missing figure must
-                  // never surface to a director as a broken one.
-                  const rawTotal = Number(p.allocated_amount);
-                  const rawSpent = Number(p.spent_amount);
-                  const total = Number.isFinite(rawTotal) ? rawTotal : 0;
-                  const spent = Number.isFinite(rawSpent) ? rawSpent : 0;
-                  const remaining = total - spent;
-
-                  // Bar width is clamped to 0-100 for layout only; `pct` below
-                  // is reported unclamped so a 130%-spent project reads as 130%
-                  // rather than being silently flattened to a full bar.
-                  const pct = total > 0 ? Math.round((spent / total) * 100) : 0;
-                  const barPct = Math.max(0, Math.min(100, pct));
-                  const isOver = remaining < 0;
-                  const isTight = !isOver && total > 0 && pct >= 90;
-                  const colors = BUDGET_COLORS[idx % BUDGET_COLORS.length];
-
-                  return (
-                    <div
-                      key={p.id}
-                      className={`rounded-xl border p-5 transition-colors ${dark ? 'border-zinc-800 bg-zinc-950/40' : 'border-zinc-200 bg-zinc-50/60'}`}
-                    >
-                      <div className="flex items-baseline justify-between gap-4 mb-4">
-                        <span className={`text-sm font-semibold tracking-tight ${text}`}>{p.project_name}</span>
-                        <span
-                          className={`shrink-0 rounded-full px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide ${
-                            isOver
-                              ? 'bg-rose-500/15 text-rose-400'
-                              : isTight
-                                ? 'bg-amber-500/15 text-amber-400'
-                                : `${dark ? 'bg-zinc-800/70' : 'bg-zinc-200/70'} ${sub}`
-                          }`}
-                        >
-                          {pct}% used
-                        </span>
-                      </div>
-
-                      {/* Allocated / Spent / Remaining — the three live figures. */}
-                      <div className="grid grid-cols-3 gap-4 mb-4">
-                        <div>
-                          <p className={`text-[10px] font-semibold uppercase tracking-widest mb-1 ${sub}`}>Allocated</p>
-                          <p className={`text-sm font-mono font-semibold ${text}`}>{ghs(total)}</p>
-                        </div>
-                        <div>
-                          <p className={`text-[10px] font-semibold uppercase tracking-widest mb-1 ${sub}`}>Spent</p>
-                          <p className={`text-sm font-mono font-semibold ${text}`}>{ghs(spent)}</p>
-                        </div>
-                        <div>
-                          <p className={`text-[10px] font-semibold uppercase tracking-widest mb-1 ${sub}`}>
-                            {isOver ? 'Over by' : 'Remaining'}
-                          </p>
-                          {/* Over-budget shows the overspend as a positive
-                              magnitude under an "Over by" label, so the number
-                              is read correctly at a glance instead of relying
-                              on spotting a minus sign. */}
-                          <p className={`text-sm font-mono font-semibold ${isOver ? 'text-rose-400' : text}`}>
-                            {ghs(Math.abs(remaining))}
-                          </p>
-                        </div>
-                      </div>
-
-                      <div className={`w-full h-2.5 rounded-full overflow-hidden ${colors.track}`}>
-                        <div
-                          className={`h-full rounded-full transition-all duration-500 ${isOver ? 'bg-rose-500' : colors.bar}`}
-                          style={{ width: `${barPct}%` }}
-                        />
-                      </div>
-
-                      {isOver && (
-                        <p className="mt-2 text-xs font-medium text-rose-400">
-                          Spending has exceeded the allocated budget.
-                        </p>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
         </>
       )}
 
@@ -711,14 +620,14 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
                 <button
                   type="button"
                   onClick={() => switchEntryType('invoice')}
-                  className={`flex-1 rounded-lg py-2 text-xs font-bold uppercase tracking-wide transition-colors ${entryType === 'invoice' ? 'bg-indigo-600 text-white' : sub}`}
+                  className={`flex-1 rounded-lg py-2 text-xs font-bold uppercase tracking-wide transition-colors ${entryType === 'invoice' ? 'bg-blue-600 text-white' : sub}`}
                 >
                   Invoice
                 </button>
                 <button
                   type="button"
                   onClick={() => switchEntryType('expense')}
-                  className={`flex-1 rounded-lg py-2 text-xs font-bold uppercase tracking-wide transition-colors ${entryType === 'expense' ? 'bg-indigo-600 text-white' : sub}`}
+                  className={`flex-1 rounded-lg py-2 text-xs font-bold uppercase tracking-wide transition-colors ${entryType === 'expense' ? 'bg-blue-600 text-white' : sub}`}
                 >
                   Expense
                 </button>
@@ -910,7 +819,7 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
               <button
                 type="submit"
                 disabled={!isEntryValid || submitting}
-                className="w-full flex items-center justify-center gap-2 rounded-2xl bg-indigo-600 text-white py-3 text-sm font-semibold uppercase tracking-wide hover:bg-indigo-500 transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
+                className="w-full flex items-center justify-center gap-2 rounded-2xl bg-blue-600 text-white py-3 text-sm font-semibold uppercase tracking-wide hover:bg-blue-500 transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
               >
                 {submitting && <Loader2 size={14} className="animate-spin" />}
                 {submitting ? 'Saving…' : 'Save Entry'}

@@ -59,7 +59,7 @@ type VaultTab = 'treasury' | 'compliance' | 'clients' | 'access' | 'ops';
  * person needs a colour and public.profiles has none to give.
  */
 const AVATAR_TINTS = [
-  'bg-indigo-400/80',
+  'bg-cyan-400/80',
   'bg-teal-400/80',
   'bg-amber-400/80',
   'bg-rose-400/80',
@@ -633,10 +633,10 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
     bg: dark ? 'bg-bgApp text-zinc-300' : 'bg-bgOffWhite text-zinc-600',
     card: dark ? 'bg-bgPanel border-zinc-800' : 'bg-bgOffWhite border-zinc-400',
     text: dark ? 'text-white' : 'text-zinc-900',
-    sub: dark ? 'text-zinc-500' : 'text-zinc-400',
+    sub: dark ? 'text-zinc-500' : 'text-zinc-600',
     input: dark ? 'bg-bgInput border-zinc-800 text-white' : 'bg-zinc-300 border-zinc-400 text-zinc-900',
     row: dark ? 'border-zinc-800' : 'border-zinc-400',
-    tab: dark ? 'text-zinc-500 hover:text-zinc-300' : 'text-zinc-400 hover:text-zinc-700',
+    tab: dark ? 'text-zinc-500 hover:text-zinc-300' : 'text-zinc-600 hover:text-zinc-700',
     tabActive: dark ? 'text-white border-white' : 'text-zinc-900 border-zinc-900',
     badge: dark ? 'border-zinc-700 text-zinc-500' : 'border-zinc-300 text-zinc-500',
     badgeActive: dark ? 'bg-white text-black' : 'bg-zinc-900 text-white',
@@ -1127,7 +1127,7 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
               <button
                 type="submit"
                 disabled={isProvisioning}
-                className="shrink-0 flex items-center gap-2 rounded-xl bg-indigo-600 text-white px-5 py-2.5 text-sm font-semibold shadow-sm hover:bg-indigo-500 transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
+                className="shrink-0 flex items-center gap-2 rounded-xl bg-blue-600 text-white px-5 py-2.5 text-sm font-semibold shadow-sm hover:bg-blue-500 transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
               >
                 {isProvisioning && <Loader2 size={14} className="animate-spin" />}
                 {isProvisioning ? 'Provisioning…' : 'Provision Operator'}

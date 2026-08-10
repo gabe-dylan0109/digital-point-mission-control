@@ -3,7 +3,7 @@
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import { createBrowserClient } from '@supabase/ssr';
 import type { User, Task, ViewId } from '../lib/types';
-import { isExecutive, type AuditLogEntry } from '../lib/data';
+import { isExecutive, tierAsString, type AuditLogEntry } from '../lib/data';
 import { fetchAuditLogs, logSystemAction } from '../app/actions/audit.actions';
 import { deleteTask } from '../app/actions/task.actions';
 
@@ -207,6 +207,12 @@ export default function DashboardShell({ currentUser: initialUser, tasks: initia
   // with the rest of the app instead of introducing a one-off comparison
   // that only happens to work for the current data shape.
   const isTier1 = isExecutive(currentUser);
+  /**
+   * DP-FIND-91 — Tier 2 (Department Head). Uses tierAsString(), the canonical
+   * check, because User.tier is `number | string`: a literal `=== 2` silently
+   * rejects the legacy descriptive form.
+   */
+  const isTier2 = tierAsString(currentUser.tier).includes('Tier 2');
 
   useEffect(() => {
     // Both Tier 1 modules are gated here. 'finance' was previously absent
@@ -214,8 +220,17 @@ export default function DashboardShell({ currentUser: initialUser, tasks: initia
     // so a forced currentView='finance' mounted the module and simply
     // rendered empty tables, which reads as "no data" rather than "no
     // access". Now it fails closed and logs, exactly like the Vault.
-    const TIER1_ONLY_VIEWS: ViewId[] = ['vault', 'finance'];
-    if (TIER1_ONLY_VIEWS.includes(currentView) && !isTier1) {
+    // DP-FIND-91 — 'finance' is no longer Tier 1 only. It moved to its own
+    // predicate below because the RLS policy behind it changed: Tier 2/3 now
+    // receive their own department's rows via financials_select_scoped.
+    // The Vault is unchanged and remains Tier 1 exclusively.
+    const TIER1_ONLY_VIEWS: ViewId[] = ['vault'];
+    const blocked =
+      (TIER1_ONLY_VIEWS.includes(currentView) && !isTier1) ||
+      // Tier 3 still has no ledger access at all — RLS would return their
+      // department's rows, but the product decision is that they see none.
+      (currentView === 'finance' && !isTier1 && !isTier2);
+    if (blocked) {
       setCurrentView('board');
       handleAddAuditEntry({
         id: `log-rbac-${Date.now()}`,
@@ -225,7 +240,7 @@ export default function DashboardShell({ currentUser: initialUser, tasks: initia
       });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- handleAddAuditEntry is a stable setState wrapper redefined each render, not a value this effect should re-fire on; currentUser is read for the log message but isTier1 (derived from it) is already a listed dependency, so an identity change is still caught.
-  }, [currentView, isTier1]);
+  }, [currentView, isTier1, isTier2]);
 
   const shell = dark ? 'bg-bgApp text-zinc-300' : 'bg-zinc-50 text-zinc-700';
 
@@ -309,7 +324,12 @@ export default function DashboardShell({ currentUser: initialUser, tasks: initia
             Tier 2/3 user could still force currentView='finance' via client
             state and mount the module — the same L2 ghost door already
             closed for the Vault. The useEffect above redirects them out. */}
-        {currentView === 'finance' && isTier1 && (
+        {/* DP-FIND-91 — mount gate widened to match the Sidebar and the RLS
+            policy. Tier 3 still cannot reach it (isTier3 is filtered out of
+            the nav and redirected by the effect above); Tier 2 now sees their
+            own department's ledger, which is exactly what
+            financials_select_scoped returns them. */}
+        {currentView === 'finance' && (isTier1 || isTier2) && (
           <FinancialLedger currentUser={currentUser} dark={dark} />
         )}
       </main>

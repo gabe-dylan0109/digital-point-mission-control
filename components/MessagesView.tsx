@@ -13,7 +13,7 @@ import { Search, Filter, Info, Plus, Smile, ArrowUp, MessageSquarePlus, X, Send,
 // ─── Display helpers ──────────────────────────────────────────────────────────
 
 const DEPT_COLORS: Record<string, string> = {
-  'Executive Ops': 'bg-indigo-500',
+  'Executive Ops': 'bg-blue-500',
   'Software':      'bg-cyan-400',
   'Design':        'bg-purple-400',
   'Data':          'bg-emerald-400',
@@ -104,6 +104,19 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
   // Live identity roster — see fetchMessageableProfiles for why this cannot
   // come from lib/data.ts any more.
   const [profiles, setProfiles] = useState<DMProfile[]>([]);
+  /**
+   * DP-FIND-90 — FOUR-STATE DISCIPLINE.
+   *
+   * `profiles` starts as [], so `profiles.length === 0` was true during the
+   * fetch as well as after an empty result. The New Chat panel therefore
+   * flashed "No users available to message." on every open before the roster
+   * arrived — a false empty state asserting the company has no staff.
+   *
+   * `null` means "not resolved yet" and is distinguishable from an empty
+   * array, which is what makes loading/empty separable at all.
+   */
+  const [profilesLoading, setProfilesLoading] = useState(true);
+  const [profilesError, setProfilesError] = useState<string | null>(null);
 
   // ── Group creation state ─────────────────────────────────────────────
   const [showGroupModal, setShowGroupModal] = useState(false);
@@ -135,12 +148,22 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
 
   useEffect(() => {
     let cancelled = false;
+    setProfilesLoading(true);
     fetchMessageableProfiles()
       .then(result => {
-        if (cancelled || 'error' in result) return;
-        setProfiles(result);
+        if (cancelled) return;
+        if ('error' in result) { setProfilesError(result.error); setProfiles([]); }
+        else { setProfilesError(null); setProfiles(result); }
       })
-      .catch(() => { /* identities stay unresolved; threads still render */ });
+      .catch(err => {
+        if (cancelled) return;
+        console.error('[MessagesView] fetchMessageableProfiles threw:', err);
+        setProfilesError('Personnel could not be loaded.');
+        setProfiles([]);
+      })
+      // Cleared on BOTH paths — leaving it set on error would pin a spinner
+      // that never resolves.
+      .finally(() => { if (!cancelled) setProfilesLoading(false); });
     return () => { cancelled = true; };
   }, []);
 
@@ -403,7 +426,7 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
     bgInput:      dark ? 'bg-bgInput border-zinc-800/80 focus:border-zinc-600' : 'bg-white border-zinc-200 focus:border-zinc-400',
     borderH:      dark ? 'border-zinc-800/80' : 'border-zinc-200',
     bgTabActive:  dark ? 'bg-bgTabActive text-white shadow-sm' : 'bg-white text-zinc-900 shadow-sm',
-    bgChatActive: dark ? 'bg-bgActive ring-1 ring-indigo-500/20' : 'bg-zinc-100 ring-1 ring-indigo-400/20',
+    bgChatActive: dark ? 'bg-bgActive ring-1 ring-blue-500/20' : 'bg-zinc-100 ring-1 ring-cyan-400/20',
     hoverChat:    dark ? 'hover:bg-zinc-900/50' : 'hover:bg-zinc-50',
     textStrong:   dark ? 'text-zinc-200' : 'text-zinc-800',
     threadHeader: dark ? 'border-zinc-800/60 bg-bgMessages' : 'border-zinc-200 bg-white',
@@ -485,7 +508,18 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
                 </div>
               </div>
             ))}
-            {messageableUsers.length === 0 && (
+            {/* DP-FIND-90 — loading is its own branch, ahead of empty. */}
+            {profilesLoading && (
+              <div className="px-5 py-6 text-center text-sm text-zinc-500">
+                Loading personnel…
+              </div>
+            )}
+            {!profilesLoading && profilesError && (
+              <div className="px-5 py-6 text-center text-sm text-rose-400">
+                {profilesError}
+              </div>
+            )}
+            {!profilesLoading && !profilesError && messageableUsers.length === 0 && (
               <div className="text-zinc-500 text-sm text-center mt-10 px-6">
                 No users available to message.
               </div>
@@ -671,7 +705,7 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
                       
                       {/* Sleek, solid 6px circular dot indicator; strictly no background pills */}
                       <div className="mt-2.5 flex items-center gap-2 text-xs font-semibold text-zinc-400">
-                        <span className="w-1.5 h-1.5 rounded-full bg-indigo-500 shrink-0" />
+                        <span className="w-1.5 h-1.5 rounded-full bg-blue-500 shrink-0" />
                         <span>{otherUser.department} Department</span>
                       </div>
 
@@ -880,7 +914,7 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
                       type="button"
                       onClick={() => setIsMuted(m => !m)}
                       className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out outline-none ${
-                        isMuted ? 'bg-indigo-600' : 'bg-zinc-700'
+                        isMuted ? 'bg-blue-600' : 'bg-zinc-700'
                       }`}
                     >
                       <span className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${
@@ -957,7 +991,7 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
                               className={`shrink-0 p-1 rounded-full transition-colors ${
                                 isSent
                                   ? 'text-emerald-500'
-                                  : dark ? 'text-zinc-500 hover:text-white' : 'text-zinc-400 hover:text-zinc-900'
+                                  : dark ? 'text-zinc-500 hover:text-white' : 'text-zinc-600 hover:text-zinc-900'
                               }`}
                             >
                               {isSent ? <Check size={12} /> : <Send size={12} />}
@@ -982,7 +1016,7 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
         /* Empty state */
         <div className={`flex-1 flex flex-col items-center justify-center gap-3 text-zinc-500 ${dark ? 'bg-bgMessages' : 'bg-white'}`}>
           <div className={`w-16 h-16 rounded-2xl ${dark ? 'bg-zinc-900 border-zinc-800' : 'bg-zinc-50 border-zinc-200'} flex items-center justify-center border`}>
-            <MessageSquarePlus size={24} className={dark ? 'text-zinc-600' : 'text-zinc-400'} />
+            <MessageSquarePlus size={24} className={dark ? 'text-zinc-600' : 'text-zinc-600'} />
           </div>
           <p className="text-sm">Select a conversation or start a new one</p>
           <button
@@ -1019,7 +1053,7 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
                 <button
                   onClick={() => setShowGroupModal(false)}
                   aria-label="Close"
-                  className={`p-2 rounded-xl transition-colors duration-200 ${dark ? 'text-zinc-500 hover:bg-zinc-800 hover:text-zinc-300' : 'text-zinc-400 hover:bg-zinc-100 hover:text-zinc-600'}`}
+                  className={`p-2 rounded-xl transition-colors duration-200 ${dark ? 'text-zinc-500 hover:bg-zinc-800 hover:text-zinc-300' : 'text-zinc-600 hover:bg-zinc-100 hover:text-zinc-600'}`}
                 >
                   <X size={18} />
                 </button>
@@ -1027,7 +1061,18 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
             </div>
 
             <div className="max-h-[320px] overflow-y-auto px-3 pb-2 space-y-1">
-              {profiles.length === 0 && (
+              {/* DP-FIND-90 — the group modal had the same false-empty flash. */}
+              {profilesLoading && (
+                <p className="text-sm text-zinc-500 leading-relaxed text-center py-8">
+                  Loading personnel…
+                </p>
+              )}
+              {!profilesLoading && profilesError && (
+                <p className="text-sm text-rose-400 leading-relaxed text-center py-8">
+                  {profilesError}
+                </p>
+              )}
+              {!profilesLoading && !profilesError && profiles.length === 0 && (
                 <p className="text-sm text-zinc-500 leading-relaxed text-center py-8">
                   No other personnel available yet.
                 </p>
@@ -1041,7 +1086,7 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
                     onClick={() => toggleGroupMember(p.id)}
                     className={`w-full flex items-center gap-4 p-3 rounded-xl text-left transition-all duration-200 ease-in-out ${
                       selected
-                        ? (dark ? 'bg-indigo-500/15 shadow-sm' : 'bg-indigo-50 shadow-sm')
+                        ? (dark ? 'bg-blue-500/15 shadow-sm' : 'bg-cyan-50 shadow-sm')
                         : (dark ? 'hover:bg-zinc-800/70' : 'hover:bg-zinc-50')
                     }`}
                   >
@@ -1052,7 +1097,7 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
                     </div>
                     <div
                       className={`w-6 h-6 rounded-full flex items-center justify-center shrink-0 transition-all duration-200 ${
-                        selected ? 'bg-indigo-500 text-white shadow-sm' : (dark ? 'bg-zinc-800' : 'bg-zinc-200')
+                        selected ? 'bg-blue-500 text-white shadow-sm' : (dark ? 'bg-zinc-800' : 'bg-zinc-200')
                       }`}
                     >
                       {selected && <Check size={14} />}
@@ -1074,7 +1119,7 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
                   type="button"
                   onClick={handleCreateGroup}
                   disabled={isCreatingGroup || groupSelection.size < 2}
-                  className="rounded-xl bg-indigo-600 text-white px-5 py-3 text-sm font-semibold shadow-md hover:shadow-lg hover:bg-indigo-500 transition-all duration-200 ease-in-out disabled:opacity-40 disabled:cursor-not-allowed disabled:shadow-none"
+                  className="rounded-xl bg-blue-600 text-white px-5 py-3 text-sm font-semibold shadow-md hover:shadow-lg hover:bg-blue-500 transition-all duration-200 ease-in-out disabled:opacity-40 disabled:cursor-not-allowed disabled:shadow-none"
                 >
                   {isCreatingGroup ? 'Creating…' : 'Create group'}
                 </button>

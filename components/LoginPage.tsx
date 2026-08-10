@@ -35,7 +35,7 @@ export default function LoginPage({ dark: darkProp, onToggleTheme }: LoginPagePr
   const card = dark ? 'bg-bgLoginCard border-zinc-800' : 'bg-white border-zinc-200 shadow-xl';
   const input = dark ? 'bg-bgLoginInput border-zinc-800 text-white' : 'bg-zinc-50 border-zinc-200 text-zinc-900';
   const label = dark ? 'text-zinc-400' : 'text-zinc-500';
-  const sub = dark ? 'text-zinc-500' : 'text-zinc-400';
+  const sub = dark ? 'text-zinc-500' : 'text-zinc-600';
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -56,7 +56,7 @@ export default function LoginPage({ dark: darkProp, onToggleTheme }: LoginPagePr
     <div className={`min-h-screen ${bg} flex flex-col items-center justify-center relative px-4`}>
       <button
         onClick={toggleTheme}
-        className={`absolute top-6 right-6 p-2 rounded-lg ${dark ? 'text-zinc-500 hover:text-zinc-300' : 'text-zinc-400 hover:text-zinc-600'} transition-colors`}
+        className={`absolute top-6 right-6 p-2 rounded-lg ${dark ? 'text-zinc-500 hover:text-zinc-300' : 'text-zinc-600 hover:text-zinc-600'} transition-colors`}
         aria-label="Toggle theme"
       >
         <Sun size={18} />
@@ -95,7 +95,7 @@ export default function LoginPage({ dark: darkProp, onToggleTheme }: LoginPagePr
               type="email"
               placeholder="you@digitalpoint.com"
               required
-              className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none focus:border-indigo-500 transition-colors ${input}`}
+              className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none focus:border-blue-500 transition-colors ${input}`}
             />
           </div>
           <div>
@@ -105,13 +105,13 @@ export default function LoginPage({ dark: darkProp, onToggleTheme }: LoginPagePr
               type="password"
               placeholder="••••••••"
               required
-              className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none focus:border-indigo-500 transition-colors ${input}`}
+              className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none focus:border-blue-500 transition-colors ${input}`}
             />
           </div>
           <button
             type="submit"
             disabled={isSubmitting}
-            className="w-full rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 disabled:cursor-not-allowed text-white font-semibold py-2.5 text-sm transition-colors mt-2"
+            className="w-full rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-60 disabled:cursor-not-allowed text-white font-semibold py-2.5 text-sm transition-colors mt-2"
           >
             {isSubmitting ? 'Signing in…' : 'Sign in'}
           </button>

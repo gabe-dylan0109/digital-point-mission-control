@@ -43,7 +43,7 @@ function StatusBadge({ status }: { status: string }) {
   const map: Record<string, { label: string; color: string }> = {
     backlog:     { label: 'Backlog',     color: 'text-zinc-400 bg-zinc-800/50' },
     in_progress: { label: 'In Progress', color: 'text-amber-500 bg-amber-500/10' },
-    review:      { label: 'Review',      color: 'text-indigo-400 bg-indigo-500/10' },
+    review:      { label: 'Review',      color: 'text-cyan-400 bg-blue-500/10' },
     deployed:    { label: 'Deployed',    color: 'text-emerald-500 bg-emerald-500/10' },
   };
   const m = map[status] ?? map.backlog;
@@ -66,7 +66,7 @@ function InteractiveStatusSelect({
   const map: Record<string, { label: string; color: string }> = {
     backlog:     { label: 'BACKLOG',     color: 'text-zinc-400 bg-zinc-800/50' },
     in_progress: { label: 'IN PROGRESS', color: 'text-amber-500 bg-amber-500/10' },
-    review:      { label: 'REVIEW',      color: 'text-indigo-400 bg-indigo-500/10' },
+    review:      { label: 'REVIEW',      color: 'text-cyan-400 bg-blue-500/10' },
     deployed:    { label: 'COMPLETED',    color: 'text-emerald-500 bg-emerald-500/10' },
   };
   const m = map[status] ?? map.backlog;
@@ -86,7 +86,7 @@ function InteractiveStatusSelect({
     >
       <option value="backlog" className={dark ? 'bg-zinc-950 text-zinc-400 font-semibold' : 'bg-white text-zinc-600 font-semibold'}>BACKLOG</option>
       <option value="in_progress" className={dark ? 'bg-zinc-950 text-amber-500 font-semibold' : 'bg-white text-amber-600 font-semibold'}>IN PROGRESS</option>
-      <option value="review" className={dark ? 'bg-zinc-950 text-indigo-400 font-semibold' : 'bg-white text-indigo-600 font-semibold'}>REVIEW</option>
+      <option value="review" className={dark ? 'bg-zinc-950 text-cyan-400 font-semibold' : 'bg-white text-blue-600 font-semibold'}>REVIEW</option>
       <option value="deployed" className={dark ? 'bg-zinc-950 text-emerald-500 font-semibold' : 'bg-white text-emerald-600 font-semibold'}>COMPLETED</option>
     </select>
   );
@@ -122,8 +122,21 @@ export default function DepartmentOps({ currentUser, tasks, dark, onUpdateTask, 
   const [subTaskTitle, setSubTaskTitle]           = useState('');
   const [subTaskAssigneeId, setSubTaskAssigneeId] = useState('');
   const [subTaskDueDate, setSubTaskDueDate]       = useState('');
-  const [isDelegating, setIsDelegating]           = useState(false);
-  const [subTaskError, setSubTaskError]           = useState<string | null>(null);
+  /**
+   * DP-FIND-90 — STATE ISOLATION, keyed by task id.
+   *
+   * These were scalars (`isDelegating: boolean`, `subTaskError: string|null`)
+   * shared by every row in the mapped hierarchy. Delegating under one parent
+   * therefore drove the spinner and error banner for ALL parents — the render
+   * guarded it with `selectedTaskId === parent.id`, which papered over the
+   * leak instead of removing it: the moment two rows could be open at once,
+   * or selection changed mid-flight, the wrong row would light up.
+   *
+   * Record<taskId, …> makes each row's state genuinely its own, so isolation
+   * is structural rather than a render-time coincidence.
+   */
+  const [delegatingByTask, setDelegatingByTask] = useState<Record<string, boolean>>({});
+  const [subTaskErrorByTask, setSubTaskErrorByTask] = useState<Record<string, string | null>>({});
 
   // C-1 FIX: live public.profiles roster. This dropdown previously listed
   // lib/data.ts's mock USERS, whose ids ('u-kwame') are not UUIDs — every
@@ -202,9 +215,9 @@ export default function DepartmentOps({ currentUser, tasks, dark, onUpdateTask, 
     card:       dark ? 'bg-bgInput border-zinc-700/50' : 'bg-zinc-50 border-zinc-200',
     cardActive: dark ? 'border-white bg-zinc-800/50' : 'border-zinc-800 bg-zinc-100',
     textH:      dark ? 'text-white' : 'text-zinc-900',
-    textSub:    dark ? 'text-zinc-500' : 'text-zinc-400',
+    textSub:    dark ? 'text-zinc-500' : 'text-zinc-600',
     tabActive:  dark ? 'bg-zinc-800 text-white shadow-sm' : 'bg-zinc-200 text-zinc-900 shadow-sm',
-    tabInactive:dark ? 'text-zinc-500 hover:text-zinc-300' : 'text-zinc-400 hover:text-zinc-700',
+    tabInactive:dark ? 'text-zinc-500 hover:text-zinc-300' : 'text-zinc-600 hover:text-zinc-700',
     input:      dark ? 'bg-bgInput border-zinc-800 text-white focus:border-zinc-500' : 'bg-white border-zinc-200 text-zinc-900 focus:border-zinc-400',
     select:     dark ? 'bg-bgApp border-zinc-700 text-white focus:border-zinc-500' : 'bg-white border-zinc-300 text-zinc-900 focus:border-zinc-400',
     colHeader:  dark ? 'text-zinc-300' : 'text-zinc-700',
@@ -236,7 +249,7 @@ export default function DepartmentOps({ currentUser, tasks, dark, onUpdateTask, 
       <div className={`flex items-start justify-between mb-6 pb-5 border-b ${dark ? 'border-zinc-800' : 'border-zinc-200'}`}>
         <div>
           <h1 className={`text-2xl font-bold ${t.textH} tracking-tight flex items-center gap-3`}>
-            <Layers size={22} className="text-indigo-400" />
+            <Layers size={22} className="text-cyan-400" />
             Department Ops
           </h1>
           <p className={`text-xs mt-1 uppercase tracking-widest ${t.textSub}`}>
@@ -266,7 +279,7 @@ export default function DepartmentOps({ currentUser, tasks, dark, onUpdateTask, 
         {[
           { label: 'Backlog',     value: metrics.backlog,  icon: CircleDashed, accent: 'text-zinc-400' },
           { label: 'In Progress', value: metrics.active,   icon: Timer,        accent: 'text-amber-400' },
-          { label: 'In Review',   value: metrics.review,   icon: Eye,          accent: 'text-indigo-400' },
+          { label: 'In Review',   value: metrics.review,   icon: Eye,          accent: 'text-cyan-400' },
           { label: 'Deployed',    value: metrics.deployed, icon: TrendingUp,   accent: 'text-emerald-400' },
         ].map(({ label, value, icon: Icon, accent }) => (
           <div key={label} className={`${t.panel} border rounded-xl p-5 flex items-center gap-4`}>
@@ -331,7 +344,7 @@ export default function DepartmentOps({ currentUser, tasks, dark, onUpdateTask, 
                 : [];
               const statusDotMap: Record<string, string> = {
                 backlog: 'bg-zinc-500', in_progress: 'bg-amber-400',
-                review: 'bg-indigo-400', deployed: 'bg-emerald-500',
+                review: 'bg-cyan-400', deployed: 'bg-emerald-500',
               };
 
               return (
@@ -460,8 +473,9 @@ export default function DepartmentOps({ currentUser, tasks, dark, onUpdateTask, 
                             // delegated sub-task gets an ordinary id. The
                             // parent link is carried by parent_task_id — a real
                             // FK — instead of by string convention.
-                            setSubTaskError(null);
-                            setIsDelegating(true);
+                            // Keyed writes — only THIS parent's row changes.
+                            setSubTaskErrorByTask(prev => ({ ...prev, [parent.id]: null }));
+                            setDelegatingByTask(prev => ({ ...prev, [parent.id]: true }));
                             const result = await createTask({
                               title: subTaskTitle.trim(),
                               department: activeDepartment,
@@ -475,10 +489,10 @@ export default function DepartmentOps({ currentUser, tasks, dark, onUpdateTask, 
                               // crashed every delegation.
                               parentTaskId: parent.rowId,
                             });
-                            setIsDelegating(false);
+                            setDelegatingByTask(prev => ({ ...prev, [parent.id]: false }));
 
                             if ('error' in result) {
-                              setSubTaskError(result.error);
+                              setSubTaskErrorByTask(prev => ({ ...prev, [parent.id]: result.error }));
                               return;
                             }
 
@@ -543,15 +557,18 @@ export default function DepartmentOps({ currentUser, tasks, dark, onUpdateTask, 
                           </select>
                           <button
                             type="submit"
-                            disabled={isDelegating || selectedTaskId !== parent.id || !subTaskTitle.trim() || !subTaskAssigneeId}
-                            className="text-[10px] font-bold px-3 py-1 rounded-lg bg-indigo-600 text-white hover:bg-indigo-500 transition-colors disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
+                            disabled={Boolean(delegatingByTask[parent.id]) || selectedTaskId !== parent.id || !subTaskTitle.trim() || !subTaskAssigneeId}
+                            className="text-[10px] font-bold px-3 py-1 rounded-lg bg-blue-600 text-white hover:bg-blue-500 transition-colors disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
                           >
-                            {isDelegating ? 'Saving…' : 'Add'}
+                            {delegatingByTask[parent.id] ? 'Saving…' : 'Add'}
                           </button>
                         </form>
                       )}
-                      {subTaskError && selectedTaskId === parent.id && (
-                        <p className="mt-1 text-[10px] font-medium text-rose-400">{subTaskError}</p>
+                      {/* No selectedTaskId guard needed any more: the error is
+                          stored under this parent's own key, so it cannot
+                          appear on a sibling row. */}
+                      {subTaskErrorByTask[parent.id] && (
+                        <p className="mt-1 text-[10px] font-medium text-rose-400">{subTaskErrorByTask[parent.id]}</p>
                       )}
 
                     </div>
