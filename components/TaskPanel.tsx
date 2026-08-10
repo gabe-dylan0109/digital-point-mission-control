@@ -25,6 +25,7 @@ import {
 import {
   fetchAssignableProfiles, updateTaskDetails,
   fetchSubtasksForTask, createSubtask, updateSubtaskStatus, deleteSubtask,
+  addComment, fetchCommentsForTask,
   type AssignableProfileRow, type UpdateTaskDetailsInput, type SubtaskRow,
 } from '../app/actions/task.actions';
 import {
@@ -123,6 +124,16 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
   // ── Comments / @mention composer state (Sprint 12) ────────────────────────
   const commentInputRef = useRef<HTMLTextAreaElement>(null);
   const [commentDraft, setCommentDraft] = useState('');
+  /**
+   * PERSISTENT COMMENTS. `draftTask.comments` was in-memory only — a comment
+   * lived until the next reload and then disappeared, which read as data loss.
+   * These now mirror public.task_comments and are refetched on mount.
+   */
+  const [comments, setComments] = useState<TaskComment[]>([]);
+  const [commentsLoading, setCommentsLoading] = useState(true);
+  const [commentError, setCommentError] = useState<string | null>(null);
+  /** Guards against double-submit; also drives the button's busy label. */
+  const [isPostingComment, setIsPostingComment] = useState(false);
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
   const [mentionStartIndex, setMentionStartIndex] = useState<number | null>(null);
 
@@ -483,23 +494,69 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
     });
   };
 
-  const handleSubmitComment = (e: React.FormEvent) => {
+  useEffect(() => {
+    let cancelled = false;
+    setCommentsLoading(true);
+    fetchCommentsForTask(task.id)
+      .then(result => {
+        if (cancelled) return;
+        if ('error' in result) { setCommentError(result.error); setComments([]); return; }
+        setCommentError(null);
+        setComments(result.map(row => ({
+          id: row.id,
+          authorId: row.author_id ?? '',
+          body: row.body,
+          // public.task_comments has no mentions column — mentions are parsed
+          // from the body at notification time, not stored. Empty rather than
+          // fabricated.
+          mentionedUserIds: [],
+          createdAt: row.created_at,
+        })));
+      })
+      .catch(err => {
+        if (cancelled) return;
+        console.error('[TaskPanel] fetchCommentsForTask threw:', err);
+        setCommentError('Comments could not be loaded.');
+        setComments([]);
+      })
+      .finally(() => { if (!cancelled) setCommentsLoading(false); });
+    return () => { cancelled = true; };
+  }, [task.id]);
+
+  const handleSubmitComment = async (e: React.FormEvent) => {
     e.preventDefault();
     const body = commentDraft.trim();
     if (!body) return;
 
-    const mentionedUserIds = deriveMentionedUserIds(body, assignableUsers);
-    const comment: TaskComment = {
-      id: `cm-${Date.now()}`,
-      authorId: currentUser.id,
-      body,
-      mentionedUserIds,
-      createdAt: new Date().toISOString(),
-    };
+    // Re-entrancy guard. Without it a double-click posts twice — the button's
+    // disabled attribute alone loses the race on a fast second click.
+    if (isPostingComment) return;
 
-    const updatedTask: Task = { ...draftTask, comments: [...(draftTask.comments ?? []), comment] };
-    setDraftTask(updatedTask);
-    onUpdate(updatedTask);
+    const mentionedUserIds = deriveMentionedUserIds(body, assignableUsers);
+
+    setIsPostingComment(true);
+    setCommentError(null);
+
+    // author_id is NOT sent — the action reads it from the session.
+    const result = await addComment(draftTask.id, body);
+    setIsPostingComment(false);
+
+    if ('error' in result) {
+      // Draft is deliberately NOT cleared: a failed post must not discard
+      // what the operator typed.
+      setCommentError(result.error);
+      return;
+    }
+
+    // Rendered from the PERSISTED row — real database id and server
+    // timestamp — so what is on screen matches what a reload will show.
+    setComments(prev => [...prev, {
+      id: result.comment.id,
+      authorId: result.comment.author_id ?? currentUser.id,
+      body: result.comment.body,
+      mentionedUserIds,
+      createdAt: result.comment.created_at,
+    }]);
 
     mentionedUserIds.forEach(uid => {
       // Resolved from the same live pool that produced this id.
@@ -982,10 +1039,14 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
           {activeTab === 'comments' && (
             <div>
               <div className="space-y-3 mb-4 max-h-64 overflow-y-auto pr-1">
-                {(draftTask.comments ?? []).length === 0 ? (
+                {commentsLoading ? (
+                  <p className={`text-xs ${label}`}>Loading comments…</p>
+                ) : commentError ? (
+                  <p className="text-xs font-medium text-rose-400">{commentError}</p>
+                ) : comments.length === 0 ? (
                   <p className={`text-xs ${label}`}>No comments yet.</p>
                 ) : (
-                  [...(draftTask.comments ?? [])].reverse().map(c => {
+                  [...comments].reverse().map(c => {
                     // Comments have no backing table yet and are authored
                     // in-session by the viewer, so the viewer plus the live
                     // roster is the complete resolution set. The mock USERS
@@ -1042,14 +1103,17 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
                   ))}
                 </div>
 
+                {/* Disabled while in flight AND while empty — the guard in
+                    handleSubmitComment is the real protection against a
+                    double-post, this is the affordance for it. */}
                 <button
                   type="submit"
-                  disabled={!commentDraft.trim()}
+                  disabled={!commentDraft.trim() || isPostingComment}
                   className={`mt-2 w-full rounded-xl font-bold py-2 text-sm transition-colors duration-150 uppercase tracking-wide disabled:opacity-40 disabled:cursor-not-allowed ${
                     dark ? 'bg-white text-black hover:bg-zinc-200' : 'bg-zinc-900 text-white hover:bg-zinc-800'
                   }`}
                 >
-                  Post Comment
+                  {isPostingComment ? 'Posting…' : 'Post Comment'}
                 </button>
               </form>
             </div>

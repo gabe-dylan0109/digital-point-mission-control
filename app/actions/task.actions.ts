@@ -765,3 +765,144 @@ export async function fetchAssignableProfiles(
 
   return data;
 }
+
+
+// ═════════════════════════════════════════════════════════════════════════
+// TASK COMMENTS (public.task_comments)
+//
+// COLUMN NAME NOTE: the directive says `content`; the column created by
+// migration 20260813120000 is `body`, matching TaskComment.body in
+// lib/types.ts. Using the real column name — `content` would fail with
+// PGRST204 at runtime.
+// ═════════════════════════════════════════════════════════════════════════
+
+/** Raw row from public.task_comments, snake_case as PostgREST returns it. */
+export interface TaskCommentRow {
+  id: string;
+  task_id: string;
+  author_id: string | null;
+  body: string;
+  created_at: string;
+}
+
+/**
+ * Persists a comment against a task.
+ *
+ * ANTI-SPOOFING: author_id is taken from auth.getUser() on the SERVER and is
+ * never read from the payload. There is deliberately no authorId parameter —
+ * an optional one would eventually get passed, and the RLS policy
+ * (task_comments_insert_own: author_id = auth.uid()) would then reject the
+ * write with an opaque error rather than the client simply being unable to
+ * express the spoof. Making it unrepresentable is stronger than validating it.
+ *
+ * `taskId` here is the DISPLAY key ('DP-041'), because that is what Task.id
+ * carries throughout the UI. It is resolved to the row uuid server-side —
+ * the same reason createSubtask takes a display id.
+ */
+export async function addComment(
+  taskId: string,
+  body: string
+): Promise<{ success: true; comment: TaskCommentRow } | { error: string }> {
+  const supabase = getSupabaseServerClient();
+
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) {
+    throw new Error('Unauthorized');
+  }
+
+  const trimmed = body.trim();
+  if (!trimmed) return { error: 'Comment cannot be empty.' };
+  if (trimmed.length > 4000) return { error: 'Comment is too long (4000 characters maximum).' };
+
+  try {
+    // display_id -> uuid, server-side. Never trust the client for a primary key.
+    const { data: task, error: taskError } = await supabase
+      .from('tasks')
+      .select('id')
+      .eq('display_id', taskId)
+      .maybeSingle<{ id: string }>();
+
+    if (taskError) {
+      console.error('[tasks] addComment task lookup failed:', taskError);
+      return { error: 'The server rejected this request.' };
+    }
+    // RLS-invisible and non-existent are the same response, and both must
+    // refuse — commenting on a task you cannot read is not a valid operation.
+    if (!task) return { error: 'Task not found.' };
+
+    const { data: inserted, error } = await supabase
+      .from('task_comments')
+      .insert({
+        task_id: task.id,
+        author_id: user.id,
+        body: trimmed,
+      })
+      .select('id, task_id, author_id, body, created_at')
+      .single<TaskCommentRow>();
+
+    if (error) {
+      console.error('[tasks] addComment insert failed:', error);
+      return { error: 'The server rejected this request.' };
+    }
+
+    revalidatePath('/');
+    // The row is returned so the caller can render the PERSISTED comment —
+    // with its real database id and server timestamp — rather than a locally
+    // fabricated stand-in that would differ from what a reload shows.
+    return { success: true, comment: inserted };
+  } catch (err) {
+    console.error('[tasks] addComment threw:', err);
+    return { error: 'The server rejected this request.' };
+  }
+}
+
+/**
+ * Reads a task's comment thread, oldest first.
+ *
+ * Required for persistence to be real: without a read path the composer would
+ * write to the database and the panel would still render from memory, so
+ * comments would keep vanishing on reload and look exactly as broken as before.
+ * Visibility is decided by task_comments_select_via_task, which inherits the
+ * parent task's own policies.
+ */
+export async function fetchCommentsForTask(
+  taskId: string
+): Promise<TaskCommentRow[] | { error: string }> {
+  const supabase = getSupabaseServerClient();
+
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) {
+    throw new Error('Unauthorized');
+  }
+
+  try {
+    const { data: task, error: taskError } = await supabase
+      .from('tasks')
+      .select('id')
+      .eq('display_id', taskId)
+      .maybeSingle<{ id: string }>();
+
+    if (taskError) {
+      console.error('[tasks] fetchCommentsForTask lookup failed:', taskError);
+      return { error: 'Comments could not be loaded.' };
+    }
+    if (!task) return [];
+
+    const { data, error } = await supabase
+      .from('task_comments')
+      .select('id, task_id, author_id, body, created_at')
+      .eq('task_id', task.id)
+      .order('created_at', { ascending: true })
+      .returns<TaskCommentRow[]>();
+
+    if (error) {
+      console.error('[tasks] fetchCommentsForTask failed:', error);
+      return { error: 'Comments could not be loaded.' };
+    }
+
+    return data;
+  } catch (err) {
+    console.error('[tasks] fetchCommentsForTask threw:', err);
+    return { error: 'Comments could not be loaded.' };
+  }
+}

@@ -738,19 +738,41 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
               {activeThread.messages.map((msg, i) => {
                 const isMe       = msg.authorId === user.id;
                 const showLabel  = !isMe && (i === 0 || activeThread.messages[i - 1].authorId !== msg.authorId);
+                // Resolved from the SIGNED roster (fetchMessageableProfiles
+                // mints the URL server-side), so this is the real photo, not a
+                // raw storage path. Per-message rather than per-thread: in a
+                // group, consecutive messages come from different people.
+                const author = profileById.get(msg.authorId);
                 return (
                   <div key={msg.id} className={`flex flex-col ${isMe ? 'items-end' : 'items-start'}`}>
                     {showLabel && (
-                      <span className="text-xs text-zinc-500 mb-1.5 ml-1">{otherUser.name}</span>
+                      <span className="text-xs text-zinc-500 mb-1.5 ml-1">{author?.name ?? otherUser.name}</span>
                     )}
-                    <div className={`relative max-w-[70%] sm:max-w-[60%] px-4 py-3 rounded-2xl text-[14px] leading-relaxed flex flex-col ${
-                      isMe
-                        ? 'bg-blue-600 text-white rounded-tr-sm shadow-md shadow-blue-900/20'
-                        : `${t.bubbleThem} rounded-tl-sm`
-                    }`}>
-                      <span className="whitespace-pre-wrap mb-1">{msg.body}</span>
-                      <div className={`flex items-center gap-1.5 self-end font-mono text-[10px] ${isMe ? 'text-blue-200' : 'text-zinc-500'}`}>
-                        {fmtTime(msg.createdAt)}
+                    {/* Avatar gutter on incoming messages only — a sender does
+                        not need their own face beside every line they write,
+                        and the outgoing column stays flush right. */}
+                    <div className={`flex items-end gap-2 max-w-[85%] sm:max-w-[72%] ${isMe ? 'flex-row-reverse' : ''}`}>
+                      {!isMe && (
+                        <div className="w-8 shrink-0">
+                          {/* Rendered only on the first message of a run, so a
+                              burst from one person is not a column of repeated
+                              faces — the spacer keeps the bubbles aligned. */}
+                          {showLabel && author ? (
+                            <AvatarOrImg user={author} size="sm" />
+                          ) : (
+                            <div className="w-8 h-8" aria-hidden="true" />
+                          )}
+                        </div>
+                      )}
+                      <div className={`relative px-4 py-3 rounded-2xl text-[14px] leading-relaxed flex flex-col ${
+                        isMe
+                          ? 'bg-blue-600 text-white rounded-tr-sm shadow-md shadow-blue-900/20'
+                          : `${t.bubbleThem} rounded-tl-sm`
+                      }`}>
+                        <span className="whitespace-pre-wrap mb-1">{msg.body}</span>
+                        <div className={`flex items-center gap-1.5 self-end font-mono text-[10px] ${isMe ? 'text-blue-200' : 'text-zinc-500'}`}>
+                          {fmtTime(msg.createdAt)}
+                        </div>
                       </div>
                     </div>
                   </div>
