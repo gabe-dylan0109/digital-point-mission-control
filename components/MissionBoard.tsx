@@ -67,6 +67,24 @@ function FilterChip({ label, onRemove, dark }: { label: string; onRemove: () => 
   );
 }
 
+/**
+ * DP-FIND-08 — client mirror of the server's workflow matrix
+ * (app/actions/task.actions.ts). Same ordering, same adjacency rule.
+ *
+ * This is an AFFORDANCE, not the control: updateTaskStatus re-derives the
+ * current status from the database and re-checks independently. Duplicating it
+ * here is what lets an invalid drop be refused instantly instead of after a
+ * round trip that visibly moves the card and then silently fails.
+ */
+const WORKFLOW_ORDER: TaskStatus[] = ['backlog', 'in_progress', 'review', 'deployed'];
+
+function isValidTransition(from: TaskStatus, to: TaskStatus): boolean {
+  const a = WORKFLOW_ORDER.indexOf(from);
+  const b = WORKFLOW_ORDER.indexOf(to);
+  if (a === -1 || b === -1) return false;
+  return Math.abs(a - b) <= 1;
+}
+
 const STATUSES: { key: TaskStatus; label: string; tier3Label?: string; icon: React.ElementType }[] = [
   { key: 'backlog', label: 'Backlog', icon: CircleDashed },
   { key: 'in_progress', label: 'In Progress', icon: Timer },
@@ -169,6 +187,8 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
   const [showMobileFilters, setShowMobileFilters] = useState(false);
   const [draggedTaskId, setDraggedTaskId] = useState<string | null>(null);
   const [dragOverCol, setDragOverCol] = useState<TaskStatus | null>(null);
+  /** DP-FIND-08 — surfaced when a drop is refused or a persist fails. */
+  const [transitionError, setTransitionError] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<'kanban' | 'topology'>('kanban');
   const [showNewTask, setShowNewTask] = useState(false);
   const [draftTitle, setDraftTitle] = useState('');
@@ -435,18 +455,54 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
   // DP-DIR-004: newStatus is passed straight through — public.tasks.status
   // natively stores this same lowercase vocabulary (verified, Schema Truth
   // Pass 2026-08-04), so there is no longer a translation step here.
+  /** Status of the card currently in flight, for drop-target affordances. */
+  const draggedStatus = draggedTaskId
+    ? tasks.find(tk => tk.id === draggedTaskId)?.status ?? null
+    : null;
+
   const handleDropOnColumn = (newStatus: TaskStatus) => {
     if (draggedTaskId) {
       const taskId = draggedTaskId;
+      const moving = tasks.find(tk => tk.id === taskId);
+      const previousStatus = moving?.status;
+
+      // ── DP-FIND-08 — refuse the skip BEFORE any optimistic update ────────
+      // Checked up front so an invalid drop never moves the card at all. The
+      // card simply stays where it was, which IS the snap-back: nothing was
+      // mutated, so there is no animation to reverse.
+      if (previousStatus && !isValidTransition(previousStatus, newStatus)) {
+        setTransitionError(
+          `Tasks advance one stage at a time — ${previousStatus.replace('_', ' ')} cannot jump to ${newStatus.replace('_', ' ')}.`
+        );
+        setDraggedTaskId(null);
+        setDragOverCol(null);
+        return;
+      }
+
+      setTransitionError(null);
       setTasks(prev => prev.map(tk => tk.id === taskId ? { ...tk, status: newStatus } : tk));
+
       updateTaskStatus(taskId, newStatus)
         .then(result => {
           if ('error' in result) {
+            // TRUE SNAP-BACK. The optimistic update above was previously never
+            // reverted on failure: the card stayed in its new column while the
+            // database still held the old status, and the two silently
+            // disagreed until a refresh. Restoring the prior status is what
+            // makes the optimistic update honest.
             console.error(`Failed to persist status change for ${taskId}:`, result.error);
+            if (previousStatus) {
+              setTasks(prev => prev.map(tk => tk.id === taskId ? { ...tk, status: previousStatus } : tk));
+            }
+            setTransitionError(result.error);
           }
         })
         .catch(err => {
           console.error(`Failed to persist status change for ${taskId}:`, err);
+          if (previousStatus) {
+            setTasks(prev => prev.map(tk => tk.id === taskId ? { ...tk, status: previousStatus } : tk));
+          }
+          setTransitionError('The status change could not be saved.');
         });
     }
     setDraggedTaskId(null);
@@ -803,6 +859,21 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
         </div>
       </div>
 
+      {/* DP-FIND-08 — a refused drop must SAY why. Without this the card simply
+          fails to move and the operator concludes the drag did not register. */}
+      {transitionError && (
+        <div className="mb-3 flex items-start justify-between gap-4 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3">
+          <p className="text-sm font-medium text-amber-400">{transitionError}</p>
+          <button
+            type="button"
+            onClick={() => setTransitionError(null)}
+            className="shrink-0 text-xs font-semibold uppercase tracking-wide text-amber-400 hover:text-amber-300"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
       {viewMode === 'topology' ? (
         <div className="flex flex-1 min-h-0 flex-col">
           {/* `filtered` is already the silo-scoped, search/filter-applied set
@@ -834,7 +905,14 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
               // it shrink to the available height so the inner list can own
               // the scroll.
               className={`w-[85vw] shrink-0 snap-center md:w-auto md:shrink md:flex-1 md:min-w-[220px] md:snap-align-none flex flex-col min-h-0 rounded-xl transition-colors duration-150 ${
-                dragOverCol === col.key ? (dark ? 'bg-zinc-900/40' : 'bg-zinc-100/70') : ''
+                // Only tint a column the current drag may legally enter. An
+                // illegal target gets no affordance at all, so the rule is
+                // visible during the drag rather than only on release.
+                dragOverCol === col.key && draggedStatus && isValidTransition(draggedStatus, col.key)
+                  ? (dark ? 'bg-zinc-900/40' : 'bg-zinc-100/70')
+                  : dragOverCol === col.key && draggedStatus
+                    ? 'bg-rose-500/5 ring-1 ring-rose-500/30'
+                    : ''
               }`}
             >
               <header className="flex items-center justify-between mb-2 px-1">

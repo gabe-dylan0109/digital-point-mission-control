@@ -25,7 +25,23 @@ function getSupabaseServerClient() {
   );
 }
 
-export type LedgerStatus = 'Paid' | 'Pending' | 'Overdue';
+/**
+ * DP-FIND-09 — 'Overdue' REMOVED from the storable set.
+ *
+ * Lateness is a temporal FACT derived from (status = 'Pending' AND
+ * payment_due_date < today), not a status someone selects. Keeping it here
+ * would let a stale manual flag contradict the calendar in both directions:
+ * an unpaid invoice reading 'Pending' three weeks late, or a paid one stuck
+ * on 'Overdue' forever. The database CHECK added by 20260811120000 enforces
+ * the same set.
+ */
+export type LedgerStatus = 'Paid' | 'Pending';
+
+// isEntryOverdue() lives in lib/finance.constants.ts, NOT here.
+// Every export from a 'use server' file becomes a network-callable Server
+// Action, and Next.js rejects non-async exports outright — the same trap that
+// broke TRANSACTION_TYPE. A pure predicate must not sit behind a round trip.
+
 
 /**
  * transaction_type vocabulary for public.financials.
@@ -66,6 +82,8 @@ export interface FinancialRow {
   amount: number;
   status: LedgerStatus;
   due_date: string | null;
+  /** DP-FIND-09 — settlement deadline. Drives the derived overdue state. */
+  payment_due_date: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -90,6 +108,8 @@ export interface CreateFinancialEntryInput {
   amount: number;
   status: LedgerStatus;
   dueDate?: string;
+  /** DP-FIND-09 — when settlement is due (YYYY-MM-DD). Distinct from dueDate. */
+  paymentDueDate?: string;
   /**
    * DP-FIND-58 — canonical Department SLUG, or null/omitted for a
    * company-wide entry. Drives the department-scoped SELECT policy: a NULL
@@ -197,6 +217,7 @@ export async function createFinancialEntry(
     amount: data.amount,
     status: data.status,
     due_date: data.dueDate || null,
+    payment_due_date: data.paymentDueDate || null,
     department,
   });
 

@@ -29,3 +29,27 @@ export const TRANSACTION_TYPE = {
 } as const;
 
 export type TransactionType = typeof TRANSACTION_TYPE[keyof typeof TRANSACTION_TYPE];
+
+
+/**
+ * DP-FIND-09 — the single definition of "late" for the whole application.
+ *
+ * Derived, never stored. Lives here rather than in finance.actions.ts because
+ * that module is 'use server': every export there becomes a Server Action, and
+ * a pure predicate called during render must not cost a network round trip.
+ */
+export function isEntryOverdue(
+  status: string,
+  paymentDueDate: string | null
+): boolean {
+  if (status !== 'Pending' || !paymentDueDate) return false;
+  // Calendar-day comparison. Both sides normalised to local midnight so an
+  // invoice due today is NOT overdue at 09:00 — a raw Date comparison would
+  // mark it late from one second past midnight.
+  const due = new Date(paymentDueDate);
+  if (Number.isNaN(due.getTime())) return false;
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  due.setHours(0, 0, 0, 0);
+  return due.getTime() < today.getTime();
+}

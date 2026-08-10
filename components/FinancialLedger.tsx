@@ -12,7 +12,7 @@ import {
 // Value import — must NOT come from the 'use server' module, where it would
 // resolve to a Server Action proxy rather than the object. See
 // lib/finance.constants.ts.
-import { TRANSACTION_TYPE } from '../lib/finance.constants';
+import { TRANSACTION_TYPE, isEntryOverdue } from '../lib/finance.constants';
 import { Plus, X, BarChart3, PieChart, Loader2, AlertTriangle } from 'lucide-react';
 
 interface FinancialLedgerProps {
@@ -20,9 +20,15 @@ interface FinancialLedgerProps {
   currentUser: User;
 }
 
-type LedgerStatus = 'Paid' | 'Pending' | 'Overdue';
+/**
+ * DP-FIND-09 — storable statuses only. 'Overdue' is derived at render time
+ * from isEntryOverdue(), never selected and never persisted.
+ */
+type LedgerStatus = 'Paid' | 'Pending';
+/** What a badge can DISPLAY — includes the derived state. */
+type DisplayStatus = LedgerStatus | 'Overdue';
 
-const STATUS_STYLES: Record<LedgerStatus, string> = {
+const STATUS_STYLES: Record<DisplayStatus, string> = {
   Paid: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30',
   Pending: 'bg-amber-500/15 text-amber-400 border-amber-500/30',
   Overdue: 'bg-rose-500/15 text-rose-400 border-rose-500/30',
@@ -38,8 +44,8 @@ const BUDGET_COLORS: { bar: string; track: string }[] = [
 
 // DP-FIND-58 — `department` carries a canonical Department SLUG. '' means
 // company-wide, which the server stores as NULL and RLS shows to Tier 1 only.
-const EMPTY_INVOICE_FORM = { description: '', client: '', amount: '', status: 'Pending' as LedgerStatus, dueDate: '', department: '' };
-const EMPTY_EXPENSE_FORM = { item: '', vendor: '', amount: '', status: 'Pending' as LedgerStatus, expenseDate: '', department: '' };
+const EMPTY_INVOICE_FORM = { description: '', client: '', amount: '', status: 'Pending' as LedgerStatus, dueDate: '', paymentDueDate: '', department: '' };
+const EMPTY_EXPENSE_FORM = { item: '', vendor: '', amount: '', status: 'Pending' as LedgerStatus, expenseDate: '', paymentDueDate: '', department: '' };
 
 /** Slug + label pairs. Slugs match the CHECK constraint; labels are shown. */
 const LEDGER_DEPARTMENTS: { slug: string; label: string }[] = [
@@ -50,7 +56,7 @@ const LEDGER_DEPARTMENTS: { slug: string; label: string }[] = [
   { slug: 'executive-ops', label: 'Executive Ops' },
 ];
 
-function StatusPill({ status }: { status: LedgerStatus }) {
+function StatusPill({ status }: { status: DisplayStatus }) {
   return (
     <span className={`inline-flex items-center rounded-full border px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide ${STATUS_STYLES[status]}`}>
       {status}
@@ -263,6 +269,7 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
         amount: invoiceForm.amount,
         status: invoiceForm.status,
         expenseDate: invoiceForm.dueDate,
+        paymentDueDate: invoiceForm.paymentDueDate,
         department: invoiceForm.department,
       }));
     } else {
@@ -271,6 +278,7 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
         amount: expenseForm.amount,
         status: expenseForm.status,
         dueDate: expenseForm.expenseDate,
+        paymentDueDate: expenseForm.paymentDueDate,
         department: expenseForm.department,
       }));
     }
@@ -332,6 +340,7 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
               amount: amountValue,
               status: invoiceForm.status,
               dueDate: invoiceForm.dueDate || undefined,
+              paymentDueDate: invoiceForm.paymentDueDate || undefined,
               department: invoiceForm.department || null,
             })
           : await createFinancialEntry({
@@ -341,6 +350,7 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
               amount: amountValue,
               status: expenseForm.status,
               dueDate: expenseForm.expenseDate || undefined,
+              paymentDueDate: expenseForm.paymentDueDate || undefined,
               department: expenseForm.department || null,
             });
 
@@ -537,7 +547,7 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
                       </div>
                       <span className={`text-sm font-bold text-right ${text}`}>{ghs(Number(inv.amount))}</span>
                       <div className="flex justify-end">
-                        <StatusPill status={inv.status} />
+                        <StatusPill status={isEntryOverdue(inv.status, inv.payment_due_date) ? 'Overdue' : inv.status} />
                       </div>
                     </div>
                   ))}
@@ -563,7 +573,7 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
                       </div>
                       <span className={`text-sm font-bold text-right ${text}`}>{ghs(Number(exp.amount))}</span>
                       <div className="flex justify-end">
-                        <StatusPill status={exp.status} />
+                        <StatusPill status={isEntryOverdue(exp.status, exp.payment_due_date) ? 'Overdue' : exp.status} />
                       </div>
                     </div>
                   ))}
@@ -751,6 +761,19 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
                         className={`dp-date w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none ${input}`}
                       />
                     </div>
+                    <div>
+                      {/* DP-FIND-09 — settlement deadline, DISTINCT from the
+                          date above. This is the only input the derived
+                          Overdue badge reads; conflating the two is what let
+                          one column mean two different things. */}
+                      <label className={`block text-[10px] font-bold tracking-wider uppercase mb-1.5 ${label}`}>Payment Due</label>
+                      <input
+                        type="date"
+                        value={invoiceForm.paymentDueDate}
+                        onChange={e => patchInvoice({ paymentDueDate: e.target.value })}
+                        className={`dp-date w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none ${input}`}
+                      />
+                    </div>
                   </div>
                   <div>
                     <label className={`block text-[10px] font-bold tracking-wider uppercase mb-1.5 ${label}`}>Status</label>
@@ -759,9 +782,12 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
                       onChange={e => patchInvoice({ status: e.target.value as LedgerStatus })}
                       className={`dp-select w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none ${input}`}
                     >
+                      {/* DP-FIND-09 — 'Overdue' is NOT selectable. It is
+                          derived from the payment date at render time, so
+                          offering it here would let a manual flag contradict
+                          the calendar. */}
                       <option value="Pending">Pending</option>
                       <option value="Paid">Paid</option>
-                      <option value="Overdue">Overdue</option>
                     </select>
                   </div>
 
@@ -820,6 +846,17 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
                         className={`dp-date w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none ${input}`}
                       />
                     </div>
+                    <div>
+                      {/* DP-FIND-09 — when payment is DUE, as opposed to the
+                          expense date above (when it was incurred). */}
+                      <label className={`block text-[10px] font-bold tracking-wider uppercase mb-1.5 ${label}`}>Payment Due</label>
+                      <input
+                        type="date"
+                        value={expenseForm.paymentDueDate}
+                        onChange={e => patchExpense({ paymentDueDate: e.target.value })}
+                        className={`dp-date w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none ${input}`}
+                      />
+                    </div>
                   </div>
                   <div>
                     <label className={`block text-[10px] font-bold tracking-wider uppercase mb-1.5 ${label}`}>Status</label>
@@ -828,9 +865,12 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
                       onChange={e => patchExpense({ status: e.target.value as LedgerStatus })}
                       className={`dp-select w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none ${input}`}
                     >
+                      {/* DP-FIND-09 — 'Overdue' is NOT selectable. It is
+                          derived from the payment date at render time, so
+                          offering it here would let a manual flag contradict
+                          the calendar. */}
                       <option value="Pending">Pending</option>
                       <option value="Paid">Paid</option>
-                      <option value="Overdue">Overdue</option>
                     </select>
                   </div>
 

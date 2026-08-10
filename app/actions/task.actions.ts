@@ -27,6 +27,34 @@ function getSupabaseServerClient() {
   );
 }
 
+/**
+ * DP-FIND-08 — WORKFLOW STATE MACHINE.
+ *
+ * backlog -> in_progress -> review -> deployed, strictly sequential.
+ *
+ * Both directions are allowed one step at a time: forward is progress,
+ * backward is a correction (a review that fails belongs back in progress).
+ * What is refused is SKIPPING — backlog straight to deployed would mean a task
+ * marked shipped that no one ever reviewed, which is precisely the audit hole
+ * this closes.
+ *
+ * Declared as an ordered list rather than an adjacency map so "adjacent" is
+ * computed from position and cannot drift out of sync with the column order
+ * the Kanban renders.
+ */
+const WORKFLOW_ORDER = ['backlog', 'in_progress', 'review', 'deployed'] as const;
+type WorkflowStatus = typeof WORKFLOW_ORDER[number];
+
+function isValidTransition(from: string, to: string): boolean {
+  const a = WORKFLOW_ORDER.indexOf(from as WorkflowStatus);
+  const b = WORKFLOW_ORDER.indexOf(to as WorkflowStatus);
+  // Unknown status on either side: refuse. Fail CLOSED rather than letting an
+  // unrecognised value through as "probably fine".
+  if (a === -1 || b === -1) return false;
+  // Same column (a reorder within a lane) is a no-op, not a violation.
+  return Math.abs(a - b) <= 1;
+}
+
 /** Canonical uuid shape. Used to reject display keys before they reach a uuid column. */
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -184,6 +212,46 @@ export async function createTask(
     return { error: 'Invalid parent task reference.' };
   }
 
+  // ── DP-FIND-07 — SUBTASK DEADLINE BOUND ─────────────────────────────────
+  //
+  // SCOPE NOTE: public.subtasks (the checklist table) has NO due_date column —
+  // it holds only title + is_completed. The deadline bound therefore applies
+  // to DELEGATED sub-tasks, which are rows in public.tasks carrying a
+  // parent_task_id, and which do have their own due_date. That is this path.
+  //
+  // The parent's deadline is READ FROM THE DATABASE, never accepted from the
+  // client. A caller that supplies the parent's date alongside its own could
+  // simply claim a later one and defeat the check entirely.
+  if (parentTaskId) {
+    const { data: parent, error: parentError } = await supabase
+      .from('tasks')
+      .select('due_date, display_id')
+      .eq('id', parentTaskId)
+      .maybeSingle<{ due_date: string | null; display_id: string }>();
+
+    if (parentError) {
+      console.error('[tasks] parent deadline lookup failed:', parentError);
+      return { error: 'The server rejected this request.' };
+    }
+    // RLS-invisible and non-existent are the same response; both must refuse.
+    if (!parent) return { error: 'Parent task not found.' };
+
+    // A parent with no deadline imposes no ceiling — there is nothing to
+    // exceed. Deliberately NOT treated as "no date = today", which would
+    // reject every child of an undated parent.
+    if (parent.due_date) {
+      // Lexicographic comparison is exact for YYYY-MM-DD and avoids Date
+      // construction, which would drag timezone offsets into a calendar-day
+      // question and make a same-day deadline fail near midnight.
+      const parentDay = parent.due_date.slice(0, 10);
+      if (dueDate > parentDay) {
+        return {
+          error: `A sub-task cannot be due after its parent (${parent.display_id}, due ${parentDay}).`,
+        };
+      }
+    }
+  }
+
   const displayId = await generateDisplayId(supabase, data.department);
 
   // status is still omitted — the column defaults to 'backlog' server-side
@@ -235,13 +303,38 @@ export async function updateTaskStatus(
   // straight through. RLS on public.tasks is the sole enforcement point
   // for whether this particular user is allowed to update this particular
   // row — no manual ownership/department check is added here.
+  // DP-FIND-08 — the CURRENT status must be read from the database, never
+  // taken from the client. A client that supplies both sides of the
+  // transition can trivially claim it is already in `review` and jump to
+  // `deployed`; only the persisted value is trustworthy.
+  const { data: current, error: readError } = await supabase
+    .from('tasks')
+    .select('status')
+    .eq('display_id', displayId)
+    .maybeSingle<{ status: string }>();
+
+  if (readError) {
+    console.error('[tasks] updateTaskStatus read failed:', readError);
+    return { error: 'The server rejected this request.' };
+  }
+  // Also covers the RLS case: a row the caller cannot see is indistinguishable
+  // from one that does not exist, and both must refuse the write.
+  if (!current) return { error: 'Task not found.' };
+
+  if (!isValidTransition(current.status, newStatus)) {
+    return {
+      error: `Invalid workflow transition: ${current.status} to ${newStatus}. Tasks advance one stage at a time.`,
+    };
+  }
+
   const { error } = await supabase
     .from('tasks')
     .update({ status: newStatus })
     .eq('display_id', displayId);
 
   if (error) {
-    return { error: error.message };
+    console.error('[tasks] updateTaskStatus write failed:', error);
+    return { error: 'The server rejected this request.' };
   }
 
   revalidatePath('/');
