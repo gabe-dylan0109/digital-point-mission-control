@@ -10,17 +10,33 @@ interface KnowledgeVaultProps {
   dark: boolean;
 }
 
-// Keyed by minimum_tier (integer) rather than a 'Tier N' string — the live
-// schema stores clearance as an integer, unlike the mock SOPDocument shape
-// this replaces.
-const TIER_BADGE: Record<number, string> = {
-  1: 'border-red-500/60 text-red-500',
-  2: 'border-amber-500/60 text-amber-500',
-  3: 'border-emerald-500/60 text-emerald-500',
-};
-
-function tierLabel(minimumTier: number): string {
-  return `Tier ${minimumTier}`;
+/**
+ * AUDIENCE TAGS replace the old "Tier N Clearance" pills.
+ *
+ * The clearance badge leaked the classification lattice into the UI — it told
+ * an operator a document existed at a tier they could not reach, and said
+ * nothing about who the document was FOR. The audience tag answers the
+ * question a reader actually has: is this mine, or is it everyone's?
+ *
+ * Clearance is still enforced — by RLS (get_user_tier() <= minimum_tier) —
+ * it is simply no longer advertised.
+ */
+function audienceTag(
+  audience: 'global' | 'departmental' | undefined,
+  department: string
+): { label: string; className: string } {
+  if (audience === 'global') {
+    return {
+      label: 'Global',
+      className: 'border-emerald-500/50 bg-emerald-500/10 text-emerald-400',
+    };
+  }
+  // Default to departmental: matches the column's own DEFAULT, so a row
+  // fetched before the migration reads as restricted rather than public.
+  return {
+    label: `Internal: ${deptLabel(department)}`,
+    className: 'border-cyan-500/50 bg-cyan-500/10 text-cyan-400',
+  };
 }
 
 /**
@@ -267,9 +283,14 @@ export default function KnowledgeVault({ dark }: KnowledgeVaultProps) {
               <span className={`rounded-full border px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide ${t.row} ${t.sub}`}>
                 Updated: {formatUpdated(selectedDoc.updated_at)}
               </span>
-              <span className={`rounded-full border px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide ${TIER_BADGE[selectedDoc.minimum_tier]}`}>
-                {tierLabel(selectedDoc.minimum_tier)} Clearance
-              </span>
+              {(() => {
+                const tag = audienceTag(selectedDoc.audience, selectedDoc.department);
+                return (
+                  <span className={`rounded-full border px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide ${tag.className}`}>
+                    {tag.label}
+                  </span>
+                );
+              })()}
             </div>
             <SOPContent text={selectedDoc.content} dark={dark} />
           </>

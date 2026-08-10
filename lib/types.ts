@@ -252,6 +252,13 @@ export interface DMThread {
   participants: DMThreadParticipant[];
   /** True when the thread has more than two members. */
   isGroup: boolean;
+  /**
+   * public.dm_threads.name — operator-supplied group title.
+   * NULL for unnamed groups and ALWAYS null for 1:1 threads (the RPC discards
+   * a name on a two-person thread). Consumers fall back to comma-separated
+   * participant names.
+   */
+  name: string | null;
   messages: DMMessage[];
   /** Derived per-viewer from dm_participants.last_read_at — not a column. */
   unread: number;

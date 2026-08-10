@@ -82,9 +82,9 @@ export async function fetchThreads(): Promise<DMThread[] | { error: string }> {
     supabase.from('dm_messages').select('*')
       .in('thread_id', threadIds).order('created_at', { ascending: true })
       .returns<DMMessageRow[]>(),
-    supabase.from('dm_threads').select('id, updated_at')
+    supabase.from('dm_threads').select('id, updated_at, name')
       .in('id', threadIds).order('updated_at', { ascending: false })
-      .returns<{ id: string; updated_at: string }[]>(),
+      .returns<{ id: string; updated_at: string; name: string | null }[]>(),
   ]);
 
   // Checked individually, not collapsed into one predicate: TypeScript narrows
@@ -139,6 +139,7 @@ export async function fetchThreads(): Promise<DMThread[] | { error: string }> {
       participants,
       participantIds: participants.map(p => p.userId),
       isGroup: participants.length > 2,
+      name: t.name ?? null,
       messages,
       // Unread = inbound messages newer than this viewer's read marker. Own
       // messages never count. A null marker means nothing has been read yet.
@@ -323,7 +324,9 @@ export async function openOrCreateThread(
     // The caller is included deliberately — create_dm_thread REQUIRES
     // auth.uid() among participant_ids and refuses otherwise.
     const { data, error } = await supabase
-      .rpc('create_dm_thread', { participant_ids: [user.id, targetUserId] });
+      // No thread_name: a 1:1 conversation is identified by its counterpart,
+      // and the RPC discards names on two-person threads anyway.
+      .rpc('create_dm_thread', { participant_ids: [user.id, targetUserId], thread_name: null });
 
     // Scalar uuid return; .returns<>() is for row/array shapes.
     const threadId = typeof data === 'string' ? data : null;
@@ -424,7 +427,9 @@ export async function fetchMessageableProfiles(): Promise<DMProfile[] | { error:
  * be wrong here.
  */
 export async function createGroupThread(
-  userIds: string[]
+  userIds: string[],
+  /** Optional operator-supplied title. Trimmed and length-checked in the RPC. */
+  groupName?: string
 ): Promise<{ threadId: string } | { error: string }> {
   const supabase = getSupabaseServerClient();
 
@@ -456,7 +461,10 @@ export async function createGroupThread(
     // No .returns<>() — create_dm_thread returns a SCALAR uuid, and that
     // helper is for row/array shapes. Narrowed explicitly below instead.
     const { data, error } = await supabase
-      .rpc('create_dm_thread', { participant_ids: members });
+      .rpc('create_dm_thread', {
+        participant_ids: members,
+        thread_name: groupName?.trim() || null,
+      });
 
     const threadId = typeof data === 'string' ? data : null;
 

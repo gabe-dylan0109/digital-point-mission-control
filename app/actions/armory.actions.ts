@@ -48,6 +48,12 @@ export interface ArmoryDocumentRow {
   department: string;
   content: string;
   minimum_tier: number;
+  /**
+   * Who the document is ADDRESSED TO — orthogonal to minimum_tier, which is
+   * the clearance needed to READ it. Added by 20260812140000.
+   * Optional so the type still describes rows fetched before that migration.
+   */
+  audience?: 'global' | 'departmental';
   created_at: string;
   updated_at: string;
 }

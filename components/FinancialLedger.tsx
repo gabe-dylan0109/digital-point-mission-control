@@ -13,7 +13,8 @@ import {
 // resolve to a Server Action proxy rather than the object. See
 // lib/finance.constants.ts.
 import { TRANSACTION_TYPE, isEntryOverdue } from '../lib/finance.constants';
-import { Plus, X, BarChart3, PieChart, Loader2, AlertTriangle } from 'lucide-react';
+import { exportFinancialsToCsv } from '../lib/export';
+import { Plus, X, BarChart3, PieChart, Loader2, AlertTriangle, Download } from 'lucide-react';
 
 interface FinancialLedgerProps {
   dark: boolean;
@@ -163,6 +164,17 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
   // Payable sections exactly, with no layout change.
   const allFinancials: FinancialRow[] = useMemo(() => overview?.financials ?? [], [overview]);
   const projectBudgets = useMemo(() => overview?.projectBudgets ?? [], [overview]);
+
+  /**
+   * Exports what is CURRENTLY on screen — allFinancials, i.e. the rows RLS
+   * actually returned to this operator. Deliberately not a re-fetch: an
+   * export that pulled a wider set than the view would hand a Tier 2 operator
+   * rows the ledger just withheld from them.
+   */
+  const handleExport = useCallback(() => {
+    exportFinancialsToCsv(allFinancials, isEntryOverdue);
+  }, [allFinancials]);
+
 
   /**
    * DP-FIND-53 — single source of truth for "is this entry submittable",
@@ -396,6 +408,24 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
           <h1 className={`text-3xl font-bold tracking-tight ${text}`}>Financial Ledger</h1>
           <p className={`text-sm mt-1 ${sub}`}>Cash flow, receivables, payables, and project burn rate — Tier 1 &amp; Tier 2 visibility.</p>
         </div>
+        <div className="flex shrink-0 items-center gap-2">
+        {/* Export is available to EVERY operator who can see the ledger, not
+            just Tier 1: it exports exactly the rows already on their screen,
+            so it discloses nothing they are not already reading. Gating it
+            behind isFinanceAuthorized would withhold a plain copy of data
+            the viewer already has. */}
+        <button
+          type="button"
+          onClick={handleExport}
+          disabled={allFinancials.length === 0}
+          title={allFinancials.length === 0 ? 'No entries to export' : 'Download the visible ledger as CSV'}
+          className={`flex items-center gap-2 rounded-xl border px-4 py-2.5 text-sm font-semibold transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${
+            dark ? 'border-zinc-700 text-zinc-200 hover:border-zinc-500 hover:text-white' : 'border-zinc-300 text-zinc-700 hover:border-zinc-500 hover:text-black'
+          }`}
+        >
+          <Download size={16} />
+          Export CSV
+        </button>
         {isFinanceAuthorized && (
           <button
             onClick={() => setShowAddModal(true)}
@@ -405,6 +435,7 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
             Add Entry
           </button>
         )}
+        </div>
       </div>
 
       {loadError && (

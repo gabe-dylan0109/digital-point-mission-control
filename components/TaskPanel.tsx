@@ -11,8 +11,16 @@ const TASK_PRIORITIES: TaskPriority[] = ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'];
 // renders identically whether it is opened from a task or from the Vault.
 // armory_documents stores clearance as an INTEGER (minimum_tier), not the
 // 'Tier N' string the deleted mock SOPDocument shape used.
-function tierLabel(minimumTier: number): string {
-  return `Tier ${minimumTier}`;
+/**
+ * Audience tag, mirroring KnowledgeVault. The old "Tier N Clearance" pill
+ * advertised the classification lattice; this says who the document is for.
+ * Clearance is still enforced by RLS, just no longer displayed.
+ */
+function audienceTag(audience: 'global' | 'departmental' | undefined, department: string) {
+  return audience === 'global'
+    ? { label: 'Global', className: 'border-emerald-500/50 bg-emerald-500/10 text-emerald-400' }
+    : { label: `Internal: ${DEPARTMENT_LABELS[toDepartmentSlug(department)] ?? department}`,
+        className: 'border-cyan-500/50 bg-cyan-500/10 text-cyan-400' };
 }
 
 function formatUpdated(iso: string): string {
@@ -1182,7 +1190,7 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
                     Updated: {formatUpdated(previewSop.updated_at)}
                   </span>
                   <span className={`rounded-full border px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide ${dark ? 'border-zinc-800' : 'border-zinc-400'} ${label}`}>
-                    {tierLabel(previewSop.minimum_tier)} Clearance
+                    {audienceTag(previewSop.audience, previewSop.department).label}
                   </span>
                 </div>
                 <SOPContent text={previewSop.content} dark={dark} />

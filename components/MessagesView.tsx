@@ -121,6 +121,8 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
   // ── Group creation state ─────────────────────────────────────────────
   const [showGroupModal, setShowGroupModal] = useState(false);
   const [groupSelection, setGroupSelection] = useState<Set<string>>(new Set());
+  /** Optional title. Only offered — and only sent — for multi-person threads. */
+  const [groupName, setGroupName] = useState('');
   const [isCreatingGroup, setIsCreatingGroup] = useState(false);
   const [groupError, setGroupError] = useState<string | null>(null);
 
@@ -170,7 +172,7 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
   const handleCreateGroup = async () => {
     setGroupError(null);
     setIsCreatingGroup(true);
-    const result = await createGroupThread(Array.from(groupSelection));
+    const result = await createGroupThread(Array.from(groupSelection), groupName);
     setIsCreatingGroup(false);
 
     if ('error' in result) {
@@ -181,6 +183,7 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
     // user's selections for another attempt.
     setShowGroupModal(false);
     setGroupSelection(new Set());
+    setGroupName('');
     await loadThreads();
     setActiveThreadId(result.threadId);
   };
@@ -603,7 +606,15 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
                       <div className="flex-1 min-w-0">
                         <div className="flex justify-between items-baseline mb-0.5">
                           <p className={`font-semibold text-sm truncate ${thread.unread > 0 ? t.textH : t.textStrong}`}>
-                            {partner.name}
+                            {/* A named group shows its name; everything else falls
+                                back to the counterpart (1:1) or the member list. */}
+                            {thread.name
+                              || (thread.isGroup
+                                    ? thread.participantIds
+                                        .filter(id => id !== user.id)
+                                        .map(id => profileById.get(id)?.name ?? 'Unknown')
+                                        .join(', ')
+                                    : partner.name)}
                           </p>
                           <p className={`text-[11px] shrink-0 ml-2 font-mono ${thread.unread > 0 ? `${t.textH} font-medium` : 'text-zinc-500'}`}>
                             {lastTime}
@@ -660,7 +671,13 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
                       )}
                     </div>
                     <div className="min-w-0">
-                      <p className={`font-semibold truncate ${t.textH}`}>{groupTitle || 'Group conversation'}</p>
+                      {/* thread.name first, then the derived comma-separated members, then a
+                          generic label. groupTitle is only a FALLBACK now — an operator
+                          who named the group must see that name, not a member list that
+                          reshuffles as people join or leave. */}
+                      <p className={`font-semibold truncate ${t.textH}`}>
+                        {activeThread.name || groupTitle || 'Group conversation'}
+                      </p>
                       <p className="text-sm text-zinc-500 leading-relaxed">
                         {activeThread.participantIds.length} {activeThread.participantIds.length === 1 ? 'member' : 'members'}
                       </p>
@@ -1093,6 +1110,35 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
             </div>
 
             <div className={`p-6 pt-4 ${dark ? 'bg-zinc-900' : 'bg-white'}`}>
+              {/* Only offered once the thread is genuinely a GROUP. At one
+                  selection it is a 1:1 conversation, the RPC discards any name
+                  on a two-person thread, and showing the field would promise
+                  something the backend deliberately ignores. */}
+              {groupSelection.size > 1 && (
+                <div className="mb-4">
+                  <label
+                    htmlFor="dm-group-name"
+                    className="mb-1.5 block text-[10px] font-bold uppercase tracking-widest text-zinc-500"
+                  >
+                    Group Name (Optional)
+                  </label>
+                  <input
+                    id="dm-group-name"
+                    type="text"
+                    value={groupName}
+                    onChange={e => setGroupName(e.target.value)}
+                    maxLength={80}
+                    placeholder="Q3 Launch Taskforce"
+                    className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none ${
+                      dark ? 'bg-bgInput border-zinc-800 text-white' : 'bg-zinc-50 border-zinc-200 text-zinc-900'
+                    }`}
+                  />
+                  <p className="mt-1 text-[10px] text-zinc-500">
+                    Leave blank to show member names instead.
+                  </p>
+                </div>
+              )}
+
               {groupError && (
                 <p className="text-sm text-rose-400 leading-relaxed mb-3">{groupError}</p>
               )}
