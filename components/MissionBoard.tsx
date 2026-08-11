@@ -572,6 +572,11 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
    * task silently vanishing from the board is worse than one shown without a
    * project header.
    */
+  /** Command Filter — '' means All Projects. Empty string rather than null so
+      it binds straight to <select value>; a null there makes React treat the
+      control as uncontrolled. */
+  const [selectedProjectId, setSelectedProjectId] = useState('');
+
   const swimlanes = useMemo(() => {
     const byProject = new Map<string, Task[]>();
     const unscoped: Task[] = [];
@@ -740,6 +745,25 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
             executiveMetrics). Leaving the control in place but functionally
             inert would have been worse than removing it: a dropdown a user
             can change with zero visible effect reads as broken, not neutral. */}
+          {/* Command Filter. Options come from `projects` (the RLS-scoped
+              fetch), not from the tasks array: a project with zero tasks is
+              still a legitimate thing to select, and deriving the list from
+              tasks would silently drop it. shrink-0 keeps it from collapsing
+              when the header wraps. */}
+          <select
+            value={selectedProjectId}
+            onChange={e => setSelectedProjectId(e.target.value)}
+            aria-label="Filter by project"
+            className={`shrink-0 bg-transparent border-b text-sm outline-none focus:ring-0 cursor-pointer py-1 ${
+              dark ? 'border-zinc-600 text-zinc-300' : 'border-zinc-500 text-zinc-700'
+            }`}
+          >
+            <option value="">All Projects</option>
+            {projects.map(p => (
+              <option key={p.id} value={p.id}>[{p.display_key}] {p.title}</option>
+            ))}
+          </select>
+
           {/* w-64, not flex-1: a growing input was what starved the title of
               breathing room. min-w-0 lets it shrink below 16rem rather than
               forcing an overflow when the row gets tight. */}
@@ -1169,7 +1193,15 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
           </div>
         )}
 
-        {swimlanes.map(({ project, tasks: laneTasks }) => (
+        {swimlanes
+          // Purely presentational: this narrows which lanes RENDER and never
+          // widens them. The RBAC-scoped corpus behind `swimlanes` is
+          // unchanged, so the filter cannot surface a project the operator
+          // could not already see. The Unscoped lane (project === null) hides
+          // whenever a specific project is selected, which is correct — it is
+          // by definition not that project.
+          .filter(({ project }) => !selectedProjectId || project?.id === selectedProjectId)
+          .map(({ project, tasks: laneTasks }) => (
           <section key={project?.id ?? '__unscoped'} className="flex flex-col">
             {/* Lane header — typographic hierarchy only. The rounded-xl border
                 and tinted fill are gone: with lanes separated by gap-10 the box

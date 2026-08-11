@@ -13,6 +13,7 @@ import type { User, Task, TaskStatus, TaskPriority, ArmoryAsset, Department, DMM
  * exhaustive union — do not invent departments beyond this set.
  */
 export const DEPARTMENT_LABELS: Record<Department, string> = {
+  global: 'Global',
   software: 'Software',
   design: 'Design',
   data: 'Data',
@@ -84,7 +85,7 @@ export const DEPARTMENT_LABELS: Record<Department, string> = {
 // re-introduced here — a payout split is a financial commitment and must come
 // from the database, not a constant in the client bundle.
 
-export const DEPARTMENTS = ['Software', 'Design', 'Data', 'Comms & PR', 'Executive Ops', 'COMPANY-WIDE'];
+export const DEPARTMENTS = ['Global', 'Software', 'Design', 'Data', 'Comms & PR', 'Executive Ops'];
 
 // getUserById() deleted alongside USERS — it was a pure lookup into that
 // array, so it returned undefined for every real profile UUID. Its one
