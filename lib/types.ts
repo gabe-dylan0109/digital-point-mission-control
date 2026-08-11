@@ -27,6 +27,7 @@ export interface Subtask {
  * legacy/missing/unknown department values.
  */
 export type Department =
+  | 'global'
   | 'software'
   | 'design'
   | 'data'
