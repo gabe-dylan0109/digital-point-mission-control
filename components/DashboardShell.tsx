@@ -262,7 +262,13 @@ export default function DashboardShell({ currentUser: initialUser, tasks: initia
           (which occupies no normal-flow space of its own); md:pb-0 since
           the desktop sidebar sits in-flow and there's no bottom bar to
           clear at that breakpoint. */}
-      <main className="flex-1 overflow-hidden flex flex-col pb-16 md:pb-0">
+      {/* overflow-y-auto, not overflow-hidden: the Mission Board no longer owns
+          an internal scroll, so the page container has to. Sibling views
+          (FinancialLedger, Armory, ExecutiveVault, TimelineCalendar,
+          DepartmentOps) each still carry their OWN overflow-y-auto and are
+          unaffected — they keep scrolling internally exactly as before, and
+          this only changes who handles the overflow the board now produces. */}
+      <main className="flex-1 overflow-y-auto flex flex-col pb-16 md:pb-0">
         {/* Delete failures are stated, not swallowed. Without this the action's
             error would be caught and discarded, and the task silently staying
             on screen would look like the click simply missed. */}

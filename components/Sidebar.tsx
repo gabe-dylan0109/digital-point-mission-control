@@ -134,13 +134,23 @@ export default function Sidebar({
   return (
     <>
     {/* Desktop: permanent left-side vertical nav, unchanged below md. */}
-    <nav className={`hidden md:flex w-64 border-r md:flex-col p-4 shrink-0 ${t.bg}`}>
-      <div className="flex items-center justify-center gap-2.5 mb-4 px-6">
+    {/* w-[280px] is the specified figure. Note this WIDENS the rail from the
+        previous w-64 (256px) rather than narrowing it — the number in the
+        wireframe was taken as the intent over the word "reduce".
+
+        pt-2 (not p-4) is where the branding tightening actually happens: the
+        dead space above "MISSION CONTROL" was 16px of nav padding plus 16px of
+        logo margin stacked under a h-24 mark. */}
+    <nav className={`hidden md:flex w-[280px] border-r md:flex-col px-4 pb-4 pt-2 shrink-0 ${t.bg}`}>
+      <div className="flex items-center justify-center gap-2.5 mb-1 px-6">
         <Logo dark={dark} size="h-24" />
       </div>
-      <p className={`text-[9px] tracking-[0.2em] uppercase mb-4 px-6 ${t.sub}`}>Mission Control</p>
+      <p className={`text-[9px] tracking-[0.2em] uppercase mb-3 px-6 ${t.sub}`}>Mission Control</p>
 
-      <div className="space-y-0.5 flex-1 -mt-2">
+      {/* -mt-2 removed: it was a negative-margin hack compensating for the
+          very dead space that has now been removed at source. Keeping both
+          would pull the first nav item under the label. */}
+      <div className="space-y-0.5 flex-1">
         {visibleNavItems.map(item => {
           const label = (item.id === 'board' && isTier3) ? 'My Desk' : item.label;
           return (

@@ -15,7 +15,7 @@ import ExecutiveMetricBar from './ExecutiveMetricBar';
 import { createTask, updateTaskStatus, fetchAssignableProfiles, type AssignableProfileRow } from '../app/actions/task.actions';
 import { fetchProjects, createProject, type ProjectRow } from '../app/actions/project.actions';
 import {
-  CircleDashed, Timer, Eye, CheckCircle2, Search, X, LayoutGrid, Boxes, SlidersHorizontal, Plus
+  Search, X, LayoutGrid, Boxes, SlidersHorizontal, Plus
 } from 'lucide-react';
 
 // The legacy TopologyGraph dynamic import lived here. Encoding 01
@@ -86,11 +86,14 @@ function isValidTransition(from: TaskStatus, to: TaskStatus): boolean {
   return Math.abs(a - b) <= 1;
 }
 
-const STATUSES: { key: TaskStatus; label: string; tier3Label?: string; icon: React.ElementType }[] = [
-  { key: 'backlog', label: 'Backlog', icon: CircleDashed },
-  { key: 'in_progress', label: 'In Progress', icon: Timer },
-  { key: 'review', label: 'Review', icon: Eye },
-  { key: 'deployed', label: 'Deployed', tier3Label: 'Completed', icon: CheckCircle2 },
+// `icon` dropped with the boxed column headers that rendered it — the labels
+// are now uppercase tracked text and nothing reads a glyph. Kept as a field it
+// would be dead data that still forces four icon imports.
+const STATUSES: { key: TaskStatus; label: string; tier3Label?: string }[] = [
+  { key: 'backlog', label: 'Backlog' },
+  { key: 'in_progress', label: 'In Progress' },
+  { key: 'review', label: 'Review' },
+  { key: 'deployed', label: 'Deployed', tier3Label: 'Completed' },
 ];
 
 /**
@@ -700,21 +703,47 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
   };
 
   return (
-    <div className={`flex-1 overflow-auto flex flex-col p-3 ${t.bg}`}>
-      {/* Header */}
-      <div className="flex items-center justify-between mb-3 gap-3">
-        <div>
+    /* No overflow-auto here any more — <main> in DashboardShell owns the
+       scroll now, so the board renders at its natural height and the whole
+       page moves as one document. */
+    <div className={`flex-1 flex flex-col p-3 ${t.bg}`}>
+      {/* Header — title claims the left edge; every control is pushed to the
+          far right. flex-wrap is load-bearing rather than defensive: below the
+          md breakpoint the title, a w-64 input and the New Project button
+          cannot share one line, and without it the input would be crushed to
+          a few characters instead of dropping to its own row. */}
+      <div className="flex flex-wrap items-center justify-between mb-3 gap-x-4 gap-y-2">
+        <div className="flex items-baseline gap-4">
           <h1 className={`text-base font-bold ${t.text} tracking-tight`}>
             {tierAsString(currentUser.tier).includes('Tier 3') ? `My Desk | ${currentUser.name.split(' ')[0].toUpperCase()}'S ASSIGNMENTS` : 'Mission Board | GLOBAL OPERATIONS'}
           </h1>
+          {/* Velocity counters moved out of the control cluster and in beside
+              the title: they read on the heading, and leaving them between the
+              search field and the action button was what crowded the right
+              edge in the first place. */}
+          <div className="hidden sm:flex items-center gap-3 text-xs font-semibold">
+            <div className="flex items-center gap-1.5">
+              <span className={t.sub}>ACTIVE:</span>
+              <span className={`font-mono transition-colors duration-150 ${t.text}`}>{velocityCounters.active}</span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <span className={t.sub}>COMPLETED:</span>
+              <span className={`font-mono transition-colors duration-150 ${t.text}`}>{velocityCounters.completed}</span>
+            </div>
+          </div>
         </div>
+
+        <div className="flex flex-1 flex-wrap items-center justify-end gap-x-4 gap-y-2">
         {/* Project-switcher dropdown removed — PROJECTS (lib/data.ts) is a
             mock dimension with no backing column on public.tasks, and the
             board no longer filters by it (see the comment above filtered/
             executiveMetrics). Leaving the control in place but functionally
             inert would have been worse than removing it: a dropdown a user
             can change with zero visible effect reads as broken, not neutral. */}
-        <div className="relative flex-1 max-w-xs">
+          {/* w-64, not flex-1: a growing input was what starved the title of
+              breathing room. min-w-0 lets it shrink below 16rem rather than
+              forcing an overflow when the row gets tight. */}
+          <div className="relative w-64 min-w-0">
           <Search size={16} className={`absolute left-3 top-1/2 -translate-y-1/2 ${t.sub}`} />
           <input
             ref={searchInputRef}
@@ -756,17 +785,23 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
               ))}
             </div>
           )}
-        </div>
-        {/* Velocity Counters */}
-        <div className="flex items-center gap-3 text-xs font-semibold">
-          <div className="flex items-center gap-1.5">
-            <span className={t.sub}>ACTIVE:</span>
-            <span className={`font-mono transition-colors duration-150 ${t.text}`}>{velocityCounters.active}</span>
           </div>
-          <div className="flex items-center gap-1.5">
-            <span className={t.sub}>COMPLETED:</span>
-            <span className={`font-mono transition-colors duration-150 ${t.text}`}>{velocityCounters.completed}</span>
-          </div>
+
+          {/* TIER 1 ONLY — project authorisation is a command decision. Moved
+              up from the filter bar so the header carries the primary action
+              instead of burying it among the filter chips. Gating the
+              affordance here is UX; createProject and projects_insert_tier1
+              are the actual boundaries and neither changed. */}
+          {exec && (
+            <button
+              type="button"
+              onClick={() => setShowNewProject(true)}
+              className="flex shrink-0 items-center gap-1.5 rounded-full bg-gradient-to-r from-cyan-500 to-blue-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-md shadow-blue-900/20 transition-opacity hover:opacity-90"
+            >
+              <Plus size={13} />
+              New Project
+            </button>
+          )}
         </div>
       </div>
 
@@ -1000,20 +1035,6 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
           >
             <Boxes size={14} />
           </button>
-
-          {/* TIER 1 ONLY — project authorisation is a command decision.
-              Gating the affordance here is UX; createProject and
-              projects_insert_tier1 are the actual boundaries. */}
-          {exec && (
-            <button
-              type="button"
-              onClick={() => setShowNewProject(true)}
-              className="ml-2 flex items-center gap-1.5 rounded-full bg-gradient-to-r from-cyan-500 to-blue-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-md shadow-blue-900/20 transition-opacity hover:opacity-90"
-            >
-              <Plus size={13} />
-              New Project
-            </button>
-          )}
         </div>
       </div>
 
@@ -1127,7 +1148,11 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
           />
         </div>
       ) : (
-      <div className="flex flex-1 min-h-0 flex-col gap-6 overflow-y-auto pb-3">
+      /* Zero-container-lock: no flex-1, no min-h-0, no overflow-y-auto. The
+         stack renders every lane at full natural height and <main> scrolls.
+         gap-10 replaces the old border-drawn separation — with the lane boxes
+         gone, whitespace is what divides one project from the next. */
+      <div className="flex flex-col gap-10 pb-3">
         {/* ── PROJECT SWIMLANES ──────────────────────────────────────────
             Vertically stacked lanes, each wrapping its OWN horizontal strip
             of status columns. The board was previously one flat strip;
@@ -1145,31 +1170,37 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
         )}
 
         {swimlanes.map(({ project, tasks: laneTasks }) => (
-          <section key={project?.id ?? '__unscoped'} className="flex flex-col min-h-0">
-            {/* Lane header — project identity and state at a glance. */}
-            <div className={`mb-3 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border px-4 py-2.5 ${
-              dark ? 'border-zinc-800 bg-zinc-900/40' : 'border-zinc-300 bg-zinc-100/70'
-            }`}>
+          <section key={project?.id ?? '__unscoped'} className="flex flex-col">
+            {/* Lane header — typographic hierarchy only. The rounded-xl border
+                and tinted fill are gone: with lanes separated by gap-10 the box
+                was drawing a boundary whitespace already communicated. Scale
+                and weight now carry the hierarchy (text-lg semibold title vs
+                text-[11px] muted metadata). */}
+            <div className="mb-4 flex flex-wrap items-baseline gap-x-3 gap-y-1">
               {project ? (
                 <>
                   <span className="font-mono text-[11px] text-cyan-400">{project.display_key}</span>
-                  <h2 className={`text-sm font-bold tracking-tight ${dark ? 'text-white' : 'text-zinc-900'}`}>
+                  <h2 className={`text-lg font-semibold tracking-tight ${dark ? 'text-white' : 'text-zinc-900'}`}>
                     {project.title}
                   </h2>
                   <span className={`text-[11px] ${t.sub}`}>{project.department}</span>
-                  <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${
+                  {/* Status reduced from a filled pill to coloured text. The
+                      colour still carries the signal; the chip around it was
+                      the structural noise. ARCHIVED/COMPLETE stay muted so
+                      only live states draw the eye. */}
+                  <span className={`text-[10px] font-semibold uppercase tracking-wider ${
                     project.status === 'ACTIVE'
-                      ? 'bg-emerald-500/15 text-emerald-400'
+                      ? 'text-emerald-500'
                       : project.status === 'ON_HOLD'
-                        ? 'bg-amber-500/15 text-amber-400'
-                        : `${dark ? 'bg-zinc-800' : 'bg-zinc-300'} ${t.sub}`
+                        ? 'text-amber-500'
+                        : t.sub
                   }`}>
                     {project.status.replace('_', ' ')}
                   </span>
                   {project.due_date && (
                     <span className={`text-[11px] ${t.sub}`}>Due {fmtDate(project.due_date)}</span>
                   )}
-                  <span className={`ml-auto font-mono text-[11px] ${t.sub}`}>
+                  <span className={`ml-auto text-[11px] ${t.sub}`}>
                     {laneTasks.length} {laneTasks.length === 1 ? 'task' : 'tasks'}
                   </span>
                 </>
@@ -1178,14 +1209,25 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
                   {/* Tasks whose project is unreadable (RLS) or archived.
                       Shown rather than dropped — a task disappearing from the
                       board is worse than one lacking a header. */}
-                  <h2 className={`text-sm font-bold ${dark ? 'text-zinc-300' : 'text-zinc-700'}`}>Unscoped</h2>
+                  <h2 className={`text-lg font-semibold tracking-tight ${dark ? 'text-zinc-300' : 'text-zinc-700'}`}>Unscoped</h2>
                   <span className={`text-[11px] ${t.sub}`}>Project not visible to you</span>
-                  <span className={`ml-auto font-mono text-[11px] ${t.sub}`}>{laneTasks.length}</span>
+                  <span className={`ml-auto text-[11px] ${t.sub}`}>
+                    {laneTasks.length} {laneTasks.length === 1 ? 'task' : 'tasks'}
+                  </span>
                 </>
               )}
             </div>
 
-          <div className="flex gap-3 overflow-x-auto pb-2 snap-x snap-mandatory scroll-smooth md:snap-none">
+          {/* overflow-x-auto is RETAINED: this is the horizontal mobile snap
+              strip, not a vertical lock, and removing it would break the
+              swipe-between-columns gesture below md. Only the VERTICAL
+              constraints were the target.
+
+              Default align-items:stretch is also retained on purpose — it
+              makes every column in a lane share the tallest column's height,
+              so an empty column is still a full-height drop target rather
+              than a thin sliver (guardrail 1). */}
+          <div className="flex gap-6 overflow-x-auto pb-2 snap-x snap-mandatory scroll-smooth md:snap-none">
         {STATUSES.map(col => {
           const columnTasks = laneTasks.filter(tk => tk.status === col.key);
           return (
@@ -1194,13 +1236,15 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
               onDragOver={e => { e.preventDefault(); setDragOverCol(col.key); }}
               onDragLeave={() => setDragOverCol(prev => (prev === col.key ? null : prev))}
               onDrop={e => { e.preventDefault(); handleDropOnColumn(col.key); }}
-              // DP-FIND-61 — `min-h-0` is the load-bearing class here. A flex
-              // child's default `min-height: auto` refuses to shrink below its
-              // content, so the column grew to fit every card and pushed the
-              // overflow past the viewport instead of scrolling. min-h-0 lets
-              // it shrink to the available height so the inner list can own
-              // the scroll.
-              className={`w-[85vw] shrink-0 snap-center md:w-auto md:shrink md:flex-1 md:min-w-[220px] md:snap-align-none flex flex-col min-h-0 rounded-xl transition-colors duration-150 ${
+              // DP-FIND-61's `min-h-0` is REMOVED, not lost: it existed only to
+              // let this column shrink so its inner list could own a scroll.
+              // There is no inner scroll any more — the column renders every
+              // card at natural height and the page scrolls — so min-h-0 would
+              // now do the opposite of what it was added for.
+              //
+              // No rounded-xl/border box either: the drag tint below is the
+              // only case where this element paints anything at all.
+              className={`w-[85vw] shrink-0 snap-center md:w-auto md:shrink md:flex-1 md:min-w-[220px] md:snap-align-none flex flex-col rounded-lg transition-colors duration-150 ${
                 // Only tint a column the current drag may legally enter. An
                 // illegal target gets no affordance at all, so the rule is
                 // visible during the drag rather than only on release.
@@ -1211,10 +1255,13 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
                     : ''
               }`}
             >
-              <header className="flex items-center justify-between mb-2 px-1">
-                <div className="flex items-center gap-2">
-                  <col.icon size={14} className={t.sub} />
-                  <h3 className={`text-sm font-semibold ${dark ? 'text-zinc-300' : 'text-zinc-700'}`}>
+              {/* Column header — a text label, not a container. The icon is
+                  dropped: uppercase + tracking-wider already reads as a
+                  section marker, and the glyph was decoration competing with
+                  the project title directly above it. */}
+              <header className="flex items-center justify-between mb-3 px-1">
+                <div className="flex items-baseline gap-2">
+                  <h3 className={`text-xs font-semibold uppercase tracking-wider ${dark ? 'text-zinc-400' : 'text-zinc-600'}`}>
                     {tierAsString(currentUser.tier).includes('Tier 3') && col.tier3Label ? col.tier3Label : col.label}
                   </h3>
                   <span className={`font-mono text-[11px] ${t.sub}`}>{columnTasks.length}</span>
@@ -1228,13 +1275,18 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
                   </button>
                 )}
               </header>
-              {/* DP-FIND-61 — the column body owns the scroll.
-                  flex-1 + min-h-0 + overflow-y-auto is the standard trio: without
-                  min-h-0 the flex child cannot shrink and overflow-y-auto never
-                  engages. min-h keeps an empty column a real drop target rather
-                  than a 0px sliver, and pr-1 stops the scrollbar overlapping
-                  card content. */}
-              <div className="flex-1 min-h-0 overflow-y-auto pr-1">
+              {/* The column body no longer owns a scroll — this is the change
+                  that unlocks the page. overflow-y-auto and min-h-0 are both
+                  gone; every card renders and <main> handles the overflow.
+                  pr-1 went with the scrollbar it was clearing.
+
+                  flex-1 STAYS, and is load-bearing for drag-and-drop: it makes
+                  this element fill the stretched column height, so the drop
+                  zone's bounding box covers the whole lane rather than
+                  stopping at the last card (guardrail 1). The drop handler is
+                  on the parent <section>, so the box is measured from natural
+                  DOM height either way. */}
+              <div className="flex-1">
                 {columnTasks.length === 0 ? (
                   <div
                     className={`grid min-h-[7rem] place-items-center rounded-xl border border-dashed px-3 py-6 text-center transition-colors duration-150 ${
