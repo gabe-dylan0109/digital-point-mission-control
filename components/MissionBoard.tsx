@@ -1190,6 +1190,14 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
         {swimlanes.length === 0 && (
           <div className={`rounded-xl border border-dashed py-12 text-center ${dark ? 'border-zinc-800' : 'border-zinc-300'}`}>
             <p className={`text-sm font-medium ${t.sub}`}>No tasks match the current filters.</p>
+
+            <button
+              onClick={() => setShowNewTask(true)}
+              className={`text-xs font-medium ${t.sub} hover:text-white transition-colors duration-150`}
+            >
+              + New Task
+            </button>
+
           </div>
         )}
 
