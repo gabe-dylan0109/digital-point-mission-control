@@ -39,12 +39,31 @@ export async function middleware(req: NextRequest) {
   // server — the correct check to gate access on at the edge.
   const { data: { user } } = await supabase.auth.getUser();
 
-  if (!user && !req.nextUrl.pathname.startsWith('/login')) {
+  // /update-password must be reachable WITHOUT a server-visible session.
+  //
+  // This is the fix for the invite redirect loop, and it is the half that
+  // cannot live in the page component: an invite arrives as
+  // `/update-password#access_token=…`, the hash is never sent to the server,
+  // so `getUser()` above legitimately returns null. Without this exemption the
+  // request is redirected to /login and the browser discards the fragment on
+  // the way — the token is destroyed before any client code can read it, which
+  // is what surfaced as "invalid credentials".
+  //
+  // This does NOT weaken the gate. The page can do nothing without a valid
+  // token: supabase.auth.updateUser() is rejected outright when the client has
+  // no session, so an operator who simply navigates here gets the expired-link
+  // state, not a password reset for someone else's account.
+  const isCredentialSetup = req.nextUrl.pathname.startsWith('/update-password');
+
+  if (!user && !isCredentialSetup && !req.nextUrl.pathname.startsWith('/login')) {
     const redirectUrl = req.nextUrl.clone();
     redirectUrl.pathname = '/login';
     return NextResponse.redirect(redirectUrl);
   }
 
+  // Note the ordering: a recovery link that DOES establish a server-side
+  // session still needs to reach this page, so /update-password is excluded
+  // from the signed-in bounce as well. Only /login redirects away.
   if (user && req.nextUrl.pathname.startsWith('/login')) {
     const redirectUrl = req.nextUrl.clone();
     redirectUrl.pathname = '/';

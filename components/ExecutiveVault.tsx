@@ -361,22 +361,29 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
     try {
       const result = await provisionOperator(provisionEmail.trim(), provisionDepartment, provisionTier, provisionName.trim());
       if ('error' in result) {
-        setProvisionError(
-          typeof result.error === 'string'
-            ? result.error
-            : (result.error as { message?: string; error_description?: string; msg?: string })?.message || JSON.stringify(result.error)
-        );
-        } else {
+        // provisionOperator returns `{ error: string }` — a narrowed union, not
+        // an opaque payload. The old `typeof === 'string'` branch plus an
+        // `as { message?: … }` cast on the else side was dead weight: the
+        // assertion described a shape the type system already ruled out, and
+        // the branch it guarded was unreachable. Reading the field directly is
+        // both correct and the thing strict TypeScript can actually verify.
+        setProvisionError(result.error);
+      } else {
         setProvisionSuccess(true);
         setProvisionEmail('');
         setProvisionName('');
         setProvisionDepartment(PROVISION_DEPARTMENTS[0]);
         setProvisionTier(3);
       }
-    } catch (err) {
+    } catch (err: unknown) {
       // DP-FIND-63 — masked. Provisioning touches auth.admin, whose errors
-      // can disclose account existence; that must not reach the UI.
-      console.error('[ExecutiveVault] provisionOperator threw:', err);
+      // can disclose account existence; that must not reach the UI. `err` is
+      // logged narrowed but deliberately NOT surfaced: this is the one place
+      // where showing the real message would be the vulnerability.
+      console.error(
+        '[ExecutiveVault] provisionOperator threw:',
+        err instanceof Error ? err.message : String(err)
+      );
       setProvisionError('The operator could not be provisioned. Please try again.');
     }
     setIsProvisioning(false);
