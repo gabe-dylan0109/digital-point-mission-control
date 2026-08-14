@@ -764,5 +764,17 @@ export function canEditTaskFields(
   const parsed = Number(tierAsString(currentUser.tier).replace(/[^0-9]/g, ''));
   if (!Number.isFinite(parsed) || parsed === 0) return false;
 
+  // TIER 1 ABSOLUTE AUTHORITY — checked BEFORE the comparison below, because
+  // the comparison is what locks them out.
+  //
+  // Tier 1 operators are co-equals at tier 1, so `parsed < creatorTier`
+  // evaluates `1 < 1` -> false for any task created by a peer executive. The
+  // strict `<` is correct for every other pair (a Tier 2 must not edit another
+  // Tier 2's task), which is why this is an explicit override rather than a
+  // relaxation of the operator to `<=` — `2 <= 2` would hand every department
+  // head edit rights over their peers' work, which is the opposite of intent.
+  const isTierOne = parsed === 1;
+  if (isTierOne) return true;
+
   return parsed < creatorTier;
 }

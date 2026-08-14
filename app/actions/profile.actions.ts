@@ -152,6 +152,12 @@ export interface DirectoryRow {
   department: string | null;
   tier: number;
   avatar_url: string | null;
+  /**
+   * Denormalised from auth.users by the 20260815120000 migration. Still
+   * nullable: auth.users.email is itself nullable (phone-only / some OAuth
+   * identities), so a row can legitimately have none and the UI renders '—'.
+   */
+  email: string | null;
 }
 
 /**
@@ -168,10 +174,17 @@ export interface DirectoryRow {
  * their own department. The directory therefore cannot show more than the
  * viewer is already entitled to see.
  *
- * NOTE ON EMAIL: public.profiles has NO email column — addresses live in
- * auth.users, reachable only with service-role privileges. Rather than widen
- * this to an admin client to populate one field, the row omits it and the UI
- * renders an em-dash. Showing nothing is correct; inventing an address is not.
+ * NOTE ON EMAIL: public.profiles now carries a denormalised `email`,
+ * backfilled from auth.users by migration 20260815120000 and kept current by
+ * an AFTER UPDATE trigger on auth.users. This is what lets the directory show
+ * addresses WITHOUT widening this action to a service-role client — auth.users
+ * stays unreachable from the caller's session, exactly as before. A row whose
+ * auth identity has no address still resolves to null, and the UI renders an
+ * em-dash rather than inventing one.
+ *
+ * ⚠ Requires that migration. The column is selected from directory_profiles
+ * (the view), which the migration rebuilds — without it this select fails with
+ * PGRST204 and the whole directory goes dark.
  */
 export async function fetchDirectory(): Promise<DirectoryRow[] | { error: string }> {
   const supabase = getSupabaseServerClient();
@@ -186,7 +199,7 @@ export async function fetchDirectory(): Promise<DirectoryRow[] | { error: string
     // own-row only, so querying it here would return a single row (yourself).
     // directory_profiles is the sanctioned global surface.
     .from('directory_profiles')
-    .select('id, full_name, department, tier, avatar_url')
+    .select('id, full_name, department, tier, avatar_url, email')
     .order('tier', { ascending: true })
     .order('full_name', { ascending: true })
     .returns<DirectoryRow[]>();

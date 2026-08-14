@@ -635,8 +635,19 @@ export default function ProfileModal({ user, dark, onClose, onUpdate }: ProfileM
                       <label className={`block text-[10px] font-bold tracking-wider uppercase mb-1.5 ${label}`}>
                         System Email
                       </label>
-                      <div className={`text-sm border-b pb-2 break-all ${dark ? 'text-white border-zinc-700' : 'text-zinc-900 border-zinc-200'}`}>
-                        {'—'}
+                      {/* Was hardcoded '—' while public.profiles had no email
+                          column. Now live. The fallback is retained rather than
+                          removed: auth.users.email is nullable, so an operator
+                          with a phone-only or OAuth identity genuinely has no
+                          address, and an em-dash states that honestly.
+                          break-all (DP-FIND-92) — a long address must wrap, not
+                          truncate, since a partial email is worse than none. */}
+                      <div className={`text-sm border-b pb-2 break-all ${
+                        directoryUser.email
+                          ? (dark ? 'text-white border-zinc-700' : 'text-zinc-900 border-zinc-200')
+                          : (dark ? 'text-zinc-500 border-zinc-700' : 'text-zinc-500 border-zinc-200')
+                      }`}>
+                        {directoryUser.email ?? '—'}
                       </div>
                     </div>
                   </div>
