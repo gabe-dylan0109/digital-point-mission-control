@@ -2,6 +2,7 @@
 
 import React from 'react';
 import type { AuditLogEntry } from '../lib/data';
+import type { NotificationRow } from '../app/actions/notification.actions';
 import { X, Check } from 'lucide-react';
 
 interface NotificationsPanelProps {
@@ -13,6 +14,9 @@ interface NotificationsPanelProps {
   onOpenTask: (taskId: string, initialTab?: 'details' | 'files' | 'comments') => void;
   dark: boolean;
   onClose: () => void;
+  /** Persisted, per-recipient rows from public.notifications (Realtime-fed). */
+  live: NotificationRow[];
+  onMarkLiveRead: (id: string) => void;
 }
 
 export default function NotificationsPanel({
@@ -23,6 +27,8 @@ export default function NotificationsPanel({
   onOpenTask,
   dark,
   onClose,
+  live,
+  onMarkLiveRead,
 }: NotificationsPanelProps) {
   const panelBg = dark ? 'bg-zinc-950 border-zinc-800 text-zinc-300' : 'bg-white border-zinc-200 text-zinc-800';
   const itemHover = dark ? 'hover:bg-zinc-900/50' : 'hover:bg-zinc-50';
@@ -39,11 +45,11 @@ export default function NotificationsPanel({
         <div>
           <h3 className="text-xs font-bold uppercase tracking-wider">Notifications</h3>
           <p className="text-[10px] text-zinc-500 mt-0.5">
-            {notifications.filter(n => !readIds.includes(n.id)).length} unread
+            {notifications.filter(n => !readIds.includes(n.id)).length + live.filter(n => !n.read_at).length} unread
           </p>
         </div>
         <div className="flex items-center gap-2">
-          {notifications.some(n => !readIds.includes(n.id)) && (
+          {(notifications.some(n => !readIds.includes(n.id)) || live.some(n => !n.read_at)) && (
             <button
               onClick={onMarkAllAsRead}
               className="text-[10px] font-bold text-cyan-400 hover:text-cyan-300 transition-colors uppercase"
@@ -59,7 +65,48 @@ export default function NotificationsPanel({
       </div>
 
       <div className="flex-1 overflow-y-auto space-y-2 pr-1">
-        {sorted.length === 0 ? (
+        {/* ── LIVE (public.notifications) ────────────────────────────────
+            Rendered above the derived audit feed because these are addressed
+            TO this operator specifically, whereas the entries below are
+            activity they can see. A deep-linked assignment matters more than
+            a status change on someone else's task. */}
+        {live.map(item => {
+          // A url is stored as '/?taskId=DP-002'. Rather than navigating —
+          // which would reload the SPA and lose all client view state — the
+          // display key is extracted and handed to the existing in-app
+          // drawer opener. The URL form is retained in the database so the
+          // link stays meaningful outside this component (email, future
+          // routing) without this component having to navigate to use it.
+          const taskId = item.url ? new URLSearchParams(item.url.split('?')[1] ?? '').get('taskId') : null;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => {
+                if (!item.read_at) onMarkLiveRead(item.id);
+                if (taskId) onOpenTask(taskId, item.kind === 'task_comment' ? 'comments' : 'details');
+              }}
+              className={`w-full text-left rounded-xl border p-2.5 transition-colors ${itemHover} ${
+                item.read_at
+                  ? (dark ? 'border-zinc-800' : 'border-zinc-200')
+                  : unreadBg
+              }`}
+            >
+              <div className="flex items-start justify-between gap-2">
+                <p className="text-[11px] font-semibold leading-snug">{item.title}</p>
+                {!item.read_at && <span className="mt-1 h-1.5 w-1.5 shrink-0 rounded-full bg-cyan-400" />}
+              </div>
+              {item.body && (
+                <p className="mt-0.5 text-[10px] text-zinc-500 line-clamp-2">{item.body}</p>
+              )}
+              {taskId && (
+                <span className="mt-1 inline-block font-mono text-[9px] text-cyan-400">{taskId}</span>
+              )}
+            </button>
+          );
+        })}
+
+        {sorted.length === 0 && live.length === 0 ? (
           <p className="text-xs text-zinc-500 text-center py-6">No notifications found.</p>
         ) : (
           sorted.map(item => {

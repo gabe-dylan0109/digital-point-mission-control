@@ -6,6 +6,7 @@ import { tierAsString, ghs } from '../lib/data';
 import {
   fetchFinancialOverview,
   createFinancialEntry,
+  updateFinancialStatus,
   type FinancialOverview,
   type FinancialRow,
 } from '../app/actions/finance.actions';
@@ -15,7 +16,7 @@ import {
 import { TRANSACTION_TYPE, isEntryOverdue } from '../lib/finance.constants';
 import { exportFinancialsToCsv } from '../lib/export';
 import { fetchProjects, type ProjectRow } from '../app/actions/project.actions';
-import { Plus, X, BarChart3, PieChart, Loader2, AlertTriangle, Download } from 'lucide-react';
+import { Plus, X, BarChart3, PieChart, Loader2, AlertTriangle, Download, Search } from 'lucide-react';
 
 interface FinancialLedgerProps {
   dark: boolean;
@@ -203,14 +204,70 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
       : Boolean(expenseForm.item.trim() && expenseForm.vendor.trim());
   }, [entryType, invoiceForm, expenseForm]);
 
+  const [search, setSearch] = useState('');
+  /** Row currently being mutated, so only its own control shows a spinner. */
+  const [statusBusyId, setStatusBusyId] = useState<string | null>(null);
+  const [statusError, setStatusError] = useState<string | null>(null);
+
+  /**
+   * Case-insensitive match across id, title/entity, category and amount.
+   *
+   * Amount is matched against the RAW numeric string, not the formatted
+   * 'GH₵1,200.00': an operator typing "1200" would otherwise match nothing,
+   * because the rendered form contains a comma they did not type. Both forms
+   * are tested so either input works.
+   */
+  const matchesSearch = useCallback((row: FinancialRow): boolean => {
+    const q = search.trim().toLowerCase();
+    if (!q) return true;
+
+    const amount = Number(row.amount);
+    const haystack = [
+      row.id,
+      row.entity_name,
+      row.category ?? '',
+      String(row.amount),
+      Number.isFinite(amount) ? amount.toFixed(2) : '',
+      row.status,
+    ];
+    return haystack.some(field => field.toLowerCase().includes(q));
+  }, [search]);
+
+  // Search narrows the two TABLES only — deliberately not the KPI totals or
+  // the export. A "Total Paid" figure that silently changed as someone typed
+  // in a search box would be actively misleading, and the export already
+  // documents that it emits what RLS returned, not what is filtered on screen.
   const invoices = useMemo(
-    () => allFinancials.filter(f => f.transaction_type === TRANSACTION_TYPE.receivable),
-    [allFinancials]
+    () => allFinancials.filter(f => f.transaction_type === TRANSACTION_TYPE.receivable && matchesSearch(f)),
+    [allFinancials, matchesSearch]
   );
   const expenses = useMemo(
-    () => allFinancials.filter(f => f.transaction_type === TRANSACTION_TYPE.payable),
-    [allFinancials]
+    () => allFinancials.filter(f => f.transaction_type === TRANSACTION_TYPE.payable && matchesSearch(f)),
+    [allFinancials, matchesSearch]
   );
+
+  /**
+   * Flips an entry between Pending and Paid.
+   *
+   * No optimistic update: this is financial state, and briefly showing an
+   * amount as Paid when the server refused is a worse failure here than a
+   * moment's latency. The overview is reloaded from the server on success.
+   */
+  const handleToggleStatus = useCallback(async (row: FinancialRow) => {
+    setStatusError(null);
+    setStatusBusyId(row.id);
+    const next = row.status === 'Paid' ? 'Pending' : 'Paid';
+    try {
+      const result = await updateFinancialStatus(row.id, next);
+      if ('error' in result) setStatusError(result.error);
+      else await loadOverview();
+    } catch (err: unknown) {
+      console.error('[FinancialLedger] updateFinancialStatus threw:', err instanceof Error ? err.message : String(err));
+      setStatusError('The status could not be updated.');
+    } finally {
+      setStatusBusyId(null);
+    }
+  }, [loadOverview]);
 
   // "Cash flow" = money that has actually moved, not what's merely
   // invoiced/billed — Pending and Overdue invoices are receivables, not yet
@@ -579,12 +636,60 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
             )}
           </div>
 
+          {/* ── Ledger search ──────────────────────────────────────────
+              Frosted panel with a cyan focus ring; appearance-none strips the
+              OS search-field chrome (the WebKit clear button and inset shadow)
+              that would otherwise override the border styling entirely. */}
+          <div className="mb-5 flex flex-wrap items-center gap-3">
+            <div className="relative w-full max-w-sm min-w-0">
+              <Search size={15} className={`absolute left-3.5 top-1/2 -translate-y-1/2 ${sub}`} />
+              <input
+                type="text"
+                value={search}
+                onChange={e => setSearch(e.target.value)}
+                onKeyDown={e => { if (e.key === 'Escape') setSearch(''); }}
+                placeholder="Search entity, category, ID or amount…"
+                className={`w-full appearance-none rounded-2xl border py-2.5 pl-10 pr-9 text-sm outline-none backdrop-blur-xl transition-colors ${
+                  dark
+                    ? 'border-white/10 bg-white/5 text-white placeholder-zinc-500 focus:border-cyan-400/60 focus:bg-white/10'
+                    : 'border-zinc-300 bg-white/70 text-zinc-900 placeholder-zinc-400 focus:border-cyan-500/60 focus:bg-white'
+                }`}
+              />
+              {search && (
+                <button
+                  type="button"
+                  onClick={() => setSearch('')}
+                  aria-label="Clear search"
+                  className={`absolute right-3 top-1/2 -translate-y-1/2 transition-colors ${sub} hover:text-cyan-400`}
+                >
+                  <X size={14} />
+                </button>
+              )}
+            </div>
+            {search && (
+              <span className={`text-xs ${sub}`}>
+                {invoices.length + expenses.length} of {allFinancials.length} entries
+              </span>
+            )}
+          </div>
+
+          {/* Status-write failures are stated, not swallowed — a silently
+              unchanged pill reads as a missed click. */}
+          {statusError && (
+            <div className="mb-4 flex items-start gap-2.5 rounded-2xl border border-rose-500/30 bg-rose-500/10 px-4 py-3">
+              <AlertTriangle size={15} className="mt-0.5 shrink-0 text-rose-400" />
+              <p className="text-xs font-medium text-rose-300">{statusError}</p>
+            </div>
+          )}
+
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
             {/* ── Accounts Receivable ──────────────────────────────────── */}
             <div className={`rounded-2xl border p-6 ${card}`}>
               <h2 className={`text-lg font-bold mb-4 ${text}`}>Accounts Receivable</h2>
               {invoices.length === 0 ? (
-                <p className={`text-sm text-center py-8 ${sub}`}>No invoices yet.</p>
+                <p className={`text-sm text-center py-8 ${sub}`}>
+                  {search ? 'No invoices match this search.' : 'No invoices yet.'}
+                </p>
               ) : (
                 <div className="space-y-1">
                   <div className={`grid grid-cols-[2fr_1fr_1fr] gap-3 pb-2 text-[10px] font-bold uppercase tracking-widest border-b ${rowBorder} ${headText}`}>
@@ -598,7 +703,28 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
                       </div>
                       <span className={`text-sm font-bold text-right ${text}`}>{ghs(Number(inv.amount))}</span>
                       <div className="flex justify-end">
-                        <StatusPill status={isEntryOverdue(inv.status, inv.payment_due_date) ? 'Overdue' : inv.status} />
+                        {/* Tier 1 only. Non-executives keep the read-only pill —
+                            isFinanceAuthorized gates the affordance, while
+                            updateFinancialStatus and RLS are the real boundary.
+                            The DERIVED 'Overdue' label is still shown, but the
+                            toggle writes the STORABLE status underneath it, so
+                            clicking an overdue entry marks it Paid rather than
+                            trying to persist a computed state. */}
+                        {isFinanceAuthorized ? (
+                          <button
+                            type="button"
+                            onClick={() => handleToggleStatus(inv)}
+                            disabled={statusBusyId === inv.id}
+                            title={inv.status === 'Paid' ? 'Mark as Pending' : 'Mark as Paid'}
+                            className="rounded-full transition-opacity hover:opacity-75 disabled:opacity-40 focus:outline-none focus:ring-2 focus:ring-cyan-400/60"
+                          >
+                            {statusBusyId === inv.id
+                              ? <Loader2 size={14} className="animate-spin text-cyan-400" />
+                              : <StatusPill status={isEntryOverdue(inv.status, inv.payment_due_date) ? 'Overdue' : inv.status} />}
+                          </button>
+                        ) : (
+                          <StatusPill status={isEntryOverdue(inv.status, inv.payment_due_date) ? 'Overdue' : inv.status} />
+                        )}
                       </div>
                     </div>
                   ))}
@@ -610,7 +736,9 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
             <div className={`rounded-2xl border p-6 ${card}`}>
               <h2 className={`text-lg font-bold mb-4 ${text}`}>Accounts Payable</h2>
               {expenses.length === 0 ? (
-                <p className={`text-sm text-center py-8 ${sub}`}>No expenses yet.</p>
+                <p className={`text-sm text-center py-8 ${sub}`}>
+                  {search ? 'No expenses match this search.' : 'No expenses yet.'}
+                </p>
               ) : (
                 <div className="space-y-1">
                   <div className={`grid grid-cols-[2fr_1fr_1fr] gap-3 pb-2 text-[10px] font-bold uppercase tracking-widest border-b ${rowBorder} ${headText}`}>
@@ -624,7 +752,28 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
                       </div>
                       <span className={`text-sm font-bold text-right ${text}`}>{ghs(Number(exp.amount))}</span>
                       <div className="flex justify-end">
-                        <StatusPill status={isEntryOverdue(exp.status, exp.payment_due_date) ? 'Overdue' : exp.status} />
+                        {/* Tier 1 only. Non-executives keep the read-only pill —
+                            isFinanceAuthorized gates the affordance, while
+                            updateFinancialStatus and RLS are the real boundary.
+                            The DERIVED 'Overdue' label is still shown, but the
+                            toggle writes the STORABLE status underneath it, so
+                            clicking an overdue entry marks it Paid rather than
+                            trying to persist a computed state. */}
+                        {isFinanceAuthorized ? (
+                          <button
+                            type="button"
+                            onClick={() => handleToggleStatus(exp)}
+                            disabled={statusBusyId === exp.id}
+                            title={exp.status === 'Paid' ? 'Mark as Pending' : 'Mark as Paid'}
+                            className="rounded-full transition-opacity hover:opacity-75 disabled:opacity-40 focus:outline-none focus:ring-2 focus:ring-cyan-400/60"
+                          >
+                            {statusBusyId === exp.id
+                              ? <Loader2 size={14} className="animate-spin text-cyan-400" />
+                              : <StatusPill status={isEntryOverdue(exp.status, exp.payment_due_date) ? 'Overdue' : exp.status} />}
+                          </button>
+                        ) : (
+                          <StatusPill status={isEntryOverdue(exp.status, exp.payment_due_date) ? 'Overdue' : exp.status} />
+                        )}
                       </div>
                     </div>
                   ))}

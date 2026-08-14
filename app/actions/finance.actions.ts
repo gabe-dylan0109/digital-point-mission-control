@@ -128,6 +128,10 @@ const VALID_DEPARTMENT_SLUGS = ['software', 'design', 'data', 'comms', 'executiv
  * policy produces the worst failure mode: the UI accepts the action, then
  * the write silently returns zero affected rows.
  */
+// Guards the id before it reaches PostgREST: a non-uuid otherwise surfaces as
+// an opaque 22P02 driver error rather than an actionable message.
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 async function assertFinanceAuthorized(
   supabase: ReturnType<typeof getSupabaseServerClient>,
   userId: string
@@ -174,6 +178,62 @@ export async function fetchFinancialOverview(): Promise<FinancialOverview | { er
     financials: financialsResult.data,
     projectBudgets: budgetsResult.data,
   };
+}
+
+/**
+ * Toggles a ledger entry between Pending and Paid. TIER 1 ONLY.
+ *
+ * assertFinanceAuthorized() THROWS on a non-Tier-1 caller — it is the same
+ * gate createFinancialEntry uses, deliberately reused rather than
+ * reimplemented so the read and write rules cannot drift apart. RLS on
+ * public.financials is the actual boundary; this produces the readable
+ * refusal.
+ *
+ * Only `status` is mutable here. Amounts, entities and dates are NOT
+ * patchable through this path: a status flip is a routine operational act,
+ * whereas changing a recorded amount is a financial correction that should
+ * leave a deliberate trail, not ride along on a dropdown.
+ */
+export async function updateFinancialStatus(
+  entryId: string,
+  status: string
+): Promise<{ success: true } | { error: string }> {
+  const supabase = getSupabaseServerClient();
+
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) {
+    throw new Error('Unauthorized');
+  }
+
+  await assertFinanceAuthorized(supabase, user.id);
+
+  // 'Overdue' is explicitly NOT accepted. It is DERIVED at render time from
+  // status + payment_due_date (see isEntryOverdue) and has never been a
+  // storable value — persisting it would freeze a computed state and the row
+  // would stay "Overdue" after being paid.
+  const VALID_STATUSES = ['Pending', 'Paid'];
+  if (!VALID_STATUSES.includes(status)) {
+    return { error: 'Invalid status. Only Pending or Paid may be recorded.' };
+  }
+
+  if (!UUID_RE.test(entryId)) {
+    return { error: 'Invalid entry reference.' };
+  }
+
+  const { error } = await supabase
+    .from('financials')
+    .update({ status })
+    .eq('id', entryId);
+
+  if (error) {
+    console.error('[finance] updateFinancialStatus failed:', error);
+    return { error: 'The server rejected this request.' };
+  }
+
+  // 'layout' rather than the page segment alone, so no cached parent can
+  // serve the pre-edit figure back to the ledger's totals.
+  revalidatePath('/', 'layout');
+  return { success: true };
 }
 
 export async function createFinancialEntry(

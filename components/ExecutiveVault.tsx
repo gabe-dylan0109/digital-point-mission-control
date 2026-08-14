@@ -15,7 +15,7 @@ import type { User } from '../lib/types';
 import { provisionOperator } from '../app/actions/admin.actions';
 import { fetchFinancialOverview } from '../app/actions/finance.actions';
 import { TRANSACTION_TYPE } from '../lib/finance.constants';
-import { createTask, fetchAssignableProfiles, type AssignableProfileRow } from '../app/actions/task.actions';
+import { createTask, fetchAssignableProfiles, fetchReviewBottleneck, type AssignableProfileRow, type ReviewBottleneck } from '../app/actions/task.actions';
 import { fetchProjects, type ProjectRow } from '../app/actions/project.actions';
 import {
   fetchClientDeals, createClientDeal, updateClientDeal, deleteClientDeal,
@@ -550,7 +550,31 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
     return list;
   }, [visibleExecTasks, execSearch]);
 
-  const reviewExecCount = useMemo(() => filteredExecTasks.filter(tk => tk.status === 'review').length, [filteredExecTasks]);
+  // ── REVIEW BOTTLENECK — live server aggregate ───────────────────────────
+  // Replaces `filteredExecTasks.filter(...)`, which counted only the Executive
+  // Ops tasks already loaded on THIS screen and further narrowed by the local
+  // search box — so the headline number shrank as the operator typed. A
+  // "Review Bottleneck" on an executive dashboard means the company-wide
+  // count, which only a server aggregate can supply.
+  const [bottleneck, setBottleneck] = useState<ReviewBottleneck | null>(null);
+  const [bottleneckError, setBottleneckError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchReviewBottleneck()
+      .then(result => {
+        if (cancelled) return;
+        // Tier 2/3 receive a refusal by design — see fetchReviewBottleneck.
+        if ('error' in result) setBottleneckError(result.error);
+        else setBottleneck(result);
+      })
+      .catch(err => console.error('[ExecutiveVault] fetchReviewBottleneck threw:', err));
+    return () => { cancelled = true; };
+    // Re-runs when the task corpus changes identity, which is what the
+    // revalidatePath('/', 'layout') in every task mutation produces.
+  }, [tasks]);
+
+  const reviewExecCount = bottleneck?.total ?? 0;
 
 
   // ── Compliance handlers — all network-backed ─────────────────────────
@@ -1213,7 +1237,25 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
           <div className={`flex items-center justify-between rounded-xl border p-5 mb-6 ${t.banner}`}>
             <div>
               <p className={`text-[10px] font-bold tracking-widest uppercase mb-1 ${t.sub}`}>Review Bottleneck</p>
-              <p className={`text-2xl font-bold ${t.text}`}>{reviewExecCount} {reviewExecCount === 1 ? 'Task' : 'Tasks'} Pending</p>
+              {bottleneckError ? (
+                <p className={`text-sm font-medium ${t.sub}`}>{bottleneckError}</p>
+              ) : bottleneck === null ? (
+                <p className={`text-sm ${t.sub}`}>Loading review metrics…</p>
+              ) : (
+                <>
+                  <p className={`text-2xl font-bold ${t.text}`}>{reviewExecCount} {reviewExecCount === 1 ? 'Task' : 'Tasks'} Pending</p>
+                  <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1">
+                    {bottleneck.overdue > 0 && (
+                      <span className="text-xs font-semibold text-rose-400">{bottleneck.overdue} overdue</span>
+                    )}
+                    {bottleneck.byDepartment.slice(0, 4).map(d => (
+                      <span key={d.department} className={`text-[11px] ${t.sub}`}>
+                        {d.department} <span className="font-mono font-semibold">{d.count}</span>
+                      </span>
+                    ))}
+                  </div>
+                </>
+              )}
             </div>
           </div>
 

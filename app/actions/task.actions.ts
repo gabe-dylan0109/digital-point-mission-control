@@ -3,6 +3,7 @@
 import { createServerClient } from '@supabase/ssr';
 import { cookies } from 'next/headers';
 import { revalidatePath } from 'next/cache';
+import { emitNotification } from './notification.actions';
 
 // Not exported — a 'use server' file may only export async functions, and
 // this is just shared setup, not an action of its own. Mirrors the exact
@@ -467,6 +468,20 @@ export async function updateTaskDetails(
     return { error: error.message };
   }
 
+  // Assignment notification — only when assignee_id is actually part of THIS
+  // patch. `'assigneeId' in patch` is the discriminator: a patch that only
+  // changes the description must not re-notify the standing assignee, which is
+  // what checking payload.assignee_id for truthiness alone would do.
+  if ('assigneeId' in patch && payload.assignee_id) {
+    await emitNotification(
+      payload.assignee_id,
+      'task_assigned',
+      `You were assigned ${displayId}`,
+      null,
+      displayId
+    );
+  }
+
   revalidatePath('/');
   return { success: true };
 }
@@ -769,6 +784,85 @@ export async function fetchSubtaskRollups(): Promise<SubtaskRollup[] | { error: 
   return Array.from(byTask.values());
 }
 
+export interface ReviewBottleneck {
+  /** Tasks sitting in 'review' across the whole authorised corpus. */
+  total: number;
+  /** Of those, how many are past their due date. */
+  overdue: number;
+  /** Breakdown by department, descending by count. */
+  byDepartment: { department: string; count: number }[];
+}
+
+/**
+ * Aggregates the review bottleneck. TIER 1 ONLY.
+ *
+ * ⚠ THE TIER CHECK IS NOT REDUNDANT WITH RLS HERE, which is why it is an
+ * explicit gate rather than a comment. RLS scopes rows to what the CALLER may
+ * see, so a Tier 2 operator would receive a real, non-empty number — just a
+ * departmental one. Rendering that under a label reading "Review Bottleneck"
+ * on an executive dashboard would present a department figure as a
+ * company-wide one. Refusing outright is the honest answer.
+ *
+ * Fails CLOSED: an unreadable profile yields no tier, which is not 1.
+ *
+ * Counted with { count: 'exact', head: true } for the total — the server
+ * returns a count without shipping any rows.
+ */
+export async function fetchReviewBottleneck(): Promise<ReviewBottleneck | { error: string }> {
+  const supabase = getSupabaseServerClient();
+
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) {
+    throw new Error('Unauthorized');
+  }
+
+  const { data: profile } = await supabase
+    .from('profiles')
+    .select('tier')
+    .eq('id', user.id)
+    .maybeSingle<{ tier: number }>();
+
+  if (profile?.tier !== 1) {
+    return { error: 'Only Tier 1 operators may view company-wide review metrics.' };
+  }
+
+  // department + due_date are needed for the breakdown, so the rows are
+  // fetched rather than counted — but the select is narrowed to those two
+  // columns plus id, never '*'.
+  const { data, error } = await supabase
+    .from('tasks')
+    .select('id, department, due_date')
+    .eq('status', 'review')
+    .returns<{ id: string; department: string | null; due_date: string | null }[]>();
+
+  if (error) {
+    console.error('[tasks] fetchReviewBottleneck failed:', error);
+    return { error: 'Review metrics could not be loaded.' };
+  }
+
+  // Date-only comparison against today's calendar date. Comparing against
+  // Date.now() would mark a task due TODAY as overdue from 00:00 onward.
+  const today = new Date().toISOString().slice(0, 10);
+
+  const byDept = new Map<string, number>();
+  let overdue = 0;
+
+  for (const row of data) {
+    const dept = row.department ?? 'Unassigned';
+    byDept.set(dept, (byDept.get(dept) ?? 0) + 1);
+    // Strictly BEFORE today — a task due today is not yet late.
+    if (row.due_date && row.due_date < today) overdue += 1;
+  }
+
+  return {
+    total: data.length,
+    overdue,
+    byDepartment: Array.from(byDept.entries())
+      .map(([department, count]) => ({ department, count }))
+      .sort((a, b) => b.count - a.count),
+  };
+}
+
 export async function fetchTasks(): Promise<TaskRow[] | { error: string }> {
   const supabase = getSupabaseServerClient();
 
@@ -920,11 +1014,13 @@ export async function addComment(
 
   try {
     // display_id -> uuid, server-side. Never trust the client for a primary key.
+    // assignee_id/created_by/title fetched in the SAME round trip the uuid
+    // lookup already required — the notification costs no extra query.
     const { data: task, error: taskError } = await supabase
       .from('tasks')
-      .select('id')
+      .select('id, title, assignee_id, created_by')
       .eq('display_id', taskId)
-      .maybeSingle<{ id: string }>();
+      .maybeSingle<{ id: string; title: string; assignee_id: string | null; created_by: string | null }>();
 
     if (taskError) {
       console.error('[tasks] addComment task lookup failed:', taskError);
@@ -949,7 +1045,25 @@ export async function addComment(
       return { error: 'The server rejected this request.' };
     }
 
-    revalidatePath('/');
+    // Emitted AFTER the comment has committed, and awaited but never allowed
+    // to fail the request — emitNotification swallows its own errors. A
+    // notification is a side effect of the comment, not a precondition for it.
+    //
+    // Assignee and creator both notified, deduped: they are frequently the
+    // same person, and notify() additionally suppresses self-notification, so
+    // an author commenting on their own task generates nothing.
+    // Array.from rather than iterating the Set directly — tsconfig targets
+    // ES5-era downlevel iteration, under which `for…of` over a Set does not
+    // compile (TS2802).
+    const recipients = Array.from(new Set(
+      [task.assignee_id, task.created_by].filter((id): id is string => Boolean(id))
+    ));
+    const preview = trimmed.length > 140 ? `${trimmed.slice(0, 140)}…` : trimmed;
+    for (const recipientId of recipients) {
+      await emitNotification(recipientId, 'task_comment', `New comment on ${taskId}`, preview, taskId);
+    }
+
+    revalidatePath('/', 'layout');
     // The row is returned so the caller can render the PERSISTED comment —
     // with its real database id and server timestamp — rather than a locally
     // fabricated stand-in that would differ from what a reload shows.

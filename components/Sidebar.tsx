@@ -1,6 +1,11 @@
 'use client';
 
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useCallback } from 'react';
+import { createBrowserClient } from '@supabase/ssr';
+import {
+  fetchNotifications, markNotificationRead, markAllNotificationsRead,
+  type NotificationRow,
+} from '../app/actions/notification.actions';
 import type { User, ViewId, Task } from '../lib/types';
 import { isExecutive, selectNotifications, tierAsString, type AuditLogEntry } from '../lib/data';
 import {
@@ -70,9 +75,102 @@ export default function Sidebar({
     [currentUser, auditLog, tasks]
   );
 
+  // ── LIVE NOTIFICATIONS (public.notifications, Supabase Realtime) ────────
+  // Distinct from `notifications` above, which is derived client-side from the
+  // audit log. These are per-recipient rows written by the notify() RPC, so
+  // they are the ones that can actually be subscribed to.
+  const [live, setLive] = useState<NotificationRow[]>([]);
+
+  const supabase = useMemo(
+    () => createBrowserClient(
+      process.env.NEXT_PUBLIC_SUPABASE_URL!,
+      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
+    ),
+    []
+  );
+
+  const loadLive = useCallback(async () => {
+    const result = await fetchNotifications();
+    // Non-fatal: a failed notification fetch must never break the nav rail.
+    if ('error' in result) {
+      console.error('[Sidebar] fetchNotifications failed:', result.error);
+      return;
+    }
+    setLive(result);
+  }, []);
+
+  useEffect(() => { loadLive(); }, [loadLive]);
+
+  // ── REALTIME SUBSCRIPTION ───────────────────────────────────────────────
+  useEffect(() => {
+    // No user id, no subscription. Subscribing with an undefined filter would
+    // request an unfiltered stream of the whole table.
+    if (!currentUser.id) return;
+
+    // Channel name is per-user so two sessions never collide on one topic.
+    const channel = supabase
+      .channel(`notifications:${currentUser.id}`)
+      .on(
+        'postgres_changes',
+        {
+          event: 'INSERT',
+          schema: 'public',
+          table: 'notifications',
+          // Bandwidth optimisation, NOT the security control. This string is
+          // client-supplied and editable in devtools; Realtime evaluates
+          // notifications_select_own against the subscriber's JWT before
+          // broadcasting, and that policy is what actually prevents an
+          // operator receiving a peer's notifications.
+          filter: `user_id=eq.${currentUser.id}`,
+        },
+        payload => {
+          const row = payload.new as NotificationRow;
+          setLive(prev => {
+            // Guard against duplicates: a reconnect can replay an event that
+            // the initial fetch already returned, and React StrictMode mounts
+            // effects twice in development.
+            if (prev.some(n => n.id === row.id)) return prev;
+            return [row, ...prev];
+          });
+        }
+      )
+      .subscribe();
+
+    // MEMORY SAFETY — required cleanup. Without removeChannel the socket
+    // subscription outlives the component: every remount adds another
+    // listener, so one INSERT fires N handlers and the tray fills with
+    // duplicates while the old channels leak.
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [supabase, currentUser.id]);
+
+  const liveUnread = useMemo(() => live.filter(n => !n.read_at).length, [live]);
+
+  const handleMarkLiveRead = useCallback(async (id: string) => {
+    // Optimistic: the tray responds immediately, and the server call is
+    // idempotent (it only writes rows where read_at IS NULL).
+    setLive(prev => prev.map(n => (n.id === id ? { ...n, read_at: new Date().toISOString() } : n)));
+    const result = await markNotificationRead(id);
+    if ('error' in result) {
+      console.error('[Sidebar] markNotificationRead failed:', result.error);
+      await loadLive(); // Re-sync rather than leaving the optimistic lie on screen.
+    }
+  }, [loadLive]);
+
+  const handleMarkAllLiveRead = useCallback(async () => {
+    const stamp = new Date().toISOString();
+    setLive(prev => prev.map(n => (n.read_at ? n : { ...n, read_at: stamp })));
+    const result = await markAllNotificationsRead();
+    if ('error' in result) {
+      console.error('[Sidebar] markAllNotificationsRead failed:', result.error);
+      await loadLive();
+    }
+  }, [loadLive]);
+
   const unreadCount = useMemo(
-    () => notifications.filter(n => !readIds.includes(n.id)).length,
-    [notifications, readIds]
+    () => notifications.filter(n => !readIds.includes(n.id)).length + liveUnread,
+    [notifications, readIds, liveUnread]
   );
 
   const handleMarkAsRead = (id: string) => {
@@ -81,6 +179,7 @@ export default function Sidebar({
 
   const handleMarkAllAsRead = () => {
     setReadIds(notifications.map(n => n.id));
+    handleMarkAllLiveRead();
   };
 
   // Route-change dismount: this app has no Next.js routing (single-page,
@@ -201,6 +300,8 @@ export default function Sidebar({
                 onMarkAsRead={handleMarkAsRead}
                 onMarkAllAsRead={handleMarkAllAsRead}
                 onOpenTask={handleOpenTaskNotification}
+                live={live}
+                onMarkLiveRead={handleMarkLiveRead}
                 dark={dark}
                 onClose={() => setShowNotifications(false)}
               />
