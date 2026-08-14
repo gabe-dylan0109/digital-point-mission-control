@@ -12,7 +12,7 @@ import {
 } from '../lib/data';
 import TaskPanel from './TaskPanel';
 import ExecutiveMetricBar from './ExecutiveMetricBar';
-import { createTask, updateTaskStatus, fetchAssignableProfiles, type AssignableProfileRow } from '../app/actions/task.actions';
+import { createTask, updateTaskStatus, fetchAssignableProfiles, fetchSubtaskRollups, type AssignableProfileRow, type SubtaskRollup } from '../app/actions/task.actions';
 import { fetchProjects, createProject, type ProjectRow } from '../app/actions/project.actions';
 import {
   Search, X, LayoutGrid, Boxes, SlidersHorizontal, Plus
@@ -564,6 +564,26 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
   }, []);
 
   useEffect(() => { loadProjects(); }, [loadProjects]);
+
+  /** Checklist rollups keyed by tasks.id — the authoritative sub-task source. */
+  const [subtaskRollups, setSubtaskRollups] = useState<Map<string, SubtaskRollup>>(new Map());
+
+  const loadSubtaskRollups = useCallback(async () => {
+    const result = await fetchSubtaskRollups();
+    if ('error' in result) {
+      // Non-fatal: the bar simply does not render. A failed progress fetch must
+      // never blank the board itself.
+      console.error('[MissionBoard] fetchSubtaskRollups failed:', result.error);
+      return;
+    }
+    setSubtaskRollups(new Map(result.map(r => [r.taskId, r])));
+  }, []);
+
+  // Re-runs whenever `tasks` changes identity. That prop is replaced by the RSC
+  // payload that revalidatePath('/', 'layout') produces after any subtask
+  // mutation, so a checklist toggle in the panel repaints the card without any
+  // manual cross-component signalling.
+  useEffect(() => { loadSubtaskRollups(); }, [loadSubtaskRollups, tasks]);
 
   /** id -> project, for swimlane headers and the task form. */
   const projectById = useMemo(
@@ -1355,15 +1375,21 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
                   const assignee = assigneeProfile
                     ? { name: assigneeProfile.full_name, initials: deriveInitials(assigneeProfile.full_name) }
                     : undefined;
-                  // DP-FIND-81 (READ): same conflation as DepartmentOps —
-                  // parentTaskId is a uuid, task.id is the display key, so this
-                  // never matched and the roll-up bar never appeared.
-                  const subTasks   = task.rowId
-                    ? tasks.filter(t => t.parentTaskId === task.rowId)
-                    : [];
-                  const subTotal   = subTasks.length;
-                  const subDone    = subTasks.filter(t => t.status === 'deployed').length;
+                  // Sourced from public.subtasks — the SAME table TaskPanel's
+                  // checklist reads. It previously counted CHILD TASKS
+                  // (parent_task_id) while the panel counted checklist rows, so
+                  // one task showed two different "N/M" figures and ticking an
+                  // item moved only the panel. Child tasks are already
+                  // represented on the board as their own cards with a parent
+                  // chip, so nothing is lost by not double-counting them here.
+                  const rollup     = task.rowId ? subtaskRollups.get(task.rowId) : undefined;
+                  const subTotal   = rollup?.total ?? 0;
+                  const subDone    = rollup?.completed ?? 0;
                   const subPct     = subTotal > 0 ? Math.round((subDone / subTotal) * 100) : 0;
+                  // Strictly: every subtask done AND at least one exists. The
+                  // `subTotal > 0` guard is what stops an empty checklist from
+                  // reporting "Ready to Review" on a backlog card, since
+                  // 0 === 0 is otherwise true.
                   const subAllDone = subTotal > 0 && subDone === subTotal;
                   const isDragging = draggedTaskId === task.id;
                   return (

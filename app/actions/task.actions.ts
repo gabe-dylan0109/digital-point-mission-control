@@ -576,7 +576,15 @@ export async function createSubtask(
       return { error: 'The server rejected this request.' };
     }
 
-    revalidatePath('/');
+    // revalidatePath('/', 'layout') rather than revalidatePath('/'): the layout
+  // variant purges the whole tree beneath '/', not just the page segment, so
+  // no cached parent can serve a stale task list back to the board.
+  //
+  // Explicitly NOT revalidatePath('/mission-board') — no such route exists.
+  // The board is a client-side view inside the single dynamic route '/'
+  // (verified against the build manifest: '/', '/login', '/update-password').
+  // Revalidating a path that was never registered silently does nothing.
+  revalidatePath('/', 'layout');
     return { success: true };
   } catch (err) {
     console.error('[tasks] createSubtask threw:', err);
@@ -602,7 +610,15 @@ export async function updateSubtaskStatus(
 
   if (error) return { error: error.message };
 
-  revalidatePath('/');
+  // revalidatePath('/', 'layout') rather than revalidatePath('/'): the layout
+  // variant purges the whole tree beneath '/', not just the page segment, so
+  // no cached parent can serve a stale task list back to the board.
+  //
+  // Explicitly NOT revalidatePath('/mission-board') — no such route exists.
+  // The board is a client-side view inside the single dynamic route '/'
+  // (verified against the build manifest: '/', '/login', '/update-password').
+  // Revalidating a path that was never registered silently does nothing.
+  revalidatePath('/', 'layout');
   return { success: true };
 }
 
@@ -620,7 +636,15 @@ export async function deleteSubtask(
 
   if (error) return { error: error.message };
 
-  revalidatePath('/');
+  // revalidatePath('/', 'layout') rather than revalidatePath('/'): the layout
+  // variant purges the whole tree beneath '/', not just the page segment, so
+  // no cached parent can serve a stale task list back to the board.
+  //
+  // Explicitly NOT revalidatePath('/mission-board') — no such route exists.
+  // The board is a client-side view inside the single dynamic route '/'
+  // (verified against the build manifest: '/', '/login', '/update-password').
+  // Revalidating a path that was never registered silently does nothing.
+  revalidatePath('/', 'layout');
   return { success: true };
 }
 
@@ -687,6 +711,62 @@ export async function deleteTask(
   // as a successful one.
   revalidatePath('/');
   return { success: true };
+}
+
+/** Per-task checklist totals, keyed by tasks.id (the UUID, not display_id). */
+export interface SubtaskRollup {
+  taskId: string;
+  total: number;
+  completed: number;
+}
+
+/**
+ * Aggregates public.subtasks per parent task.
+ *
+ * THIS IS THE FIX FOR THE ROLL-UP DESYNC. The Mission Board card previously
+ * derived its "N/M Completed" bar from CHILD TASKS (tasks.parent_task_id), while
+ * the task panel's checklist derives its identical-looking "N/M" from
+ * public.subtasks. Two tables, two numbers, one label — so ticking a checklist
+ * item moved the panel and left the card untouched, forever.
+ *
+ * No amount of cache invalidation could have reconciled that: fetchTasks()
+ * selects only from public.tasks and never joins subtasks, so the board's
+ * payload contains no checklist data to go stale in the first place.
+ *
+ * Aggregated in JS rather than SQL deliberately — PostgREST cannot GROUP BY
+ * without a database view, and adding one is a schema change. The row count
+ * here is bounded by the checklist items on tasks the caller can already see.
+ *
+ * RLS still governs the read: no manual filtering, same as fetchTasks().
+ */
+export async function fetchSubtaskRollups(): Promise<SubtaskRollup[] | { error: string }> {
+  const supabase = getSupabaseServerClient();
+
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) {
+    throw new Error('Unauthorized');
+  }
+
+  const { data, error } = await supabase
+    .from('subtasks')
+    .select('task_id, is_completed')
+    .returns<{ task_id: string; is_completed: boolean }[]>();
+
+  if (error) {
+    console.error('[tasks] fetchSubtaskRollups failed:', error);
+    return { error: 'Sub-task progress could not be loaded.' };
+  }
+
+  const byTask = new Map<string, SubtaskRollup>();
+  for (const row of data) {
+    const entry = byTask.get(row.task_id) ?? { taskId: row.task_id, total: 0, completed: 0 };
+    entry.total += 1;
+    // Counted only on an explicit true — a NULL or absent flag is NOT complete.
+    if (row.is_completed === true) entry.completed += 1;
+    byTask.set(row.task_id, entry);
+  }
+
+  return Array.from(byTask.values());
 }
 
 export async function fetchTasks(): Promise<TaskRow[] | { error: string }> {

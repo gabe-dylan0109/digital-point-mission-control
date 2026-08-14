@@ -821,7 +821,7 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
                     onChange={e => patchInvoice({ department: e.target.value })}
                     className={`dp-select w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none ${input}`}
                   >
-                    <option value="">Global (executive only)</option>
+                    <option value="">Global</option>
                     {LEDGER_DEPARTMENTS.map(d => (
                       <option key={d.slug} value={d.slug}>{d.label}</option>
                     ))}
@@ -904,7 +904,7 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
                     onChange={e => patchExpense({ department: e.target.value })}
                     className={`dp-select w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none ${input}`}
                   >
-                    <option value="">Global (executive only)</option>
+                    <option value="">Global</option>
                     {LEDGER_DEPARTMENTS.map(d => (
                       <option key={d.slug} value={d.slug}>{d.label}</option>
                     ))}
