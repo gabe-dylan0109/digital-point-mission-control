@@ -67,19 +67,19 @@ export async function provisionOperator(
 ): Promise<{ success: true } | { error: string }> {
   const supabase = getSupabaseServerClient();
 
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) {
-    throw new Error('UNAUTHORIZED');
+const { data: { user }, error: userError } = await supabase.auth.getUser();
+  if (userError || !user) {
+    return { error: `Session error: ${userError?.message || 'No active user session detected on server.'}` };
   }
 
-  const { data: callerProfile } = await supabase
+  const { data: callerProfile, error: profileErrorQuery } = await supabase
     .from('profiles')
     .select('tier')
     .eq('id', user.id)
     .single<{ tier: number }>();
 
-  if (!callerProfile || callerProfile.tier !== 1) {
-    throw new Error('UNAUTHORIZED');
+  if (profileErrorQuery || !callerProfile || callerProfile.tier !== 1) {
+    return { error: `Authorization failed: ${profileErrorQuery?.message || 'Caller is not a Tier 1 executive.'}` };
   }
 
   // Defense-in-depth input validation — the calling UI already constrains

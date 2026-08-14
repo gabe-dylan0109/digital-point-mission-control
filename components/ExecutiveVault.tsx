@@ -361,8 +361,12 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
     try {
       const result = await provisionOperator(provisionEmail.trim(), provisionDepartment, provisionTier, provisionName.trim());
       if ('error' in result) {
-        setProvisionError(result.error);
-      } else {
+        setProvisionError(
+          typeof result.error === 'string'
+            ? result.error
+            : (result.error as any)?.message || JSON.stringify(result.error)
+        );
+        } else {
         setProvisionSuccess(true);
         setProvisionEmail('');
         setProvisionName('');
