@@ -119,8 +119,12 @@ const { data: { user }, error: userError } = await supabase.auth.getUser();
   // The admin-privileged invite method lives at .auth.admin.inviteUserByEmail
   // on a service-role client — not .auth.inviteUserByEmail, which doesn't
   // exist on the Supabase JS SDK.
-  const { data: inviteData, error: inviteError } = await admin.auth.admin.inviteUserByEmail(email);
-
+  // Pass the clean display name in metadata so database triggers 
+  // satisfy the profiles_full_name_not_email constraint immediately.
+  const { data: inviteData, error: inviteError } = await admin.auth.admin.inviteUserByEmail(email, {
+    data: { full_name: cleanName },
+  });
+  
   if (inviteError || !inviteData.user) {
     return { error: inviteError?.message ?? 'Failed to send invitation.' };
   }
