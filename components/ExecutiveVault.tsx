@@ -2,7 +2,7 @@
 
 import { useState, useMemo, useEffect, useCallback } from 'react';
 import dynamic from 'next/dynamic';
-import type { Task, TaskStatus } from '../lib/types';
+import type { Task, TaskStatus, DepartmentLabel } from '../lib/types';
 import {
   fmtDate, ghs, isExecutive,
   DEPARTMENT_LABELS, type AuditLogEntry,
@@ -50,7 +50,16 @@ import {
 // Tier 2 operator in the 'unassigned' slug, permanently hidden from every
 // task in their own department. See app/actions/admin.actions.ts's
 // VALID_DEPARTMENTS for the server-side half of this same fix.
-const PROVISION_DEPARTMENTS = Object.values(DEPARTMENT_LABELS).filter(label => label !== DEPARTMENT_LABELS.unassigned);
+const PROVISION_DEPARTMENTS: DepartmentLabel[] = Object.values(DEPARTMENT_LABELS).filter(label => label !== DEPARTMENT_LABELS.unassigned);
+
+// e.target.value is always `string` — the DOM has no idea the <option> values
+// came from a union. Rather than assert the cast at the call site, the value is
+// VALIDATED against the same array that produced the options, so an unexpected
+// value is ignored instead of being forced into a typed slot it doesn't fit.
+// Fails closed: an unrecognised value leaves the previous selection intact.
+function asDepartmentLabel(value: string): DepartmentLabel | null {
+  return PROVISION_DEPARTMENTS.includes(value as DepartmentLabel) ? (value as DepartmentLabel) : null;
+}
 
 type VaultTab = 'treasury' | 'compliance' | 'clients' | 'access' | 'ops';
 
@@ -1138,7 +1147,10 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
               <label className={`block text-[10px] font-bold tracking-wider uppercase mb-1.5 ${t.sub}`}>Department</label>
               <select
                 value={provisionDepartment}
-                onChange={e => setProvisionDepartment(e.target.value)}
+                onChange={e => {
+                  const next = asDepartmentLabel(e.target.value);
+                  if (next) setProvisionDepartment(next);
+                }}
                 className={`dp-select w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none ${t.input}`}
               >
                 {PROVISION_DEPARTMENTS.map(dept => (

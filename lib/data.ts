@@ -4,7 +4,7 @@
 // table rows), so nothing about the type is lost.
 // `Project` no longer imported — PROJECTS was its only consumer here. The
 // type itself remains declared in ./types for whenever a projects table exists.
-import type { User, Task, TaskStatus, TaskPriority, ArmoryAsset, Department, DMMessage, DMThread, AuditLogEntry } from './types';
+import type { User, Task, TaskStatus, TaskPriority, ArmoryAsset, Department, DepartmentLabel, DMMessage, DMThread, AuditLogEntry } from './types';
 
 /**
  * Closed department taxonomy (Sprint 1). Maps the canonical Department
@@ -12,7 +12,7 @@ import type { User, Task, TaskStatus, TaskPriority, ArmoryAsset, Department, DMM
  * current UI/seed data. This is the single source of truth for the
  * exhaustive union — do not invent departments beyond this set.
  */
-export const DEPARTMENT_LABELS: Record<Department, string> = {
+export const DEPARTMENT_LABELS: Record<Department, DepartmentLabel> = {
   global: 'Global',
   software: 'Software',
   design: 'Design',
@@ -85,7 +85,21 @@ export const DEPARTMENT_LABELS: Record<Department, string> = {
 // re-introduced here — a payout split is a financial commitment and must come
 // from the database, not a constant in the client bundle.
 
-export const DEPARTMENTS = ['Global', 'Software', 'Design', 'Data', 'Comms & PR', 'Executive Ops'];
+/**
+ * Selectable departments, in UI order. 'Unassigned' is deliberately absent —
+ * it is normalizeTask()'s crash-proof fallback for unknown values, never
+ * something an operator picks.
+ *
+ * Typed DepartmentLabel[], not Department[] and not string[]:
+ *   • string[] (the previous inferred type) accepted anything. 'Comms and PR'
+ *     or 'Executive Operations' would compile, render in every dropdown, and
+ *     then match zero rows — a silent filter returning an empty board with no
+ *     error anywhere. That is the P1 this typing closes.
+ *   • Department[] would not compile at all: these are Title-Case labels
+ *     ('Executive Ops'), the union holds canonical slugs ('executive-ops').
+ *     See the DepartmentLabel doc comment in lib/types.ts.
+ */
+export const DEPARTMENTS: DepartmentLabel[] = ['Global', 'Software', 'Design', 'Data', 'Comms & PR', 'Executive Ops'];
 
 // getUserById() deleted alongside USERS — it was a pure lookup into that
 // array, so it returned undefined for every real profile UUID. Its one
@@ -130,7 +144,12 @@ export function fmtDate(d: string | null | undefined): string {
  * found here (or missing entirely) is considered "unknown" and will be
  * coerced to 'unassigned' by normalizeTask().
  */
-const KNOWN_DEPARTMENT_LABELS = new Set(Object.values(DEPARTMENT_LABELS));
+// Widened to Set<string> ON PURPOSE. Its entire job is to test values of
+// UNKNOWN provenance — task.department arrives from the database, where
+// nothing constrains it to the union. A Set<DepartmentLabel> would reject the
+// very arguments this guard exists to screen, and .has() is a membership test,
+// not an assignment, so widening costs no safety here.
+const KNOWN_DEPARTMENT_LABELS: Set<string> = new Set(Object.values(DEPARTMENT_LABELS));
 
 /**
  * normalizeTask() — migration utility for legacy tasks.

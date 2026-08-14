@@ -36,6 +36,33 @@ export type Department =
   | 'unassigned';
 
 /**
+ * DepartmentLabel — the Title-Case display counterpart of Department.
+ *
+ * These are two DIFFERENT closed sets and conflating them is the whole reason
+ * this type exists. `Department` holds the canonical slugs used in the
+ * database ('executive-ops'); the values below are what the UI renders and
+ * what public.profiles.department / public.tasks.department actually store
+ * ('Executive Ops'). They are not the same strings, and one is not derivable
+ * from the other by casing alone — 'comms' -> 'Comms & PR'.
+ *
+ * DEPARTMENTS in lib/data.ts is typed against THIS union, not Department. It
+ * is a list of labels, so typing it Department[] would not compile, and
+ * converting its values to slugs to make it compile would silently change what
+ * every consuming <select> submits.
+ *
+ * The safety property is identical either way: a misspelt entry is a compile
+ * error rather than a filter that silently matches nothing.
+ */
+export type DepartmentLabel =
+  | 'Global'
+  | 'Software'
+  | 'Design'
+  | 'Data'
+  | 'Comms & PR'
+  | 'Executive Ops'
+  | 'Unassigned';
+
+/**
  * @typedef {Object} UserSchema — canonical shared vocabulary for the User model.
  * @property {string} id
  * @property {string} name

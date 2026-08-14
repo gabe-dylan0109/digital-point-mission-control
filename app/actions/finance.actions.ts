@@ -112,7 +112,7 @@ export interface CreateFinancialEntryInput {
   paymentDueDate?: string;
   /**
    * DP-FIND-58 — canonical Department SLUG, or null/omitted for a
-   * company-wide entry. Drives the department-scoped SELECT policy: a NULL
+   * global entry. Drives the department-scoped SELECT policy: a NULL
    * department is Tier 1 only.
    */
   department?: string | null;

@@ -45,7 +45,16 @@ const TimeDepthView = dynamic(() => import('./topology/TimeDepthView'), {
   ),
 });
 
-const SWITCHABLE_DEPARTMENTS = DEPARTMENTS.filter(d => d !== 'COMPANY-WIDE');
+// 'Global' is the pseudo-department sentinel, not a real one — an operator
+// filtering the board by department should never be offered it (the dropdown
+// already carries an explicit "All Departments" option).
+//
+// This previously read `d !== 'GLOBAL'`, a string that had not existed in
+// DEPARTMENTS since the rename. The filter removed nothing, so 'Global' leaked
+// into all four department pickers as a selectable value that matched no task.
+// Typing DEPARTMENTS as DepartmentLabel[] is what turned that silent no-op into
+// a compile error.
+const SWITCHABLE_DEPARTMENTS = DEPARTMENTS.filter(d => d !== 'Global');
 
 /** Sprint 13 — removable, font-mono filter chip for the active filter row. */
 function FilterChip({ label, onRemove, dark }: { label: string; onRemove: () => void; dark: boolean }) {
@@ -829,7 +838,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
         </div>
       </div>
 
-      {/* Tier 1 Unified Intelligence Ticker — consolidates company-wide
+      {/* Tier 1 Unified Intelligence Ticker — consolidates global
           audit stats, project-scoped executive metrics, department
           distribution, and the review-bottleneck count into a single
           low-profile row. L1 RBAC Exclusion: structurally absent for
@@ -1586,7 +1595,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
                   }}
                   className={`dp-select w-full rounded-2xl border px-4 py-3 text-sm outline-none ${t.input}`}
                 >
-                  {DEPARTMENTS.filter(d => d !== 'COMPANY-WIDE').map(dept => (
+                  {SWITCHABLE_DEPARTMENTS.map(dept => (
                     <option key={dept} value={dept}>{dept}</option>
                   ))}
                 </select>

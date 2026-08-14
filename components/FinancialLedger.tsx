@@ -37,7 +37,7 @@ const STATUS_STYLES: Record<DisplayStatus, string> = {
 };
 
 // DP-FIND-58 — `department` carries a canonical Department SLUG. '' means
-// company-wide, which the server stores as NULL and RLS shows to Tier 1 only.
+// global, which the server stores as NULL and RLS shows to Tier 1 only.
 const EMPTY_INVOICE_FORM = { description: '', client: '', amount: '', status: 'Pending' as LedgerStatus, dueDate: '', paymentDueDate: '', department: '' };
 const EMPTY_EXPENSE_FORM = { item: '', vendor: '', amount: '', status: 'Pending' as LedgerStatus, expenseDate: '', paymentDueDate: '', department: '' };
 
@@ -810,7 +810,7 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
                     </select>
                   </div>
 
-                {/* DP-FIND-58 — department scoping. Company-wide (NULL) is
+                {/* DP-FIND-58 — department scoping. Global (NULL) is
                     visible to Tier 1 only; a named department is additionally
                     visible to that department's Tier 2/3 operators. Stores the
                     canonical SLUG, displays the label. */}
@@ -821,7 +821,7 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
                     onChange={e => patchInvoice({ department: e.target.value })}
                     className={`dp-select w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none ${input}`}
                   >
-                    <option value="">Company-wide (executive only)</option>
+                    <option value="">Global (executive only)</option>
                     {LEDGER_DEPARTMENTS.map(d => (
                       <option key={d.slug} value={d.slug}>{d.label}</option>
                     ))}
@@ -893,7 +893,7 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
                     </select>
                   </div>
 
-                {/* DP-FIND-58 — department scoping. Company-wide (NULL) is
+                {/* DP-FIND-58 — department scoping. Global (NULL) is
                     visible to Tier 1 only; a named department is additionally
                     visible to that department's Tier 2/3 operators. Stores the
                     canonical SLUG, displays the label. */}
@@ -904,7 +904,7 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
                     onChange={e => patchExpense({ department: e.target.value })}
                     className={`dp-select w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none ${input}`}
                   >
-                    <option value="">Company-wide (executive only)</option>
+                    <option value="">Global (executive only)</option>
                     {LEDGER_DEPARTMENTS.map(d => (
                       <option key={d.slug} value={d.slug}>{d.label}</option>
                     ))}

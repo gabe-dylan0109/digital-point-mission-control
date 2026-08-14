@@ -772,7 +772,7 @@ export async function fetchAssignableProfiles(
   let query = supabase
     // Reads the MASKING VIEW, not public.profiles. The base table is now
     // own-row only, so querying it here would return a single row (yourself).
-    // directory_profiles is the sanctioned company-wide surface.
+    // directory_profiles is the sanctioned global surface.
     .from('directory_profiles')
     .select('id, full_name, department, tier')
     .order('full_name', { ascending: true });

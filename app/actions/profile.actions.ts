@@ -184,7 +184,7 @@ export async function fetchDirectory(): Promise<DirectoryRow[] | { error: string
   const { data, error } = await supabase
     // Reads the MASKING VIEW, not public.profiles. The base table is now
     // own-row only, so querying it here would return a single row (yourself).
-    // directory_profiles is the sanctioned company-wide surface.
+    // directory_profiles is the sanctioned global surface.
     .from('directory_profiles')
     .select('id, full_name, department, tier, avatar_url')
     .order('tier', { ascending: true })
