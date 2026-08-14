@@ -364,7 +364,7 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
         setProvisionError(
           typeof result.error === 'string'
             ? result.error
-            : (result.error as any)?.message || JSON.stringify(result.error)
+            : (result.error as { message?: string; error_description?: string; msg?: string })?.message || JSON.stringify(result.error)
         );
         } else {
         setProvisionSuccess(true);
