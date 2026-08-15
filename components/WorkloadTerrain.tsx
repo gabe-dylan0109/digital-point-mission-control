@@ -1,8 +1,8 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef } from 'react';
-import { Canvas, useFrame, useThree } from '@react-three/fiber';
-import { AdaptiveDpr, Billboard, OrbitControls, Text } from '@react-three/drei';
+import { Canvas, useThree } from '@react-three/fiber';
+import { Billboard, OrbitControls, Text } from '@react-three/drei';
 import { Bloom, EffectComposer } from '@react-three/postprocessing';
 // KernelSize comes from `postprocessing`, the peer library @react-three/
 // postprocessing wraps — it is not re-exported by the React bindings.
@@ -706,10 +706,10 @@ function CameraRecovery() {
   return (
     <OrbitControls
       ref={controls}
-      // Drops resolution WHILE dragging and restores on release. Interaction is
-      // the one moment the scene redraws every frame, and a passer-by will not
-      // notice half-res during a spin — but will notice a stutter.
-      regress
+      // `regress` removed with AdaptiveDpr. It only lowers
+      // state.performance.current; with nothing left consuming that value it
+      // was a no-op prop implying a degradation path that no longer exists.
+      //
       // Damping is demand-safe: drei's OrbitControls invalidates on every
       // 'change', and its own useFrame then calls controls.update(), which
       // emits the next 'change'. The glide self-sustains until it settles and
@@ -728,78 +728,6 @@ function CameraRecovery() {
       target={HOME_TARGET.clone()}
     />
   );
-}
-
-/**
- * PERFORMANCE WATCHDOG — what makes `performance={{ min: 0.5 }}` real.
- *
- * ⚠ THE CANVAS PROP ALONE DOES NOTHING. R3F's adaptive performance is not an
- * FPS monitor: `performance.min` only bounds how far `performance.current` may
- * fall, and `current` only falls when something calls `regress()`. Nothing in
- * R3F measures frame rate and regresses on its own. Ship the prop without a
- * regression source and the scene renders at full resolution forever while the
- * config file claims otherwise — a fix that reads as applied and is not.
- *
- * This closes that loop: it measures real frame time and calls regress() when
- * the scene misses its budget. <AdaptiveDpr> then acts on the lowered
- * `current` and actually drops the render resolution.
- *
- * ⚠ DEMAND-LOOP CORRECTION. Under frameloop="demand", `delta` is the time
- * since the last RENDERED frame, not since the last display refresh. An
- * isolated wake-up after ten idle seconds arrives with delta ~10000ms — which
- * naively reads as a catastrophically slow frame. Twelve unrelated wake-ups
- * would then trip a regression on a scene that never dropped a frame at all.
- *
- * So a frame only counts as slow when its delta lands in the band that
- * indicates CONTINUOUS rendering: slower than the budget, but fast enough that
- * the loop is plainly running (a drag, or the recovery animation). Anything
- * above WAKE_FRAME_MS is treated as a wake-up and clears the streak.
- *
- * SLOW_FRAME_MS is 20ms, not 16.7: a 60Hz budget with no headroom would
- * regress on ordinary jitter (a GC pause, a tab repaint) and leave the display
- * permanently at half resolution. 20ms tolerates a dropped frame here and
- * there and only reacts to sustained load.
- *
- * The 12-frame streak requirement is the other half of that: one slow frame is
- * noise, twelve consecutive slow frames is a GPU that cannot keep up. R3F
- * restores `current` on its own after the regression debounce, so recovery
- * needs no code here.
- */
-const SLOW_FRAME_MS = 20;
-/** Above this, the frame is a demand wake-up rather than a slow render. */
-const WAKE_FRAME_MS = 250;
-const SLOW_FRAME_STREAK = 12;
-
-function PerformanceWatchdog() {
-  const { performance: perf } = useThree();
-  const slowStreak = useRef(0);
-
-  useFrame((_, delta) => {
-    // delta is seconds; compare in ms so the constants read as frame budgets.
-    const frameMs = delta * 1000;
-
-    // A wake-up frame after an idle gap says nothing about GPU load.
-    if (frameMs > WAKE_FRAME_MS) {
-      slowStreak.current = 0;
-      return;
-    }
-
-    if (frameMs > SLOW_FRAME_MS) {
-      slowStreak.current += 1;
-      if (slowStreak.current >= SLOW_FRAME_STREAK) {
-        perf.regress();
-        // Reset so the next regression needs a fresh streak — otherwise every
-        // subsequent frame re-triggers and the debounce never gets to restore.
-        slowStreak.current = 0;
-      }
-    } else {
-      // A single good frame clears the streak: the requirement is CONSECUTIVE
-      // slow frames, not a running tally that eventually trips on noise.
-      slowStreak.current = 0;
-    }
-  });
-
-  return null;
 }
 
 export interface WorkloadTerrainProps {
@@ -857,23 +785,18 @@ export default function WorkloadTerrain({
         // sage, muddying the one channel that carries meaning here.
         flat
         camera={{ position: HOME_POS.toArray(), fov: 42, near: 0.1, far: 400 }}
-        // Hard cap at 1, replacing dpr={[1, 2]}. THIS IS THE SINGLE LARGEST WIN
-        // here: on a 2x display the old range rendered 4x the pixels, and the
-        // bloom pass runs per-pixel over the full framebuffer — so DPR 2 cost
-        // roughly 4x the post-processing work, not 2x. A glowing wireframe
-        // gains almost nothing from Retina density; the bloom itself is a blur.
-        // The scene is static geometry: nothing animates unless the camera is
-        // moving or the task data changed. Under "always" the GPU redrew an
-        // identical frame 60x a second, indefinitely, on a display running
-        // 24/7. Under "demand" it draws once and sleeps until something calls
-        // invalidate() — which drei's OrbitControls does on interaction, and
-        // CameraRecovery does per-frame during its return animation.
-        frameloop="demand"
-        dpr={1}
-        // Lets R3F drop the effective resolution to 0.5x under load. Inert on
-        // its own — see the PerformanceWatchdog note below for what actually
-        // drives it.
-        performance={{ min: 0.5 }}
+        // Retina restored. The DPR cap was the right call under a CONTINUOUS
+        // loop, where 4x the pixels was 4x the per-second cost forever. Under
+        // frameloop="demand" that arithmetic inverts: the scene draws a handful
+        // of frames and then sleeps, so the cost of a high-density frame is
+        // paid once rather than 60 times a second. This is the trade the
+        // demand loop bought — high-resolution static frames instead of cheap
+        // continuous ones.
+        //
+        // It also matters most for the two things this view is made of: SDF
+        // text and 1px diagonal wireframe lines, both of which are exactly
+        // what a sub-native framebuffer destroys first.
+        dpr={[1, 2]}
         // antialias stays ON despite the bloom pass: the wireframe is all thin
         // diagonal lines — the worst case for stair-stepping — and with DPR now
         // pinned to 1 there is no supersampling left to hide it. The
@@ -892,16 +815,6 @@ export default function WorkloadTerrain({
         <TerrainMesh territories={territories} />
         <PeakLabels territories={territories} />
         <CameraRecovery />
-        <PerformanceWatchdog />
-        {/* Acts on performance.current, which the watchdog above drives. Scales
-            the render target down to performance.min (0.5) under sustained
-            load and back up when it clears.
-
-            `pixelated` upscales with nearest-neighbour rather than a smooth
-            filter. On a wireframe that is the honest choice: a bilinear upscale
-            turns crisp 1px lines into a blurry smear that reads as broken,
-            whereas visible pixel steps read as a deliberate low-res mode. */}
-        <AdaptiveDpr pixelated />
 
         {/* ── BLOOM ───────────────────────────────────────────────────────
             ⚠ EffectComposer is a SIBLING of the scene contents, not a wrapper
@@ -932,14 +845,20 @@ export default function WorkloadTerrain({
             // falloff, and the most expensive thing in this scene now that the
             // geometry is static and unlit.
             //
-            // Replaced by a single Gaussian at LARGE kernel, rendered at half
-            // resolution. resolutionScale={0.5} is the cheap-glow lever: bloom
-            // is a blur, so computing it at half res and scaling up is visually
-            // near-identical and costs a quarter of the fragment work. The
-            // large kernel restores the wide, soft falloff mipmapBlur was
-            // providing, so the neon aesthetic survives the swap.
+            // Replaced by a single Gaussian at LARGE kernel — the wide, soft
+            // falloff mipmapBlur was providing, without the per-frame mip
+            // chain. mipmapBlur stays OFF: it was the original bottleneck, and
+            // restoring native bloom resolution is not a reason to bring it
+            // back.
+            //
+            // resolutionScale REMOVED. Half-res bloom is near-invisible on a
+            // large soft glow but smears the thin bright lines this scene is
+            // built from — the upscale bleeds a 1px wireframe edge into a
+            // 2px gradient, which is precisely the loss of crispness the
+            // aesthetic prohibits. Under the demand loop the fragment cost is
+            // paid per drawn frame, not per second, so the saving no longer
+            // justifies it.
             kernelSize={KernelSize.LARGE}
-            resolutionScale={0.5}
             // Threshold/intensity carried over unchanged — they were calibrated
             // against this exact palette, and retuning them here would silently
             // undo the over-exposure fix from the previous pass.
