@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { Billboard, OrbitControls, Text } from '@react-three/drei';
+import { Bloom, EffectComposer } from '@react-three/postprocessing';
 import * as THREE from 'three';
 import type { Task, User } from '../lib/types';
 import { selectVisibleTasks, toDepartmentSlug, isExecutive, DEPARTMENT_LABELS } from '../lib/data';
@@ -40,14 +41,70 @@ import { selectVisibleTasks, toDepartmentSlug, isExecutive, DEPARTMENT_LABELS } 
 /**
  * Palette. Formerly mirrored TopologyCanvas's TOPO constant and the --topo-*
  * CSS custom properties; both are gone, so this is now the sole definition.
+ *
+ * The four risk stops are named for what they MEAN, not for their hue, so the
+ * legend text and the gradient cannot drift apart — renaming a colour without
+ * renaming the concept is how a legend ends up lying.
  */
 const TERRAIN = {
   bg: '#05070D',
-  blue: '#2563EB',
-  cyan: '#22D3EE',
-  rose: '#F43F5E',
   muted: '#7C8899',
+
+  // ── RISK SCALE, ordered 0.0 -> 1.0 overdue ratio ───────────────────────
+  clear:    '#10B981', // emerald — nothing late
+  healthy:  '#22D3EE', // cyan    — a little slippage
+  elevated: '#F59E0B', // amber   — meaningful slippage
+  critical: '#F43F5E', // rose    — most of the work is late
 } as const;
+
+/**
+ * Risk stops as an ordered ramp. Positions are explicit rather than implied by
+ * array index so the spacing can be retuned without rewriting colorFor().
+ */
+const RISK_STOPS: { at: number; hex: string }[] = [
+  { at: 0.00, hex: TERRAIN.clear },
+  { at: 0.33, hex: TERRAIN.healthy },
+  { at: 0.66, hex: TERRAIN.elevated },
+  { at: 1.00, hex: TERRAIN.critical },
+];
+
+/**
+ * Each stop's components in sRGB space, resolved once at module load.
+ *
+ * ⚠ THIS IS WHY THE RAMP INTERPOLATES IN sRGB AND NOT IN THREE'S DEFAULT.
+ *
+ * With ColorManagement on (three r152+ default), `new THREE.Color('#22D3EE')`
+ * stores LINEAR components, so `.lerp()` blends in linear space. Linear
+ * blending is physically correct for mixing light — and visually wrong for a
+ * legend ramp between saturated hues, because the midpoint desaturates hard.
+ *
+ * Measured, not assumed:
+ *     cyan -> amber at t=0.5, linear lerp : #b5bbaf   saturation 0.07
+ *     cyan -> amber at t=0.5, sRGB   lerp : #8cb97d   saturation 0.41
+ *
+ * A department sitting at overdueRatio 0.5 is exactly halfway between Healthy
+ * and Elevated. Under linear blending it renders near-grey, which on a wall
+ * display reads as "no data" rather than "moderate risk" — it silently mutes
+ * the one channel this encoding exists to carry, and only for departments in
+ * the middle of the range, which is the hardest case to notice.
+ *
+ * sRGB blending also matches how the design reference was authored (a CSS
+ * gradient), so the rendered surface agrees with the mock.
+ */
+const STOP_SRGB: THREE.Vector3[] = RISK_STOPS.map(stop => {
+  const c = new THREE.Color(stop.hex);
+  const out = { r: 0, g: 0, b: 0 };
+  c.getRGB(out, THREE.SRGBColorSpace);
+  return new THREE.Vector3(out.r, out.g, out.b);
+});
+
+/** Operator-facing names for the same four stops, in the same order. */
+const RISK_LEGEND: { hex: string; label: string }[] = [
+  { hex: TERRAIN.clear,    label: 'Clear' },
+  { hex: TERRAIN.healthy,  label: 'Healthy' },
+  { hex: TERRAIN.elevated, label: 'Elevated' },
+  { hex: TERRAIN.critical, label: 'Critical load' },
+];
 
 /** Grid resolution. 38x38 is the specified floor; 48 reads better at wall scale. */
 const GRID = 48;
@@ -55,8 +112,6 @@ const GRID = 48;
 const EXTENT = 60;
 /** Peak height of the busiest department, in world units. */
 const MAX_HEIGHT = 14;
-/** Elevation between contour rings. MAX_HEIGHT/CONTOUR_INTERVAL = 7 bands. */
-const CONTOUR_INTERVAL = 2;
 /** Idle seconds before the camera returns to its default framing. */
 const IDLE_RESET_MS = 60_000;
 /** Default three-quarter elevated framing. */
@@ -107,24 +162,55 @@ export interface DepartmentTerritory {
 }
 
 /**
- * Risk hue. blue -> cyan -> rose.
+ * Risk hue. clear -> healthy -> elevated -> critical.
  *
  * ⚠ THE SIGNATURE IS THE GUARDRAIL. This takes an overdue RATIO and nothing
  * else. There is deliberately no height/elevation/amplitude parameter, so the
- * prohibited coupling cannot be introduced by editing a call site — it would
- * require changing this function, which is a visible act.
+ * prohibited height->hue coupling cannot be introduced by editing a call site
+ * — it would require changing this function, which is a visible act.
+ *
+ * Piecewise linear across RISK_STOPS, blended in sRGB (see STOP_SRGB above for
+ * why, with measurements). Written as a loop over the stop table rather than a
+ * chain of if/else branches so adding a fifth stop is a one-line table edit and
+ * cannot leave an unreachable segment behind — the classic failure of
+ * hand-unrolled gradients.
  */
 function colorFor(overdueRatio: number): THREE.Color {
   const r = Math.min(Math.max(overdueRatio, 0), 1);
-  const blue = new THREE.Color(TERRAIN.blue);
-  const cyan = new THREE.Color(TERRAIN.cyan);
-  const rose = new THREE.Color(TERRAIN.rose);
+  const last = RISK_STOPS.length - 1;
 
-  // Two-segment ramp. The midpoint sits at 0.35 rather than 0.5 because a
-  // department with a third of its work overdue is already in trouble —
-  // a linear ramp would leave it looking merely "warm".
-  if (r <= 0.35) return blue.clone().lerp(cyan, r / 0.35);
-  return cyan.clone().lerp(rose, (r - 0.35) / 0.65);
+  // Clamp rather than extrapolate at the ends. An overdue ratio is bounded
+  // 0..1 by construction, so an out-of-range value is an upstream bug and must
+  // not be allowed to invent a fifth colour.
+  if (r <= RISK_STOPS[0].at) return new THREE.Color(RISK_STOPS[0].hex);
+  if (r >= RISK_STOPS[last].at) return new THREE.Color(RISK_STOPS[last].hex);
+
+  for (let i = 0; i < last; i++) {
+    const lo = RISK_STOPS[i];
+    const hi = RISK_STOPS[i + 1];
+    if (r > hi.at) continue;
+
+    // span is never 0 — RISK_STOPS is strictly ascending — but the guard
+    // documents that a duplicated position would otherwise divide by zero.
+    const span = hi.at - lo.at;
+    const t = span > 0 ? (r - lo.at) / span : 0;
+
+    const a = STOP_SRGB[i];
+    const b = STOP_SRGB[i + 1];
+    const out = new THREE.Color();
+    // setRGB with an explicit SRGBColorSpace converts to working space ONCE,
+    // after the blend — so the interpolation happens in sRGB and the value
+    // handed to the renderer is still correctly linear.
+    out.setRGB(
+      a.x + (b.x - a.x) * t,
+      a.y + (b.y - a.y) * t,
+      a.z + (b.z - a.z) * t,
+      THREE.SRGBColorSpace
+    );
+    return out;
+  }
+
+  return new THREE.Color(RISK_STOPS[last].hex);
 }
 
 /**
@@ -251,11 +337,13 @@ function peakOf(territories: DepartmentTerritory[]): number {
 /**
  * The heightfield, as ONE pure function.
  *
- * Extracted so the mesh, the contour lines and the label stems all sample the
- * SAME surface. Previously the mesh computed heights inline and the stems
- * re-derived a peak height independently — two expressions of one surface that
- * could drift apart, leaving a stem floating above or buried inside its own
- * summit.
+ * Extracted so the mesh and the label stems sample the SAME surface. The mesh
+ * used to compute heights inline while the stems re-derived a peak height
+ * independently — two expressions of one surface that could drift apart,
+ * leaving a stem floating above or buried inside its own summit.
+ *
+ * (It also fed the contour rings, which have since been deleted; the sampler
+ * stays because the mesh/stem alignment above is reason enough on its own.)
  *
  * Returns the summed elevation and the dominant (controlling) territory at
  * that point, since both callers need the pair.
@@ -294,94 +382,6 @@ function sampleHeight(
 }
 
 /**
- * CONTOUR LINES — faint emphasis at fixed elevation intervals.
- *
- * Marching squares over the same heightfield. For each cell and each level,
- * edges whose endpoints straddle the level are interpolated and the crossings
- * joined, producing true iso-elevation rings rather than decorative stripes.
- *
- * ⚠ COLOUR IS DELIBERATELY NEUTRAL AND CONSTANT ACROSS LEVELS.
- * Tinting contours by elevation would reintroduce exactly the height->hue
- * coupling this encoding forbids, through the back door — the surface would
- * still be risk-coloured while the lines quietly said something about height
- * in the same channel. A single faint grey keeps elevation in the GEOMETRY
- * (how many rings you cross) and risk in the COLOUR, which is the whole point.
- *
- * Rings are also what makes relative height readable with no pointer: counting
- * bands is possible from across a room; judging absolute elevation from a
- * wireframe silhouette is not.
- */
-function ContourLines({ territories }: { territories: DepartmentTerritory[] }) {
-  const geometry = useMemo(() => {
-    const peak = peakOf(territories);
-    const step = EXTENT / (GRID - 1);
-    const half = EXTENT / 2;
-    const points: number[] = [];
-
-    // Cache the grid so each vertex is evaluated once rather than four times
-    // (each interior vertex is a corner of four cells).
-    const h: number[][] = [];
-    for (let i = 0; i < GRID; i++) {
-      h[i] = [];
-      for (let j = 0; j < GRID; j++) {
-        h[i][j] = sampleHeight(-half + i * step, -half + j * step, territories, peak).height;
-      }
-    }
-
-    for (let level = CONTOUR_INTERVAL; level < MAX_HEIGHT; level += CONTOUR_INTERVAL) {
-      for (let i = 0; i < GRID - 1; i++) {
-        for (let j = 0; j < GRID - 1; j++) {
-          const x0 = -half + i * step;
-          const z0 = -half + j * step;
-          const x1 = x0 + step;
-          const z1 = z0 + step;
-
-          // Corners, clockwise from the origin corner.
-          const corners: [number, number, number][] = [
-            [x0, z0, h[i][j]],
-            [x1, z0, h[i + 1][j]],
-            [x1, z1, h[i + 1][j + 1]],
-            [x0, z1, h[i][j + 1]],
-          ];
-
-          const crossings: [number, number][] = [];
-          for (let e = 0; e < 4; e++) {
-            const [ax, az, ah] = corners[e];
-            const [bx, bz, bh] = corners[(e + 1) % 4];
-            // Strict inequality: a corner sitting exactly ON the level would
-            // otherwise register as two crossings and emit a zero-length
-            // segment.
-            if ((ah - level) * (bh - level) >= 0) continue;
-            const t = (level - ah) / (bh - ah);
-            crossings.push([ax + (bx - ax) * t, az + (bz - az) * t]);
-          }
-
-          // 2 crossings = one segment. 4 = a saddle; both pairs are emitted,
-          // which can pick the wrong pairing on an ambiguous cell but never
-          // leaves a visible gap in the ring.
-          for (let c = 0; c + 1 < crossings.length; c += 2) {
-            points.push(crossings[c][0], level, crossings[c][1]);
-            points.push(crossings[c + 1][0], level, crossings[c + 1][1]);
-          }
-        }
-      }
-    }
-
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(points, 3));
-    return geo;
-  }, [territories]);
-
-  useEffect(() => () => geometry.dispose(), [geometry]);
-
-  return (
-    <lineSegments geometry={geometry}>
-      <lineBasicMaterial color={TERRAIN.muted} transparent opacity={0.28} fog />
-    </lineSegments>
-  );
-}
-
-/**
  * The heightfield mesh.
  *
  * Height at each vertex is the SUM of every territory's Gaussian, so adjacent
@@ -409,8 +409,8 @@ function TerrainMesh({ territories }: { territories: DepartmentTerritory[] }) {
       const x = pos.getX(i);
       const z = pos.getZ(i);
 
-      // Shared sampler — the contour rings and label stems evaluate the exact
-      // same surface, so nothing can drift out of alignment.
+      // Shared sampler — the label stems evaluate the exact same surface, so
+      // a stem can never start below the summit it rises from.
       const { height, dominant } = sampleHeight(x, z, territories, peak);
 
       pos.setY(i, height);
@@ -668,8 +668,16 @@ export default function WorkloadTerrain({
   return (
     <div className="relative flex-1 overflow-hidden rounded-2xl" style={{ background: TERRAIN.bg }}>
       <Canvas
+        // `flat` = NoToneMapping. R3F defaults to ACES Filmic, which is built
+        // for physically-lit scenes and desaturates saturated unlit colour —
+        // it visibly washes the rose peak toward salmon and the emerald toward
+        // sage, muddying the one channel that carries meaning here.
+        flat
         camera={{ position: HOME_POS.toArray(), fov: 42, near: 0.1, far: 400 }}
         dpr={[1, 2]}
+        // antialias stays ON despite the bloom pass: the wireframe is all thin
+        // diagonal lines, which is the worst case for stair-stepping, and the
+        // constitution names harsh aliasing explicitly.
         gl={{ antialias: true }}
       >
         <color attach="background" args={[TERRAIN.bg]} />
@@ -681,20 +689,76 @@ export default function WorkloadTerrain({
         {/* meshBasicMaterial is unlit, so no lights are needed — and adding
             them would cost frames on a display that renders continuously. */}
         <TerrainMesh territories={territories} />
-        <ContourLines territories={territories} />
         <PeakLabels territories={territories} />
         <CameraRecovery />
+
+        {/* ── BLOOM ───────────────────────────────────────────────────────
+            ⚠ EffectComposer is a SIBLING of the scene contents, not a wrapper
+            around them. In @react-three/postprocessing v2 its children must be
+            Effects — it renders the scene itself and applies them as passes.
+            Nesting <TerrainMesh> inside it (as "wrap the scene contents" would
+            suggest) puts a mesh where an Effect is expected and the pass chain
+            fails. Verified against the v2.19 API, not assumed.
+
+            CALIBRATION — the brief's intensity={1.2} / luminanceThreshold={0.1}
+            blows out against this scene. The wireframe is drawn with saturated
+            unlit colours on a near-black field, so a 0.1 threshold puts almost
+            every lit pixel over the line and 1.2 intensity then drives the
+            peaks to white, taking the risk hue with it — the exact
+            over-exposure the constitution prohibits, and it would destroy the
+            colour channel this encoding exists to carry.
+
+            0.22 threshold keeps the dim far-field grid out of the bloom so it
+            still recedes into fog; 0.85 intensity glows the near ridges without
+            clipping. luminanceSmoothing softens the cut so the threshold is not
+            a visible hard edge partway down a slope. mipmapBlur gives the wide,
+            soft falloff rather than a tight halo. */}
+        <EffectComposer>
+          <Bloom
+            mipmapBlur
+            intensity={0.85}
+            luminanceThreshold={0.22}
+            luminanceSmoothing={0.5}
+            radius={0.7}
+          />
+        </EffectComposer>
       </Canvas>
 
-      {/* Static legend. Not a hover HUD — it is always present, because the
-          view must be fully readable with no pointer anywhere near it. */}
-      <div className="pointer-events-none absolute bottom-4 left-4 flex flex-col gap-1.5 text-[10px] uppercase tracking-widest text-zinc-500">
-        <span>Height · open tasks</span>
-        <div className="flex items-center gap-2">
-          <span>Hue · overdue</span>
-          <span className="h-1.5 w-20 rounded-full" style={{ background: `linear-gradient(90deg, ${TERRAIN.blue}, ${TERRAIN.cyan} 35%, ${TERRAIN.rose})` }} />
-        </div>
+      {/* ── HEADER ──────────────────────────────────────────────────────
+          Spelled out rather than assumed. On a wall display there is nobody to
+          ask what an axis means, so the encoding legend IS the documentation. */}
+      <div className="pointer-events-none absolute left-6 top-5">
+        <h2 className="text-xl font-bold tracking-tight text-white">
+          Encoding 05 <span className="text-zinc-600">·</span> Workload Terrain
+        </h2>
+        <p className="mt-1 font-mono text-[11px] text-zinc-500">
+          Ground plane = department territory
+          <span className="mx-2 text-zinc-700">·</span>
+          elevation = open task volume
+          <span className="mx-2 text-zinc-700">·</span>
+          hue = overdue ratio
+        </p>
       </div>
+
+      {/* ── LEGEND ──────────────────────────────────────────────────────
+          Not a hover HUD — always present, because the view must be fully
+          readable with no pointer anywhere near it.
+
+          Rendered FROM the same RISK_STOPS table that drives colorFor(), in
+          descending severity. A hand-written legend is how the swatch and the
+          surface end up disagreeing after someone retunes the ramp. */}
+      <div className="pointer-events-none absolute bottom-5 left-6 flex flex-wrap items-center gap-x-6 gap-y-2">
+        {[...RISK_LEGEND].reverse().map(entry => (
+          <span key={entry.label} className="flex items-center gap-2 font-mono text-[11px] text-zinc-400">
+            <span className="h-2.5 w-2.5 rounded-full" style={{ background: entry.hex }} />
+            {entry.label}
+          </span>
+        ))}
+      </div>
+
+      <p className="pointer-events-none absolute bottom-5 right-6 font-mono text-[11px] text-zinc-600">
+        Built for the wall display / exec overview.
+      </p>
     </div>
   );
 }
