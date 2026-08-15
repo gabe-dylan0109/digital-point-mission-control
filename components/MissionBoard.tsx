@@ -15,7 +15,7 @@ import ExecutiveMetricBar from './ExecutiveMetricBar';
 import { createTask, updateTaskStatus, fetchAssignableProfiles, fetchSubtaskRollups, type AssignableProfileRow, type SubtaskRollup } from '../app/actions/task.actions';
 import { fetchProjects, createProject, type ProjectRow } from '../app/actions/project.actions';
 import {
-  Search, X, LayoutGrid, Boxes, SlidersHorizontal, Plus
+  Search, X, LayoutGrid, Boxes, Mountain, SlidersHorizontal, Plus
 } from 'lucide-react';
 
 // The legacy TopologyGraph dynamic import lived here. Encoding 01
@@ -32,6 +32,22 @@ import {
  * postprocessing payload is large. A static import would pull all of it into
  * the Kanban route's initial bundle even for users who never open the 3D view.
  */
+/**
+ * WORKLOAD TERRAIN (DP-3D-ENCODING-05). Same ssr:false contract as
+ * TimeDepthView — three.js touches `window` at module scope and would break
+ * the server render, and keeping it dynamic means the terrain's payload stays
+ * out of the Kanban bundle for operators who never open it.
+ */
+const WorkloadTerrain = dynamic(() => import('./WorkloadTerrain'), {
+  ssr: false,
+  loading: () => (
+    <div className="relative flex flex-1 items-center justify-center overflow-hidden rounded-2xl"
+         style={{ background: 'var(--topo-bg)' }}>
+      <p className="text-sm text-zinc-500">Resolving workload terrain…</p>
+    </div>
+  ),
+});
+
 const TimeDepthView = dynamic(() => import('./topology/TimeDepthView'), {
   ssr: false,
   loading: () => (
@@ -202,7 +218,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
   const [dragOverCol, setDragOverCol] = useState<TaskStatus | null>(null);
   /** DP-FIND-08 — surfaced when a drop is refused or a persist fails. */
   const [transitionError, setTransitionError] = useState<string | null>(null);
-  const [viewMode, setViewMode] = useState<'kanban' | 'topology'>('kanban');
+  const [viewMode, setViewMode] = useState<'kanban' | 'topology' | 'terrain'>('kanban');
   // ── PROJECTS. Scoped by projects_select_scoped, so a Tier 2/3 operator
   // receives their own department plus the 'Global' default — the same set
   // their tasks can belong to.
@@ -1088,6 +1104,23 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
           >
             <Boxes size={14} />
           </button>
+          {/* Workload Terrain. Available to every tier, NOT gated to Tier 1:
+              the encoding is RBAC-safe by construction — buildTerritories()
+              aggregates only what selectVisibleTasks() already returned, so a
+              Tier 3 operator sees a terrain built from their own tasks alone.
+              Gating the affordance would withhold a view that discloses
+              nothing. */}
+          <button
+            type="button"
+            onClick={() => setViewMode('terrain')}
+            aria-label="Workload Terrain view"
+            aria-pressed={viewMode === 'terrain'}
+            className={`p-1.5 rounded-full transition-colors duration-150 ${
+              viewMode === 'terrain' ? (dark ? 'bg-white text-black' : 'bg-zinc-900 text-white') : t.sub
+            }`}
+          >
+            <Mountain size={14} />
+          </button>
         </div>
       </div>
 
@@ -1186,7 +1219,22 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
         </div>
       )}
 
-      {viewMode === 'topology' ? (
+      {viewMode === 'terrain' ? (
+        <div className="flex flex-1 min-h-0 flex-col">
+          {/* `filtered` deliberately NOT passed. The terrain is an executive
+              overview of the whole authorised corpus; feeding it the
+              search/filter-narrowed set would make territories shrink as
+              someone types, which is the opposite of a wall display's job.
+              `visibleTasks` is still the RBAC-scoped array — the tier gate is
+              upstream of both, and buildTerritories re-applies it regardless. */}
+          <WorkloadTerrain
+            tasks={visibleTasks}
+            currentUser={currentUser}
+            error={profilesError}
+            isLoading={isLoadingProfiles}
+          />
+        </div>
+      ) : viewMode === 'topology' ? (
         <div className="flex flex-1 min-h-0 flex-col">
           {/* `filtered` is already the silo-scoped, search/filter-applied set
               the Kanban renders — the 3D view never sees a wider array than

@@ -26,7 +26,13 @@ export default function Logo({ dark = false, size = 'h-40' }: LogoProps) {
       src={dark ? logoForDarkMode : logoForLightMode}
       alt="Digital Point"
       priority
-      className={`${size} w-auto flex-shrink-0`}
+      // transition-transform (not `transition-all`) so ONLY the scale is
+      // animated — `all` would also animate any future colour/opacity change
+      // on this element and make a theme switch visibly lag.
+      // will-change-transform promotes it to its own compositor layer, which
+      // keeps the scale off the main thread; without it a 1.05 scale on a
+      // large PNG can jank the whole sidebar on a low-end display.
+      className={`${size} w-auto flex-shrink-0 cursor-pointer transition-transform duration-300 will-change-transform hover:scale-105`}
     />
   );
 }
