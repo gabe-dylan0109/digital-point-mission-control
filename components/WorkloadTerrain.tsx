@@ -5,7 +5,7 @@ import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { Billboard, OrbitControls, Text } from '@react-three/drei';
 import * as THREE from 'three';
 import type { Task, User } from '../lib/types';
-import { selectVisibleTasks, toDepartmentSlug, DEPARTMENT_LABELS } from '../lib/data';
+import { selectVisibleTasks, toDepartmentSlug, isExecutive, DEPARTMENT_LABELS } from '../lib/data';
 
 /**
  * WORKLOAD TERRAIN — DP-3D-ENCODING-05.
@@ -28,15 +28,19 @@ import { selectVisibleTasks, toDepartmentSlug, DEPARTMENT_LABELS } from '../lib/
  * value — not by convention, by signature.
  *
  * ── SCOPE ────────────────────────────────────────────────────────────────
- * Standalone by design: it does NOT reuse TopologyCanvas. That shell is built
- * around per-node Orbs and a node/positions contract, and this encoding has no
- * nodes — it renders one aggregate mesh. Bending the shell around that would
- * mean modifying a foundation component, which is out of scope.
+ * Fully self-contained, and now the ONLY 3D view. It was written standalone
+ * rather than on the former TopologyCanvas shell, whose contract was per-node
+ * orbs plus a positions record — this encoding has no nodes, only one
+ * aggregate mesh. That shell and its tree have since been deleted outright, so
+ * this file has no 3D dependency beyond three.js, fiber and drei.
  *
  * No orbs, no drill-down, no hover HUD. Fully readable with no pointer.
  */
 
-/** Palette — mirrors TopologyCanvas's TOPO constants so the two views agree. */
+/**
+ * Palette. Formerly mirrored TopologyCanvas's TOPO constant and the --topo-*
+ * CSS custom properties; both are gone, so this is now the sole definition.
+ */
 const TERRAIN = {
   bg: '#05070D',
   blue: '#2563EB',
@@ -51,6 +55,8 @@ const GRID = 48;
 const EXTENT = 60;
 /** Peak height of the busiest department, in world units. */
 const MAX_HEIGHT = 14;
+/** Elevation between contour rings. MAX_HEIGHT/CONTOUR_INTERVAL = 7 bands. */
+const CONTOUR_INTERVAL = 2;
 /** Idle seconds before the camera returns to its default framing. */
 const IDLE_RESET_MS = 60_000;
 /** Default three-quarter elevated framing. */
@@ -144,8 +150,22 @@ function anchorFor(index: number, total: number): [number, number] {
 /**
  * Task[] -> territories.
  *
- * RLS-PARITY — governing policy: `tasks_select_scoped` on public.tasks
- * (Tier 1 = all rows; Tier 2/3 = own department, plus the assignee carve-out).
+ * RLS-PARITY — governing policies on public.tasks, BOTH load-bearing here:
+ *
+ *   `tasks_select_scoped`            (permissive) — Tier 1 all rows;
+ *                                     Tier 2/3 own department + assignee carve-out.
+ *   `tasks_classification_tier1_only` (AS RESTRICTIVE) —
+ *                                     `classification <> 'executive' OR get_user_tier() = 1`
+ *
+ * The RESTRICTIVE one is what satisfies "a Tier 2 session sees no territory for
+ * a department holding only executive-classified tasks". RESTRICTIVE policies
+ * AND with the permissive set rather than OR-ing into it, so an executive-
+ * classified row is withheld from a non-Tier-1 caller even when
+ * tasks_select_scoped would otherwise have granted it. Those rows therefore
+ * never reach this file, cannot be counted, and the department produces no
+ * anchor, no stem and no label anywhere in the scene graph. Verified by reading
+ * the policy in 20260809120000_tasks_classification.sql, not assumed from the
+ * column's existence.
  *
  * HOW NO AGGREGATE ESCAPES THAT POLICY, verified rather than asserted:
  *
@@ -184,6 +204,15 @@ export function buildTerritories(tasks: Task[], currentUser: User): DepartmentTe
     // not keep a territory inflated after the fact.
     if (task.status === 'deployed') continue;
 
+    // Defence in depth, NOT the boundary. tasks_classification_tier1_only
+    // already withholds these rows at the database, so this should never
+    // exclude anything for a correctly-configured instance. It exists because
+    // the failure mode is silent and arithmetic: if that policy were ever
+    // dropped, an executive-classified task would inflate a territory's height
+    // and disclose its existence through elevation alone, with nothing on
+    // screen to indicate anything was wrong.
+    if (task.classification === 'executive' && !isExecutive(currentUser)) continue;
+
     const slug = toDepartmentSlug(task.department) ?? 'unassigned';
     const entry = byDept.get(slug) ?? { open: [], overdue: 0, people: new Set<string>() };
     entry.open.push(task);
@@ -214,6 +243,144 @@ export function buildTerritories(tasks: Task[], currentUser: User): DepartmentTe
   });
 }
 
+/** Amplitude normaliser — the busiest department always reaches MAX_HEIGHT. */
+function peakOf(territories: DepartmentTerritory[]): number {
+  return Math.max(...territories.map(t => t.openCount), 1);
+}
+
+/**
+ * The heightfield, as ONE pure function.
+ *
+ * Extracted so the mesh, the contour lines and the label stems all sample the
+ * SAME surface. Previously the mesh computed heights inline and the stems
+ * re-derived a peak height independently — two expressions of one surface that
+ * could drift apart, leaving a stem floating above or buried inside its own
+ * summit.
+ *
+ * Returns the summed elevation and the dominant (controlling) territory at
+ * that point, since both callers need the pair.
+ */
+function sampleHeight(
+  x: number,
+  z: number,
+  territories: DepartmentTerritory[],
+  peak: number
+): { height: number; dominant: DepartmentTerritory | null } {
+  let height = 0;
+  let dominant: DepartmentTerritory | null = null;
+  let dominantWeight = -1;
+
+  for (const territory of territories) {
+    const [ax, az] = territory.anchor;
+    // sigma from headcount: a larger team spreads its workload over more
+    // ground, so the same task count reads as a broad plateau rather than a
+    // needle. Clamped so a 40-person department cannot flatten the map.
+    const sigma = Math.min(4 + territory.headcount * 2.2, 14);
+    const dx = x - ax;
+    const dz = z - az;
+    const falloff = Math.exp(-(dx * dx + dz * dz) / (2 * sigma * sigma));
+
+    const amplitude = (territory.openCount / peak) * MAX_HEIGHT;
+    const contribution = amplitude * falloff;
+
+    height += contribution;
+    if (contribution > dominantWeight) {
+      dominantWeight = contribution;
+      dominant = territory;
+    }
+  }
+
+  return { height, dominant };
+}
+
+/**
+ * CONTOUR LINES — faint emphasis at fixed elevation intervals.
+ *
+ * Marching squares over the same heightfield. For each cell and each level,
+ * edges whose endpoints straddle the level are interpolated and the crossings
+ * joined, producing true iso-elevation rings rather than decorative stripes.
+ *
+ * ⚠ COLOUR IS DELIBERATELY NEUTRAL AND CONSTANT ACROSS LEVELS.
+ * Tinting contours by elevation would reintroduce exactly the height->hue
+ * coupling this encoding forbids, through the back door — the surface would
+ * still be risk-coloured while the lines quietly said something about height
+ * in the same channel. A single faint grey keeps elevation in the GEOMETRY
+ * (how many rings you cross) and risk in the COLOUR, which is the whole point.
+ *
+ * Rings are also what makes relative height readable with no pointer: counting
+ * bands is possible from across a room; judging absolute elevation from a
+ * wireframe silhouette is not.
+ */
+function ContourLines({ territories }: { territories: DepartmentTerritory[] }) {
+  const geometry = useMemo(() => {
+    const peak = peakOf(territories);
+    const step = EXTENT / (GRID - 1);
+    const half = EXTENT / 2;
+    const points: number[] = [];
+
+    // Cache the grid so each vertex is evaluated once rather than four times
+    // (each interior vertex is a corner of four cells).
+    const h: number[][] = [];
+    for (let i = 0; i < GRID; i++) {
+      h[i] = [];
+      for (let j = 0; j < GRID; j++) {
+        h[i][j] = sampleHeight(-half + i * step, -half + j * step, territories, peak).height;
+      }
+    }
+
+    for (let level = CONTOUR_INTERVAL; level < MAX_HEIGHT; level += CONTOUR_INTERVAL) {
+      for (let i = 0; i < GRID - 1; i++) {
+        for (let j = 0; j < GRID - 1; j++) {
+          const x0 = -half + i * step;
+          const z0 = -half + j * step;
+          const x1 = x0 + step;
+          const z1 = z0 + step;
+
+          // Corners, clockwise from the origin corner.
+          const corners: [number, number, number][] = [
+            [x0, z0, h[i][j]],
+            [x1, z0, h[i + 1][j]],
+            [x1, z1, h[i + 1][j + 1]],
+            [x0, z1, h[i][j + 1]],
+          ];
+
+          const crossings: [number, number][] = [];
+          for (let e = 0; e < 4; e++) {
+            const [ax, az, ah] = corners[e];
+            const [bx, bz, bh] = corners[(e + 1) % 4];
+            // Strict inequality: a corner sitting exactly ON the level would
+            // otherwise register as two crossings and emit a zero-length
+            // segment.
+            if ((ah - level) * (bh - level) >= 0) continue;
+            const t = (level - ah) / (bh - ah);
+            crossings.push([ax + (bx - ax) * t, az + (bz - az) * t]);
+          }
+
+          // 2 crossings = one segment. 4 = a saddle; both pairs are emitted,
+          // which can pick the wrong pairing on an ambiguous cell but never
+          // leaves a visible gap in the ring.
+          for (let c = 0; c + 1 < crossings.length; c += 2) {
+            points.push(crossings[c][0], level, crossings[c][1]);
+            points.push(crossings[c + 1][0], level, crossings[c + 1][1]);
+          }
+        }
+      }
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(points, 3));
+    return geo;
+  }, [territories]);
+
+  useEffect(() => () => geometry.dispose(), [geometry]);
+
+  return (
+    <lineSegments geometry={geometry}>
+      <lineBasicMaterial color={TERRAIN.muted} transparent opacity={0.28} fog />
+    </lineSegments>
+  );
+}
+
 /**
  * The heightfield mesh.
  *
@@ -235,39 +402,16 @@ function TerrainMesh({ territories }: { territories: DepartmentTerritory[] }) {
     const pos = geo.attributes.position as THREE.BufferAttribute;
     const colors = new Float32Array(pos.count * 3);
 
-    const peak = Math.max(...territories.map(t => t.openCount), 1);
+    const peak = peakOf(territories);
     const scratch = new THREE.Color();
 
     for (let i = 0; i < pos.count; i++) {
       const x = pos.getX(i);
       const z = pos.getZ(i);
 
-      let height = 0;
-      let dominant: DepartmentTerritory | null = null;
-      let dominantWeight = -1;
-
-      for (const territory of territories) {
-        const [ax, az] = territory.anchor;
-        // sigma from headcount: a larger team spreads its workload over more
-        // ground, so the same task count reads as a broad plateau rather than
-        // a needle. Clamped so a 40-person department cannot flatten the map.
-        const sigma = Math.min(4 + territory.headcount * 2.2, 14);
-        const dx = x - ax;
-        const dz = z - az;
-        const falloff = Math.exp(-(dx * dx + dz * dz) / (2 * sigma * sigma));
-
-        // Amplitude = open task count, normalised against the busiest
-        // department so the tallest peak always reaches MAX_HEIGHT and the
-        // view auto-scales instead of flattening as the backlog grows.
-        const amplitude = (territory.openCount / peak) * MAX_HEIGHT;
-        const contribution = amplitude * falloff;
-
-        height += contribution;
-        if (contribution > dominantWeight) {
-          dominantWeight = contribution;
-          dominant = territory;
-        }
-      }
+      // Shared sampler — the contour rings and label stems evaluate the exact
+      // same surface, so nothing can drift out of alignment.
+      const { height, dominant } = sampleHeight(x, z, territories, peak);
 
       pos.setY(i, height);
 
@@ -315,13 +459,18 @@ function TerrainMesh({ territories }: { territories: DepartmentTerritory[] }) {
  * respect the scene fog nor occlude correctly against the terrain.
  */
 function PeakLabels({ territories }: { territories: DepartmentTerritory[] }) {
-  const peak = Math.max(...territories.map(t => t.openCount), 1);
+  const peak = peakOf(territories);
 
   return (
     <>
       {territories.map(territory => {
         const [x, z] = territory.anchor;
-        const height = (territory.openCount / peak) * MAX_HEIGHT;
+        // Sampled from the real surface, NOT re-derived as
+        // (openCount / peak) * MAX_HEIGHT. That formula gives this territory's
+        // OWN Gaussian at its own centre, ignoring every neighbour that also
+        // contributes there — so wherever two territories overlapped, the stem
+        // started below the summit it was supposed to rise from.
+        const { height } = sampleHeight(x, z, territories, peak);
         const color = colorFor(territory.overdueRatio);
         const hex = `#${color.getHexString()}`;
         const labelY = height + 5.5;
@@ -532,6 +681,7 @@ export default function WorkloadTerrain({
         {/* meshBasicMaterial is unlit, so no lights are needed — and adding
             them would cost frames on a display that renders continuously. */}
         <TerrainMesh territories={territories} />
+        <ContourLines territories={territories} />
         <PeakLabels territories={territories} />
         <CameraRecovery />
       </Canvas>

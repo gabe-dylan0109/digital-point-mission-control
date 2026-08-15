@@ -15,48 +15,33 @@ import ExecutiveMetricBar from './ExecutiveMetricBar';
 import { createTask, updateTaskStatus, fetchAssignableProfiles, fetchSubtaskRollups, type AssignableProfileRow, type SubtaskRollup } from '../app/actions/task.actions';
 import { fetchProjects, createProject, type ProjectRow } from '../app/actions/project.actions';
 import {
-  Search, X, LayoutGrid, Boxes, Mountain, SlidersHorizontal, Plus
+  Search, X, LayoutGrid, Mountain, SlidersHorizontal, Plus
 } from 'lucide-react';
 
-// The legacy TopologyGraph dynamic import lived here. Encoding 01
-// (TimeDepthView, imported below) replaced it as the 3D view, and both
-// components/TopologyGraph.tsx and its only dependency components/DynamicOrb.tsx
-// have since been deleted — they were a second, unreferenced three.js entry point.
-
-
 /**
- * ENCODING 01 — Time-Depth Prism, the default 3D view.
+ * WORKLOAD TERRAIN (DP-3D-ENCODING-05) — the ONLY 3D view.
  *
- * ssr:false AND dynamic: react-three-fiber touches WebGL/window at module
- * scope (crashes Next's server render), and the three.js + drei +
- * postprocessing payload is large. A static import would pull all of it into
- * the Kanban route's initial bundle even for users who never open the 3D view.
- */
-/**
- * WORKLOAD TERRAIN (DP-3D-ENCODING-05). Same ssr:false contract as
- * TimeDepthView — three.js touches `window` at module scope and would break
- * the server render, and keeping it dynamic means the terrain's payload stays
- * out of the Kanban bundle for operators who never open it.
+ * The 3D Topology encoding (TopologyCanvas, Orb, TimeDepthView,
+ * TimeDepthPrism, lib/topology/derive.ts, types/topology.ts) is deprecated and
+ * DELETED, not commented out. It was a per-task orb view with a Past/Future
+ * date scrubber; the terrain is an aggregate view whose whole premise is that
+ * nobody touches it, so the two could not be reconciled behind one toggle.
+ *
+ * ssr:false AND dynamic, for two independent reasons: react-three-fiber
+ * touches WebGL/window at module scope and crashes Next's server render, and
+ * the three.js + drei payload would otherwise land in the Kanban route's
+ * initial bundle for operators who never open the terrain.
  */
 const WorkloadTerrain = dynamic(() => import('./WorkloadTerrain'), {
   ssr: false,
   loading: () => (
+    // Literal, not var(--topo-bg) — those custom properties were defined for
+    // the deleted topology view and are removed from globals.css in the same
+    // change. This matches TERRAIN.bg in WorkloadTerrain.tsx so the fallback
+    // and the canvas share one background with no visible swap on mount.
     <div className="relative flex flex-1 items-center justify-center overflow-hidden rounded-2xl"
-         style={{ background: 'var(--topo-bg)' }}>
-      <p className="text-sm text-zinc-500">Resolving workload terrain…</p>
-    </div>
-  ),
-});
-
-const TimeDepthView = dynamic(() => import('./topology/TimeDepthView'), {
-  ssr: false,
-  loading: () => (
-    <div className="relative flex flex-1 items-center justify-center overflow-hidden rounded-2xl"
-         style={{ background: 'var(--topo-bg)' }}>
-      <div className="h-14 w-14 animate-spin rounded-full border-2 border-transparent"
-           style={{ borderTopColor: 'var(--topo-cyan)', borderRightColor: 'var(--topo-blue)' }}
-           aria-hidden="true" />
-      <span className="sr-only" role="status">Rendering topology</span>
+         style={{ background: '#05070D' }}>
+      <p className="text-sm text-zinc-500" role="status">Resolving workload terrain…</p>
     </div>
   ),
 });
@@ -218,7 +203,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
   const [dragOverCol, setDragOverCol] = useState<TaskStatus | null>(null);
   /** DP-FIND-08 — surfaced when a drop is refused or a persist fails. */
   const [transitionError, setTransitionError] = useState<string | null>(null);
-  const [viewMode, setViewMode] = useState<'kanban' | 'topology' | 'terrain'>('kanban');
+  const [viewMode, setViewMode] = useState<'kanban' | 'terrain'>('kanban');
   // ── PROJECTS. Scoped by projects_select_scoped, so a Tier 2/3 operator
   // receives their own department plus the 'Global' default — the same set
   // their tasks can belong to.
@@ -1093,17 +1078,6 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
           >
             <LayoutGrid size={14} />
           </button>
-          <button
-            type="button"
-            onClick={() => setViewMode('topology')}
-            aria-label="3D Topology view"
-            aria-pressed={viewMode === 'topology'}
-            className={`p-1.5 rounded-full transition-colors duration-150 ${
-              viewMode === 'topology' ? (dark ? 'bg-white text-black' : 'bg-zinc-900 text-white') : t.sub
-            }`}
-          >
-            <Boxes size={14} />
-          </button>
           {/* Workload Terrain. Available to every tier, NOT gated to Tier 1:
               the encoding is RBAC-safe by construction — buildTerritories()
               aggregates only what selectVisibleTasks() already returned, so a
@@ -1230,20 +1204,6 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
           <WorkloadTerrain
             tasks={visibleTasks}
             currentUser={currentUser}
-            error={profilesError}
-            isLoading={isLoadingProfiles}
-          />
-        </div>
-      ) : viewMode === 'topology' ? (
-        <div className="flex flex-1 min-h-0 flex-col">
-          {/* `filtered` is already the silo-scoped, search/filter-applied set
-              the Kanban renders — the 3D view never sees a wider array than
-              the board does. */}
-          <TimeDepthView
-            tasks={filtered}
-            currentUser={currentUser}
-            allProfiles={allProfiles}
-            onSelectTask={setSelectedTask}
             error={profilesError}
             isLoading={isLoadingProfiles}
           />

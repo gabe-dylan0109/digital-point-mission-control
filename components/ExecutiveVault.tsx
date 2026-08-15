@@ -31,7 +31,7 @@ import {
 import type { ClientDeal, ComplianceRecord, ComplianceStatus } from '../lib/types';
 
 // ExecutiveVault itself is a plain static import in app/page.tsx (unlike
-// MissionBoard's TimeDepthView, which is already lazy-loaded there) — a
+// MissionBoard's WorkloadTerrain, which is already lazy-loaded there) — a
 // regular `import ActivityMatrix` would pull the entire three.js/
 // @react-three/fiber stack into every user's initial bundle, including
 // Tier 2/3 staff who can never see the Vault. ssr:false is also required:
