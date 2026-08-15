@@ -23,7 +23,7 @@ function getSupabaseServerClient() {
   );
 }
 
-export type NotificationKind = 'task_assigned' | 'task_comment' | 'task_status' | 'mention';
+export type NotificationKind = 'task_assigned' | 'task_comment' | 'task_status' | 'mention' | 'dm_message';
 
 export interface NotificationRow {
   id: string;
@@ -53,6 +53,21 @@ export interface NotificationRow {
  */
 function taskDeepLink(displayId: string): string {
   return `/?taskId=${encodeURIComponent(displayId)}`;
+}
+
+/**
+ * Builds the deep link for a DM thread.
+ *
+ * ⚠ NOT '/messages?chatId=…'. Same reason as taskDeepLink: the build manifest
+ * registers only '/', '/login' and '/update-password'. Messages is a
+ * client-side view (ViewId 'messages') inside '/', so /messages would 404.
+ *
+ * `chatId` is the thread UUID rather than a display key — dm_threads has no
+ * human-readable identifier, and MessagesView keys `activeThreadId` off the
+ * uuid directly.
+ */
+function chatDeepLink(threadId: string): string {
+  return `/?chatId=${encodeURIComponent(threadId)}`;
 }
 
 /**
@@ -88,6 +103,38 @@ export async function emitNotification(
     if (error) console.error('[notifications] notify RPC failed:', error);
   } catch (err: unknown) {
     console.error('[notifications] emitNotification threw:', err instanceof Error ? err.message : String(err));
+  }
+}
+
+/**
+ * Emits a DM notification. Never throws — same contract as emitNotification.
+ *
+ * Separate from emitNotification rather than an extra parameter on it: the two
+ * take DIFFERENT identifier kinds (task display key vs thread uuid) that build
+ * DIFFERENT deep links. One function accepting "an id whose meaning depends on
+ * the kind argument" is exactly how a notification ends up pointing at the
+ * wrong view, and the compiler could not catch it.
+ */
+export async function emitDMNotification(
+  recipientId: string,
+  threadId: string,
+  senderName: string,
+  preview: string
+): Promise<void> {
+  if (!recipientId || !threadId) return;
+
+  try {
+    const supabase = getSupabaseServerClient();
+    const { error } = await supabase.rpc('notify', {
+      p_user_id: recipientId,
+      p_kind: 'dm_message',
+      p_title: `New message from ${senderName}`,
+      p_body: preview,
+      p_url: chatDeepLink(threadId),
+    });
+    if (error) console.error('[notifications] DM notify RPC failed:', error);
+  } catch (err: unknown) {
+    console.error('[notifications] emitDMNotification threw:', err instanceof Error ? err.message : String(err));
   }
 }
 

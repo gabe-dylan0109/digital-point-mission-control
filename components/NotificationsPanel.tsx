@@ -17,6 +17,8 @@ interface NotificationsPanelProps {
   /** Persisted, per-recipient rows from public.notifications (Realtime-fed). */
   live: NotificationRow[];
   onMarkLiveRead: (id: string) => void;
+  /** Deep-link a DM notification to the Messages view and open the thread. */
+  onOpenChat: (threadId: string) => void;
 }
 
 export default function NotificationsPanel({
@@ -29,6 +31,7 @@ export default function NotificationsPanel({
   onClose,
   live,
   onMarkLiveRead,
+  onOpenChat,
 }: NotificationsPanelProps) {
   const panelBg = dark ? 'bg-zinc-950 border-zinc-800 text-zinc-300' : 'bg-white border-zinc-200 text-zinc-800';
   const itemHover = dark ? 'hover:bg-zinc-900/50' : 'hover:bg-zinc-50';
@@ -77,14 +80,20 @@ export default function NotificationsPanel({
           // drawer opener. The URL form is retained in the database so the
           // link stays meaningful outside this component (email, future
           // routing) without this component having to navigate to use it.
-          const taskId = item.url ? new URLSearchParams(item.url.split('?')[1] ?? '').get('taskId') : null;
+          const params = item.url ? new URLSearchParams(item.url.split('?')[1] ?? '') : null;
+          const taskId = params?.get('taskId') ?? null;
+          const chatId = params?.get('chatId') ?? null;
           return (
             <button
               key={item.id}
               type="button"
               onClick={() => {
                 if (!item.read_at) onMarkLiveRead(item.id);
-                if (taskId) onOpenTask(taskId, item.kind === 'task_comment' ? 'comments' : 'details');
+                // chatId first: a DM notification carries no taskId, and
+                // routing on kind rather than on the URL's own parameters
+                // would let the two drift apart.
+                if (chatId) onOpenChat(chatId);
+                else if (taskId) onOpenTask(taskId, item.kind === 'task_comment' ? 'comments' : 'details');
               }}
               className={`w-full text-left rounded-xl border p-2.5 transition-colors ${itemHover} ${
                 item.read_at
@@ -99,9 +108,13 @@ export default function NotificationsPanel({
               {item.body && (
                 <p className="mt-0.5 text-[10px] text-zinc-500 line-clamp-2">{item.body}</p>
               )}
-              {taskId && (
+              {taskId ? (
                 <span className="mt-1 inline-block font-mono text-[9px] text-cyan-400">{taskId}</span>
-              )}
+              ) : chatId ? (
+                // The thread uuid is never shown — it is meaningless to an
+                // operator and would read as noise. The affordance is the label.
+                <span className="mt-1 inline-block text-[9px] font-semibold uppercase tracking-wider text-cyan-400">Open chat</span>
+              ) : null}
             </button>
           );
         })}

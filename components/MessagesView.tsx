@@ -227,6 +227,30 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
     }
   }, [isComposing, activeThreadId, myThreads]);
 
+  // ── DM NOTIFICATION DEEP LINK ───────────────────────────────────────────
+  // Sidebar switches the view and dispatches 'dp:open-thread'; this opens the
+  // conversation. Mirrors the 'dp:open-task' contract the board already uses.
+  //
+  // The listener is registered unconditionally rather than gated on the thread
+  // list having loaded: the event fires the moment the view switches, which is
+  // typically BEFORE fetchThreads resolves. setActiveThreadId is safe to call
+  // with an id not yet present — the auto-select effect above only fires when
+  // activeThreadId is null, so setting it here also suppresses the fallback
+  // that would otherwise snap the operator to the newest thread instead.
+  useEffect(() => {
+    const handler = (event: Event) => {
+      const detail = (event as CustomEvent<{ threadId?: string }>).detail;
+      if (detail?.threadId) {
+        setIsComposing(false);
+        setActiveThreadId(detail.threadId);
+      }
+    };
+    window.addEventListener('dp:open-thread', handler);
+    // Cleanup is required for the same reason as the Realtime channel: without
+    // it every remount stacks another listener and one click opens N threads.
+    return () => window.removeEventListener('dp:open-thread', handler);
+  }, []);
+
   // Scroll to bottom when active thread messages change
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });

@@ -203,6 +203,20 @@ export default function Sidebar({
     window.dispatchEvent(new CustomEvent('dp:open-task', { detail: { taskId, initialTab } }));
   };
 
+  /**
+   * DM deep link. Mirrors the task handler exactly: switch the client-side
+   * view, then dispatch a window event the target component listens for.
+   *
+   * A CustomEvent rather than a prop chain because MessagesView owns
+   * `activeThreadId` internally and is not a child of Sidebar — lifting that
+   * state up purely to service a notification click would put conversation
+   * selection in DashboardShell, which deliberately does not hold DM state.
+   */
+  const handleOpenChatNotification = (threadId: string) => {
+    setCurrentView('messages');
+    window.dispatchEvent(new CustomEvent('dp:open-thread', { detail: { threadId } }));
+  };
+
   const isTier3 = tierAsString(currentUser.tier).includes('Tier 3');
   // Shared between the desktop nav and the mobile bottom tab bar so the
   // route-visibility rule (Tier 3 vs Tier 2 vs Tier 1) is defined once.
@@ -300,6 +314,7 @@ export default function Sidebar({
                 onMarkAsRead={handleMarkAsRead}
                 onMarkAllAsRead={handleMarkAllAsRead}
                 onOpenTask={handleOpenTaskNotification}
+                onOpenChat={handleOpenChatNotification}
                 live={live}
                 onMarkLiveRead={handleMarkLiveRead}
                 dark={dark}

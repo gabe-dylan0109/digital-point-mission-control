@@ -3,6 +3,7 @@
 import { createServerClient } from '@supabase/ssr';
 import { cookies } from 'next/headers';
 import { revalidatePath } from 'next/cache';
+import { emitDMNotification } from './notification.actions';
 import { getSignedAvatarUrls } from './armory.actions';
 import type { DMMessage, DMThread, DMThreadParticipant, DMProfile } from '../../lib/types';
 
@@ -209,8 +210,87 @@ export async function sendDM(
     return { error: 'The message could not be sent. Please try again.' };
   }
 
-  revalidatePath('/');
+  // ── NOTIFY THE OTHER PARTICIPANTS ────────────────────────────────────────
+  //
+  // Placed strictly AFTER the insert's error branch returns, so a refused
+  // message can never produce a ghost notification for a message nobody has.
+  // Everything below is best-effort: it must not fail a message that has
+  // already been delivered.
+  await notifyThreadParticipants(supabase, threadId, user.id, body);
+
+  revalidatePath('/', 'layout');
   return { success: true };
+}
+
+/**
+ * Fans a DM notification out to every participant except the sender.
+ *
+ * Not exported — a 'use server' module may only export async functions, and
+ * this is internal fan-out, not a callable endpoint.
+ *
+ * THREE INDEPENDENT LAYERS EXCLUDE THE SENDER, and all three are deliberate:
+ *   1. the `.neq('user_id', senderId)` below, so the row never leaves the DB
+ *   2. the `id !== senderId` filter, covering a duplicate participant row
+ *   3. notify() itself returns early when p_user_id = auth.uid()
+ * Layer 3 is the real guarantee; 1 and 2 avoid pointless round trips. The
+ * binding contract is "do not notify the sender", and one belt is not enough
+ * when the failure is silent and only the recipient would notice.
+ *
+ * Reads dm_participants under the CALLER'S session, so dm_participants' own
+ * RLS decides what is visible — a caller who cannot read the thread's roster
+ * gets an empty list and notifies nobody, rather than leaking membership.
+ */
+async function notifyThreadParticipants(
+  supabase: ReturnType<typeof getSupabaseServerClient>,
+  threadId: string,
+  senderId: string,
+  body: string
+): Promise<void> {
+  try {
+    const { data: participants, error: participantsError } = await supabase
+      .from('dm_participants')
+      .select('user_id')
+      .eq('thread_id', threadId)
+      .neq('user_id', senderId)
+      .returns<{ user_id: string }[]>();
+
+    if (participantsError) {
+      console.error('[dm] participant lookup for notification failed:', participantsError);
+      return;
+    }
+    if (!participants || participants.length === 0) return;
+
+    // The sender's display name, for "New message from …". Falls back to
+    // 'A teammate' rather than an email or a raw uuid — DP-FIND-85 established
+    // that raw identifiers must never surface in operator-facing text.
+    const { data: senderProfile } = await supabase
+      .from('profiles')
+      .select('full_name')
+      .eq('id', senderId)
+      .maybeSingle<{ full_name: string }>();
+
+    const senderName = senderProfile?.full_name?.trim() || 'A teammate';
+
+    // Truncated preview. The notify() RPC also caps body at 500 chars, but
+    // trimming here keeps the tray readable rather than merely valid.
+    const preview = body.length > 140 ? `${body.slice(0, 140)}…` : body;
+
+    // Deduped: a malformed roster with a repeated user_id would otherwise
+    // deliver the same notification twice.
+    const recipients = Array.from(
+      new Set(participants.map(p => p.user_id).filter(id => id && id !== senderId))
+    );
+
+    // Sequential rather than Promise.all: these run inside a Server Action on
+    // a pooled connection, and a group thread firing N concurrent RPCs is how
+    // a chatty conversation exhausts the pool. Threads here are small.
+    for (const recipientId of recipients) {
+      await emitDMNotification(recipientId, threadId, senderName, preview);
+    }
+  } catch (err: unknown) {
+    // Swallowed on purpose — the message is already sent and committed.
+    console.error('[dm] notifyThreadParticipants threw:', err instanceof Error ? err.message : String(err));
+  }
 }
 
 /**

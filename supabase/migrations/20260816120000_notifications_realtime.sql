@@ -50,8 +50,13 @@ CREATE TABLE IF NOT EXISTS public.notifications (
   read_at     timestamptz,
   created_at  timestamptz NOT NULL DEFAULT now(),
 
+  -- 'dm_message' included from the outset rather than added later: this
+  -- migration is not yet applied, so amending the CHECK here is cleaner than
+  -- shipping a second migration to widen a constraint that never existed in
+  -- any live database. notify() rejects an unlisted kind via this constraint,
+  -- so a DM notification would otherwise fail with 23514.
   CONSTRAINT notifications_kind_check
-    CHECK (kind IN ('task_assigned', 'task_comment', 'task_status', 'mention'))
+    CHECK (kind IN ('task_assigned', 'task_comment', 'task_status', 'mention', 'dm_message'))
 );
 
 -- read_at as a NULLABLE TIMESTAMP rather than a boolean `is_read`: it answers
@@ -61,7 +66,7 @@ COMMENT ON COLUMN public.notifications.read_at IS
   'NULL = unread. Timestamp = when the recipient read it. Nullable timestamp rather than a boolean so "when" is recoverable.';
 
 COMMENT ON COLUMN public.notifications.url IS
-  'In-app deep link, e.g. /?taskId=DP-002. NOT /mission-board — that route does not exist in this app; the board is a client-side view inside the single dynamic route /.';
+  'In-app deep link: /?taskId=DP-002 for tasks, /?chatId=<uuid> for DMs. NOT /mission-board or /messages — neither route exists; both are client-side views inside the single dynamic route /.';
 
 -- Partial index: every read this feature performs is "my unread, newest
 -- first". Indexing only unread rows keeps it small as history accumulates.
