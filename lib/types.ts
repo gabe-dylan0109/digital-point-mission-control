@@ -204,6 +204,18 @@ export interface Task {
 export interface TaskComment {
   id: string;
   authorId: string;
+  /**
+   * Author's display name, carried from the profiles join on the comment row.
+   *
+   * Present because the previous approach — resolving authorId against the
+   * assignable-profiles roster — could not work: that roster is DEPARTMENT
+   * SCOPED, so any commenter outside the viewer's department resolved to
+   * undefined and rendered "Unknown". The name has to travel WITH the comment.
+   *
+   * Optional so locally-constructed comments still typecheck; null/undefined
+   * means genuinely unresolvable, never "not fetched".
+   */
+  authorName?: string | null;
   body: string;
   mentionedUserIds: string[];
   createdAt: string;

@@ -342,7 +342,33 @@ export async function createTask(
     return { error: 'The server rejected this request.' };
   }
 
-  revalidatePath('/');
+  // ── ASSIGNMENT NOTIFICATION ─────────────────────────────────────────────
+  //
+  // Emitted only after the insert's error branch has returned, so a rejected
+  // task cannot notify anyone about work that does not exist.
+  //
+  // The `!== user.id` check is explicit rather than delegated: notify() also
+  // suppresses self-notification server-side, but assigning yourself a task is
+  // the COMMON case here (an executive drafting their own work), and skipping
+  // the round trip entirely is better than making one to be told nothing
+  // happened.
+  //
+  // `data.assigneeId || null` above means an empty string never reaches this;
+  // the truthiness check below covers both null and ''.
+  const assigneeId = data.assigneeId || null;
+  if (assigneeId && assigneeId !== user.id) {
+    // displayId, not the uuid — it is what the deep link carries and what the
+    // board renders. See taskDeepLink() in notification.actions.ts.
+    await emitNotification(
+      assigneeId,
+      'task_assigned',
+      `You were assigned ${displayId}`,
+      data.title,
+      displayId
+    );
+  }
+
+  revalidatePath('/', 'layout');
   return { success: true, task: data };
 }
 
@@ -975,12 +1001,59 @@ export async function fetchAssignableProfiles(
 // ═════════════════════════════════════════════════════════════════════════
 
 /** Raw row from public.task_comments, snake_case as PostgREST returns it. */
+/** Raw shape PostgREST returns for the comment embed, before flattening. */
+interface RawCommentRow {
+  id: string;
+  task_id: string;
+  author_id: string | null;
+  body: string;
+  created_at: string;
+  /**
+   * PostgREST returns an OBJECT for a to-one embed and an ARRAY when it cannot
+   * prove the relation is to-one. Both are typed here because both genuinely
+   * occur — a schema change elsewhere can flip it, and code that assumed one
+   * shape would start rendering "Unknown" again with no error anywhere.
+   */
+  profiles?: { full_name: string | null; avatar_url: string | null }
+           | { full_name: string | null; avatar_url: string | null }[]
+           | null;
+}
+
+/** Collapses the embed to flat fields. Not exported — 'use server' rule. */
+function flattenComment(row: RawCommentRow): TaskCommentRow {
+  const profile = Array.isArray(row.profiles) ? row.profiles[0] ?? null : row.profiles ?? null;
+  return {
+    id: row.id,
+    task_id: row.task_id,
+    author_id: row.author_id,
+    body: row.body,
+    created_at: row.created_at,
+    // Trimmed and emptied to null: a whitespace-only full_name would render as
+    // a blank byline, which reads as a rendering bug rather than a missing name.
+    author_name: profile?.full_name?.trim() || null,
+    author_avatar_url: profile?.avatar_url ?? null,
+  };
+}
+
 export interface TaskCommentRow {
   id: string;
   task_id: string;
   author_id: string | null;
   body: string;
   created_at: string;
+  /**
+   * Resolved from public.profiles via the FK join, FLATTENED server-side.
+   *
+   * Deliberately a plain string rather than a nested `profiles` object: the
+   * PostgREST embed returns an object for a to-one relation but an ARRAY when
+   * it cannot prove cardinality, and the shape can change with a schema edit
+   * that touches nothing in this file. Normalising once here means the
+   * component never writes `profiles?.[0]?.full_name ?? profiles?.full_name`.
+   *
+   * null only when author_id is null or the profile is RLS-invisible.
+   */
+  author_name: string | null;
+  author_avatar_url: string | null;
 }
 
 /**
@@ -1037,13 +1110,19 @@ export async function addComment(
         author_id: user.id,
         body: trimmed,
       })
-      .select('id, task_id, author_id, body, created_at')
-      .single<TaskCommentRow>();
+      // FK embed. `profiles:author_id (...)` names the relation explicitly via
+      // the foreign key column — without the `:author_id` disambiguator
+      // PostgREST must guess the relationship, and guesses wrong when a table
+      // has more than one FK into profiles.
+      .select('id, task_id, author_id, body, created_at, profiles:author_id (full_name, avatar_url)')
+      .single<RawCommentRow>();
 
     if (error) {
       console.error('[tasks] addComment insert failed:', error);
       return { error: 'The server rejected this request.' };
     }
+
+    const comment = flattenComment(inserted);
 
     // Emitted AFTER the comment has committed, and awaited but never allowed
     // to fail the request — emitNotification swallows its own errors. A
@@ -1067,7 +1146,7 @@ export async function addComment(
     // The row is returned so the caller can render the PERSISTED comment —
     // with its real database id and server timestamp — rather than a locally
     // fabricated stand-in that would differ from what a reload shows.
-    return { success: true, comment: inserted };
+    return { success: true, comment };
   } catch (err) {
     console.error('[tasks] addComment threw:', err);
     return { error: 'The server rejected this request.' };
@@ -1108,17 +1187,21 @@ export async function fetchCommentsForTask(
 
     const { data, error } = await supabase
       .from('task_comments')
-      .select('id, task_id, author_id, body, created_at')
+      // FK embed. `profiles:author_id (...)` names the relation explicitly via
+      // the foreign key column — without the `:author_id` disambiguator
+      // PostgREST must guess the relationship, and guesses wrong when a table
+      // has more than one FK into profiles.
+      .select('id, task_id, author_id, body, created_at, profiles:author_id (full_name, avatar_url)')
       .eq('task_id', task.id)
       .order('created_at', { ascending: true })
-      .returns<TaskCommentRow[]>();
+      .returns<RawCommentRow[]>();
 
     if (error) {
       console.error('[tasks] fetchCommentsForTask failed:', error);
       return { error: 'Comments could not be loaded.' };
     }
 
-    return data;
+    return data.map(flattenComment);
   } catch (err) {
     console.error('[tasks] fetchCommentsForTask threw:', err);
     return { error: 'Comments could not be loaded.' };

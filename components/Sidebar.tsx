@@ -380,7 +380,16 @@ export default function Sidebar({
                 <span className="text-cyan-400 text-[10px] ml-1">— DEPT HEAD</span>
               )}
             </div>
-            <div className={`text-[10px] truncate ${t.sub}`}>{currentUser.role}</div>
+            {/* Department only. `currentUser.role` is built in app/page.tsx as
+                'Tier N · Department', and rendering the rank beside every
+                operator's name turns the nav rail into a standing hierarchy
+                notice. The department is the operationally useful half.
+
+                currentUser.role is left INTACT rather than reshaped at source:
+                DashboardShell's audit entry for a blocked view mount records it
+                verbatim, and tier is exactly what a security log should carry.
+                This is a presentation change in one widget, not a data change. */}
+            <div className={`text-[10px] truncate ${t.sub}`}>{currentUser.department || 'Unassigned'}</div>
           </div>
           <button
             onClick={(e) => { e.stopPropagation(); onLogout(); }}

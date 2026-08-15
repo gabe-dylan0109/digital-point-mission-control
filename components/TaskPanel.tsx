@@ -513,6 +513,7 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
         setComments(result.map(row => ({
           id: row.id,
           authorId: row.author_id ?? '',
+          authorName: row.author_name,
           body: row.body,
           // public.task_comments has no mentions column — mentions are parsed
           // from the body at notification time, not stored. Empty rather than
@@ -561,6 +562,9 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
     setComments(prev => [...prev, {
       id: result.comment.id,
       authorId: result.comment.author_id ?? currentUser.id,
+      // Server-resolved where available; the viewer's own name is a correct
+      // fallback because this branch only ever renders a comment they authored.
+      authorName: result.comment.author_name ?? currentUser.name,
       body: result.comment.body,
       mentionedUserIds,
       createdAt: result.comment.created_at,
@@ -640,17 +644,13 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
           />
           </div>
 
-          {/* A disabled field with no explanation reads as a broken form. This
-              states the rule once, rather than leaving the operator to infer
-              it from three greyed-out inputs. */}
-          {!canEditFields && (
-            <div className={`mb-4 rounded-xl border px-3 py-2 text-[11px] leading-relaxed ${
-              dark ? 'border-zinc-800 bg-zinc-900/60 text-zinc-400' : 'border-zinc-300 bg-zinc-100 text-zinc-600'
-            }`}>
-              <span className="font-semibold">View-only.</span> This task was created by a higher tier —
-              you can update its status, but not its title, priority or due date.
-            </div>
-          )}
+          {/* The "View-only" banner was removed here deliberately.
+              The disabled inputs are the affordance: a greyed-out field that
+              will not accept a keystroke already says it cannot be edited, and
+              restating that in prose reads as a reprimand for an action the
+              operator has not attempted. The RULE itself is unchanged —
+              canEditFields still gates every field below, and updateTaskDetails
+              plus RLS remain the enforcement point. Only the copy is gone. */}
 
           {/* ── Tab strip ──────────────────────────────────────────────────── */}
           <div className={`flex items-center gap-1 mb-5 border-b ${dark ? 'border-zinc-800' : 'border-zinc-400'}`}>
@@ -1055,17 +1055,27 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
                   <p className={`text-xs ${label}`}>No comments yet.</p>
                 ) : (
                   [...comments].reverse().map(c => {
-                    // Comments have no backing table yet and are authored
-                    // in-session by the viewer, so the viewer plus the live
-                    // roster is the complete resolution set. The mock USERS
-                    // lookup could never match a real profiles UUID.
-                    const author = c.authorId === currentUser.id
-                      ? { name: currentUser.name }
-                      : assignableUsers.find(u => u.id === c.authorId);
+                    // Resolution order, most authoritative first:
+                    //   1. authorName — joined from profiles on the comment row
+                    //   2. the viewer's own name, for their own comments
+                    //   3. the assignable roster, for locally-built comments
+                    //      that predate the join
+                    //
+                    // (3) USED to be the primary path, and was the bug: that
+                    // roster comes from fetchAssignableProfiles(department), so
+                    // it structurally cannot contain a commenter from another
+                    // department. Every cross-department comment rendered
+                    // "Unknown" — not a missing name, a name that was never
+                    // reachable. The join makes (1) answer first and (3) a
+                    // vestigial fallback.
+                    const authorName =
+                      c.authorName
+                      ?? (c.authorId === currentUser.id ? currentUser.name : undefined)
+                      ?? assignableUsers.find(u => u.id === c.authorId)?.name;
                     return (
                       <div key={c.id} className={`rounded-xl border p-3 ${dark ? 'border-zinc-800 bg-bgSurface' : 'border-zinc-400 bg-zinc-300'}`}>
                         <div className="flex items-center justify-between mb-1 gap-2">
-                          <span className={`text-xs font-semibold truncate ${dark ? 'text-white' : 'text-zinc-900'}`}>{author?.name ?? 'Unknown'}</span>
+                          <span className={`text-xs font-semibold truncate ${dark ? 'text-white' : 'text-zinc-900'}`}>{authorName ?? 'Former operator'}</span>
                           <span className={`text-[10px] font-mono shrink-0 ${label}`}>
                             {new Date(c.createdAt).toLocaleString([], { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}
                           </span>
