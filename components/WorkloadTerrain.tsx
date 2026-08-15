@@ -2,8 +2,11 @@
 
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
-import { Billboard, OrbitControls, Text } from '@react-three/drei';
+import { AdaptiveDpr, Billboard, OrbitControls, Text } from '@react-three/drei';
 import { Bloom, EffectComposer } from '@react-three/postprocessing';
+// KernelSize comes from `postprocessing`, the peer library @react-three/
+// postprocessing wraps — it is not re-exported by the React bindings.
+import { KernelSize } from 'postprocessing';
 import * as THREE from 'three';
 import type { Task, User } from '../lib/types';
 import { selectVisibleTasks, toDepartmentSlug, isExecutive, DEPARTMENT_LABELS } from '../lib/data';
@@ -106,8 +109,16 @@ const RISK_LEGEND: { hex: string; label: string }[] = [
   { hex: TERRAIN.critical, label: 'Critical load' },
 ];
 
-/** Grid resolution. 38x38 is the specified floor; 48 reads better at wall scale. */
-const GRID = 48;
+/**
+ * Grid resolution — the spec floor, reverted from 48.
+ *
+ * Not a cosmetic downgrade: vertex count is quadratic. 48x48 = 2,304 vertices
+ * against 38x38 = 1,444, so this removes 37% of the heightfield work, and each
+ * vertex costs a full pass over every territory's Gaussian in sampleHeight().
+ * The geometry is built once in a useMemo, so the saving is on mount and on
+ * every task-data change — not per frame.
+ */
+const GRID = 38;
 /** World extent of the ground plane, centred on the origin. */
 const EXTENT = 60;
 /** Peak height of the busiest department, in world units. */
@@ -391,6 +402,8 @@ function sampleHeight(
  * which keeps a ridge's hue honest where two territories overlap.
  */
 function TerrainMesh({ territories }: { territories: DepartmentTerritory[] }) {
+  const invalidate = useThree(state => state.invalidate);
+
   const geometry = useMemo(() => {
     const geo = new THREE.PlaneGeometry(EXTENT, EXTENT, GRID - 1, GRID - 1);
     // PlaneGeometry is born in XY facing +Z. Rotating the GEOMETRY (not the
@@ -432,6 +445,13 @@ function TerrainMesh({ territories }: { territories: DepartmentTerritory[] }) {
 
   // Geometry is created imperatively, so React will not dispose it on unmount.
   useEffect(() => () => geometry.dispose(), [geometry]);
+
+  // Under frameloop="demand" a new geometry is NOT self-announcing: React
+  // swaps the prop, three holds the new buffer, and nothing draws it until
+  // something unrelated happens to wake the loop. Without this the terrain
+  // would silently keep showing the previous task data — the failure mode
+  // being invisible staleness rather than a crash.
+  useEffect(() => { invalidate(); }, [geometry, invalidate]);
 
   return (
     <mesh geometry={geometry}>
@@ -544,63 +564,156 @@ function PeakLabels({ territories }: { territories: DepartmentTerritory[] }) {
 }
 
 /**
- * CAMERA RECOVERY.
+ * CAMERA RECOVERY — demand-loop edition.
  *
  * OrbitControls is present but heavily damped, and the camera returns to its
  * default three-quarter framing after 60s of no interaction. Without this the
  * wall display keeps whatever angle the last passer-by dragged it to — which
  * is the failure mode a zero-interaction view exists to avoid.
  *
- * The idle clock is driven by the controls' own 'start' event rather than
- * document-level pointer listeners: only actual camera manipulation should
- * postpone the reset, not someone walking past a touch screen.
+ * ── WHY THIS IS NO LONGER A useFrame ────────────────────────────────────
+ * Under frameloop="demand" the render loop sleeps, and useFrame only ticks on
+ * frames something has explicitly invalidated. A useFrame-based idle clock
+ * would therefore stop counting the moment the scene went idle — which is
+ * precisely when it needs to be counting. The timer had to move out of the
+ * render loop entirely and onto setTimeout, which runs regardless.
  *
- * The return is an eased lerp inside useFrame, not a jump — a hard snap on a
- * wall display reads as a glitch.
+ * The animation has the mirror-image problem: nothing draws it unless we ask.
+ * Hence the rAF loop below calling invalidate() on every step to wake the
+ * renderer for exactly the frames the transition needs, then letting it sleep.
  */
 function CameraRecovery() {
-  const { camera } = useThree();
-  const controls = useRef<import('three-stdlib').OrbitControls | null>(null);
-  const lastInteraction = useRef<number>(Date.now());
-  const returning = useRef(false);
+  const camera = useThree(state => state.camera);
+  // Scoped to THIS canvas rather than the module-level invalidate() export,
+  // which targets the default store — correct today, silently wrong the moment
+  // a second Canvas exists anywhere in the tree.
+  const invalidate = useThree(state => state.invalidate);
 
-  const markInteraction = useCallback(() => {
-    lastInteraction.current = Date.now();
-    // Cancels an in-flight return: a passer-by grabbing the view mid-glide
-    // must take control immediately rather than fight the animation.
-    returning.current = false;
+  const controls = useRef<import('three-stdlib').OrbitControls | null>(null);
+  const idleTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const rafId = useRef<number | null>(null);
+  /** True while the return animation is running. Guards the change listener. */
+  const isRecovering = useRef(false);
+
+  /** Stops an in-flight return and releases the frame. Idempotent. */
+  const cancelRecovery = useCallback(() => {
+    if (rafId.current !== null) {
+      cancelAnimationFrame(rafId.current);
+      rafId.current = null;
+    }
+    isRecovering.current = false;
   }, []);
 
-  useFrame((_, delta) => {
-    const idleFor = Date.now() - lastInteraction.current;
-    if (!returning.current && idleFor > IDLE_RESET_MS) returning.current = true;
-    if (!returning.current) return;
+  /**
+   * Eases the camera home, waking the renderer one frame at a time.
+   *
+   * Eased, not snapped: a hard jump on a wall display reads as a glitch.
+   */
+  const resetCamera = useCallback(() => {
+    cancelRecovery();
+    isRecovering.current = true;
 
-    // Frame-rate independent easing. A bare `lerp(x, 0.02)` runs twice as fast
-    // at 120Hz as at 60Hz; this converges in the same wall-clock time on both.
-    const t = 1 - Math.pow(0.12, delta);
-    camera.position.lerp(HOME_POS, t);
+    let previous = performance.now();
 
-    if (controls.current) {
-      controls.current.target.lerp(HOME_TARGET, t);
-      controls.current.update();
-    }
+    const step = () => {
+      const now = performance.now();
+      // Frame-rate independent easing. A bare lerp(x, 0.02) converges twice as
+      // fast at 120Hz as at 60Hz; this takes the same wall-clock time on both.
+      // Delta is clamped: the first step after a wake-up can carry a large gap
+      // that would otherwise teleport the camera most of the way home.
+      const delta = Math.min((now - previous) / 1000, 0.05);
+      previous = now;
 
-    // Settled — stop lerping so the camera is not permanently animating.
-    if (camera.position.distanceTo(HOME_POS) < 0.05) {
-      camera.position.copy(HOME_POS);
-      controls.current?.target.copy(HOME_TARGET);
-      controls.current?.update();
-      returning.current = false;
-      lastInteraction.current = Date.now();
-    }
-  });
+      const t = 1 - Math.pow(0.12, delta);
+      camera.position.lerp(HOME_POS, t);
+
+      if (controls.current) {
+        controls.current.target.lerp(HOME_TARGET, t);
+        controls.current.update();
+      }
+
+      // THE WAKE-UP. Without this the maths above runs and nothing is ever
+      // drawn — the camera would teleport home the next time some unrelated
+      // event happened to invalidate the scene.
+      invalidate();
+
+      if (camera.position.distanceTo(HOME_POS) < 0.01) {
+        // Snap to exact values so the resting state is deterministic rather
+        // than "within 0.01 of home", which would drift over many recoveries.
+        camera.position.copy(HOME_POS);
+        controls.current?.target.copy(HOME_TARGET);
+        controls.current?.update();
+        invalidate();
+
+        rafId.current = null;
+        isRecovering.current = false;
+        return; // No further rAF — the loop is allowed to sleep.
+      }
+
+      rafId.current = requestAnimationFrame(step);
+    };
+
+    rafId.current = requestAnimationFrame(step);
+  }, [camera, invalidate, cancelRecovery]);
+
+  /** (Re)arms the 60s idle countdown. */
+  const armIdleTimer = useCallback(() => {
+    if (idleTimer.current) clearTimeout(idleTimer.current);
+    idleTimer.current = setTimeout(resetCamera, IDLE_RESET_MS);
+  }, [resetCamera]);
+
+  useEffect(() => {
+    const instance = controls.current;
+    if (!instance) return;
+
+    const onChange = () => {
+      // controls.update() inside resetCamera ALSO emits 'change'. Without this
+      // guard the recovery animation would continuously re-arm its own idle
+      // timer, and — worse — read as user interaction.
+      if (isRecovering.current) return;
+      armIdleTimer();
+    };
+
+    // A real pointer grab cancels an in-flight return immediately: someone
+    // reaching for the display must take control, not fight the animation.
+    const onStart = () => {
+      cancelRecovery();
+      armIdleTimer();
+    };
+
+    instance.addEventListener('change', onChange);
+    instance.addEventListener('start', onStart);
+
+    // Armed on mount so an untouched display still settles to its default
+    // framing 60s after load.
+    armIdleTimer();
+
+    return () => {
+      // MEMORY SAFETY — all three teardowns are required and none is optional:
+      //   • the listeners hold a closure over this component's refs
+      //   • a pending setTimeout would fire resetCamera against an unmounted
+      //     camera, throwing inside a timer nobody is catching
+      //   • an in-flight rAF would keep calling invalidate() on a disposed
+      //     store, which is exactly how a "sleeping" canvas ends up pinned at
+      //     100% GPU after the view is closed
+      instance.removeEventListener('change', onChange);
+      instance.removeEventListener('start', onStart);
+      if (idleTimer.current) clearTimeout(idleTimer.current);
+      cancelRecovery();
+    };
+  }, [armIdleTimer, cancelRecovery]);
 
   return (
     <OrbitControls
       ref={controls}
-      // Heavily damped per the zero-interaction doctrine: the view should feel
-      // weighted, not flick-scrollable.
+      // Drops resolution WHILE dragging and restores on release. Interaction is
+      // the one moment the scene redraws every frame, and a passer-by will not
+      // notice half-res during a spin — but will notice a stutter.
+      regress
+      // Damping is demand-safe: drei's OrbitControls invalidates on every
+      // 'change', and its own useFrame then calls controls.update(), which
+      // emits the next 'change'. The glide self-sustains until it settles and
+      // then stops — verified against the drei source, not assumed.
       enableDamping
       dampingFactor={0.03}
       rotateSpeed={0.35}
@@ -613,10 +726,80 @@ function CameraRecovery() {
       minDistance={30}
       maxDistance={120}
       target={HOME_TARGET.clone()}
-      onStart={markInteraction}
-      onChange={() => { if (!returning.current) markInteraction(); }}
     />
   );
+}
+
+/**
+ * PERFORMANCE WATCHDOG — what makes `performance={{ min: 0.5 }}` real.
+ *
+ * ⚠ THE CANVAS PROP ALONE DOES NOTHING. R3F's adaptive performance is not an
+ * FPS monitor: `performance.min` only bounds how far `performance.current` may
+ * fall, and `current` only falls when something calls `regress()`. Nothing in
+ * R3F measures frame rate and regresses on its own. Ship the prop without a
+ * regression source and the scene renders at full resolution forever while the
+ * config file claims otherwise — a fix that reads as applied and is not.
+ *
+ * This closes that loop: it measures real frame time and calls regress() when
+ * the scene misses its budget. <AdaptiveDpr> then acts on the lowered
+ * `current` and actually drops the render resolution.
+ *
+ * ⚠ DEMAND-LOOP CORRECTION. Under frameloop="demand", `delta` is the time
+ * since the last RENDERED frame, not since the last display refresh. An
+ * isolated wake-up after ten idle seconds arrives with delta ~10000ms — which
+ * naively reads as a catastrophically slow frame. Twelve unrelated wake-ups
+ * would then trip a regression on a scene that never dropped a frame at all.
+ *
+ * So a frame only counts as slow when its delta lands in the band that
+ * indicates CONTINUOUS rendering: slower than the budget, but fast enough that
+ * the loop is plainly running (a drag, or the recovery animation). Anything
+ * above WAKE_FRAME_MS is treated as a wake-up and clears the streak.
+ *
+ * SLOW_FRAME_MS is 20ms, not 16.7: a 60Hz budget with no headroom would
+ * regress on ordinary jitter (a GC pause, a tab repaint) and leave the display
+ * permanently at half resolution. 20ms tolerates a dropped frame here and
+ * there and only reacts to sustained load.
+ *
+ * The 12-frame streak requirement is the other half of that: one slow frame is
+ * noise, twelve consecutive slow frames is a GPU that cannot keep up. R3F
+ * restores `current` on its own after the regression debounce, so recovery
+ * needs no code here.
+ */
+const SLOW_FRAME_MS = 20;
+/** Above this, the frame is a demand wake-up rather than a slow render. */
+const WAKE_FRAME_MS = 250;
+const SLOW_FRAME_STREAK = 12;
+
+function PerformanceWatchdog() {
+  const { performance: perf } = useThree();
+  const slowStreak = useRef(0);
+
+  useFrame((_, delta) => {
+    // delta is seconds; compare in ms so the constants read as frame budgets.
+    const frameMs = delta * 1000;
+
+    // A wake-up frame after an idle gap says nothing about GPU load.
+    if (frameMs > WAKE_FRAME_MS) {
+      slowStreak.current = 0;
+      return;
+    }
+
+    if (frameMs > SLOW_FRAME_MS) {
+      slowStreak.current += 1;
+      if (slowStreak.current >= SLOW_FRAME_STREAK) {
+        perf.regress();
+        // Reset so the next regression needs a fresh streak — otherwise every
+        // subsequent frame re-triggers and the debounce never gets to restore.
+        slowStreak.current = 0;
+      }
+    } else {
+      // A single good frame clears the streak: the requirement is CONSECUTIVE
+      // slow frames, not a running tally that eventually trips on noise.
+      slowStreak.current = 0;
+    }
+  });
+
+  return null;
 }
 
 export interface WorkloadTerrainProps {
@@ -674,10 +857,28 @@ export default function WorkloadTerrain({
         // sage, muddying the one channel that carries meaning here.
         flat
         camera={{ position: HOME_POS.toArray(), fov: 42, near: 0.1, far: 400 }}
-        dpr={[1, 2]}
+        // Hard cap at 1, replacing dpr={[1, 2]}. THIS IS THE SINGLE LARGEST WIN
+        // here: on a 2x display the old range rendered 4x the pixels, and the
+        // bloom pass runs per-pixel over the full framebuffer — so DPR 2 cost
+        // roughly 4x the post-processing work, not 2x. A glowing wireframe
+        // gains almost nothing from Retina density; the bloom itself is a blur.
+        // The scene is static geometry: nothing animates unless the camera is
+        // moving or the task data changed. Under "always" the GPU redrew an
+        // identical frame 60x a second, indefinitely, on a display running
+        // 24/7. Under "demand" it draws once and sleeps until something calls
+        // invalidate() — which drei's OrbitControls does on interaction, and
+        // CameraRecovery does per-frame during its return animation.
+        frameloop="demand"
+        dpr={1}
+        // Lets R3F drop the effective resolution to 0.5x under load. Inert on
+        // its own — see the PerformanceWatchdog note below for what actually
+        // drives it.
+        performance={{ min: 0.5 }}
         // antialias stays ON despite the bloom pass: the wireframe is all thin
-        // diagonal lines, which is the worst case for stair-stepping, and the
-        // constitution names harsh aliasing explicitly.
+        // diagonal lines — the worst case for stair-stepping — and with DPR now
+        // pinned to 1 there is no supersampling left to hide it. The
+        // constitution names harsh aliasing explicitly, and MSAA on a
+        // 1,444-vertex scene is far cheaper than the DPR 2 it replaces.
         gl={{ antialias: true }}
       >
         <color attach="background" args={[TERRAIN.bg]} />
@@ -691,6 +892,16 @@ export default function WorkloadTerrain({
         <TerrainMesh territories={territories} />
         <PeakLabels territories={territories} />
         <CameraRecovery />
+        <PerformanceWatchdog />
+        {/* Acts on performance.current, which the watchdog above drives. Scales
+            the render target down to performance.min (0.5) under sustained
+            load and back up when it clears.
+
+            `pixelated` upscales with nearest-neighbour rather than a smooth
+            filter. On a wireframe that is the honest choice: a bilinear upscale
+            turns crisp 1px lines into a blurry smear that reads as broken,
+            whereas visible pixel steps read as a deliberate low-res mode. */}
+        <AdaptiveDpr pixelated />
 
         {/* ── BLOOM ───────────────────────────────────────────────────────
             ⚠ EffectComposer is a SIBLING of the scene contents, not a wrapper
@@ -711,15 +922,30 @@ export default function WorkloadTerrain({
             0.22 threshold keeps the dim far-field grid out of the bloom so it
             still recedes into fog; 0.85 intensity glows the near ridges without
             clipping. luminanceSmoothing softens the cut so the threshold is not
-            a visible hard edge partway down a slope. mipmapBlur gives the wide,
-            soft falloff rather than a tight halo. */}
+            a visible hard edge partway down a slope. The wide, soft falloff now
+            comes from a LARGE Gaussian kernel — see the note on the Bloom
+            element below for why mipmapBlur was dropped. */}
         <EffectComposer>
           <Bloom
-            mipmapBlur
+            // mipmapBlur REMOVED. It builds a mip chain every frame and
+            // downsamples/upsamples across all levels — physically the nicest
+            // falloff, and the most expensive thing in this scene now that the
+            // geometry is static and unlit.
+            //
+            // Replaced by a single Gaussian at LARGE kernel, rendered at half
+            // resolution. resolutionScale={0.5} is the cheap-glow lever: bloom
+            // is a blur, so computing it at half res and scaling up is visually
+            // near-identical and costs a quarter of the fragment work. The
+            // large kernel restores the wide, soft falloff mipmapBlur was
+            // providing, so the neon aesthetic survives the swap.
+            kernelSize={KernelSize.LARGE}
+            resolutionScale={0.5}
+            // Threshold/intensity carried over unchanged — they were calibrated
+            // against this exact palette, and retuning them here would silently
+            // undo the over-exposure fix from the previous pass.
             intensity={0.85}
             luminanceThreshold={0.22}
             luminanceSmoothing={0.5}
-            radius={0.7}
           />
         </EffectComposer>
       </Canvas>
