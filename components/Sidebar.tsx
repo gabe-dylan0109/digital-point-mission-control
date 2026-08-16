@@ -282,9 +282,6 @@ export default function Sidebar({
         </p>
       </div>
 
-      {/* -mt-2 removed: it was a negative-margin hack compensating for the
-          very dead space that has now been removed at source. Keeping both
-          would pull the first nav item under the label. */}
       <div className="space-y-0.5 flex-1">
         {visibleNavItems.map(item => {
           const label = (item.id === 'board' && isTier3) ? 'My Desk' : item.label;

@@ -4,7 +4,8 @@ import { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import type { Task, User } from '../lib/types';
 import { selectVisibleTasks, tierAsString, canEditTaskFields } from '../lib/data';
-import { fetchAssignableProfiles, type AssignableProfileRow } from '../app/actions/task.actions';
+import { fetchAssignableProfiles, updateTaskDetails, type AssignableProfileRow } from '../app/actions/task.actions';
+import { useOptimisticAction } from '../hooks/useOptimisticAction';
 import TaskPanel from './TaskPanel';
 
 /**
@@ -141,6 +142,8 @@ export default function TimelineCalendar({ currentUser, tasks, setTasks, dark }:
     };
   }, [expandedDay, closeOverflow]);
   const [restrictionWarning, setRestrictionWarning] = useState<string | null>(null);
+  /** Optimistic/rollback/refresh cycle for drag-to-reschedule. */
+  const dueDateAction = useOptimisticAction();
 
   // Live roster, replacing the mock getUserById() lookup. assigneeId holds a
   // public.profiles UUID, which the old static array could never match — so
@@ -198,20 +201,56 @@ export default function TimelineCalendar({ currentUser, tasks, setTasks, dark }:
   // infrastructure that doesn't exist.
   const handleDropOnDate = (fullDate: string) => {
     const task = tasks.find(tk => tk.id === draggedTaskId);
-    if (task) {
-      const isTier1 = tierAsString(currentUser.tier).includes('Tier 1');
-      const isTier2 = tierAsString(currentUser.tier).includes('Tier 2');
-      const authorized = isTier1 || (isTier2 && task.assigneeId !== currentUser.id);
-
-      if (authorized) {
-        setTasks(prev => prev.map(tk => tk.id === task.id ? { ...tk, dueDate: fullDate } : tk));
-      } else {
-        setRestrictionWarning('Clearance restricted: You cannot modify this deadline.');
-        window.setTimeout(() => setRestrictionWarning(null), 3200);
-      }
-    }
     setDraggedTaskId(null);
     setDragOverDate(null);
+    if (!task) return;
+
+    // ── UNIFIED RBAC ────────────────────────────────────────────────────
+    //
+    // canEditTaskFields is the SAME call the drag affordance uses at the pill
+    // (`canDrag`), which is the entire point. This gate was previously a
+    // hand-rolled `isTier1 || (isTier2 && task.assigneeId !== currentUser.id)`
+    // — a second, independent answer to "may this person move this deadline",
+    // and it disagreed with the affordance. A Tier 2 operator dragging their
+    // own task got a draggable pill and then a refusal on release: the UI said
+    // yes, the handler said no.
+    //
+    // Dragging a pill IS editing the due date, so it must be gated by exactly
+    // the rule that gates the due-date input. One rule, one answer.
+    if (!canEditTaskFields(currentUser, task, tierById)) {
+      setRestrictionWarning('Clearance restricted: You cannot modify this deadline.');
+      window.setTimeout(() => setRestrictionWarning(null), 3200);
+      return;
+    }
+
+    // No-op drop onto the day it already sits on. Returning early avoids a
+    // pointless write and a spurious router.refresh().
+    const previousDueDate = task.dueDate;
+    if (previousDueDate === fullDate) return;
+
+    // ── P1 GHOST WRITE FIX ──────────────────────────────────────────────
+    //
+    // This handler previously called setTasks() and NOTHING else. No Server
+    // Action, no network call — the pill moved, local state updated, and the
+    // database never heard about it, so the deadline reverted on refresh.
+    //
+    // Routed through useOptimisticAction so it gets the same guarantees the
+    // board and Vault drags now have: optimistic move, real write, automatic
+    // rollback on refusal, and a router.refresh() inside a transition.
+    void dueDateAction.execute({
+      optimisticUpdate: () =>
+        setTasks(prev => prev.map(tk => (tk.id === task.id ? { ...tk, dueDate: fullDate } : tk))),
+      // Reverts THIS task's dueDate rather than restoring a snapshot of the
+      // whole array. A snapshot taken before the write would also undo any
+      // unrelated task that changed while the request was in flight —
+      // rolling back one field is the narrower and more honest undo.
+      rollbackUpdate: () =>
+        setTasks(prev => prev.map(tk => (tk.id === task.id ? { ...tk, dueDate: previousDueDate } : tk))),
+      // task.id is the DISPLAY key ('DP-041'), which is exactly what
+      // updateTaskDetails expects — it resolves the uuid server-side. Passing
+      // task.rowId here would silently match no row (DP-FIND-81).
+      action: () => updateTaskDetails(task.id, { dueDate: fullDate }),
+    });
   };
 
   const t = {
@@ -496,6 +535,26 @@ export default function TimelineCalendar({ currentUser, tasks, setTasks, dark }:
             setSelectedTask(updated);
           }}
         />
+      )}
+
+      {/* Write-failure banner. Distinct from the clearance warning below: that
+          one is a client-side refusal (you may not do this), this one is a
+          server refusal AFTER an optimistic move already rolled back (the
+          system could not do it). Dismissed by hand rather than on a timer —
+          a silently reverted deadline is worth an explicit acknowledgement. */}
+      {dueDateAction.error && (
+        <div className="fixed bottom-6 right-6 z-50">
+          <div className={`flex items-start gap-3 rounded-xl border px-4 py-3 text-sm font-medium shadow-2xl ${dark ? 'bg-bgPanel border-rose-900 text-rose-400' : 'bg-white border-rose-300 text-rose-600'}`}>
+            <span>{dueDateAction.error}</span>
+            <button
+              type="button"
+              onClick={dueDateAction.clearError}
+              className="shrink-0 text-xs font-semibold uppercase tracking-wide hover:opacity-70"
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
       )}
 
       {/* Clearance-restriction warning — self-dismissing local banner, no
