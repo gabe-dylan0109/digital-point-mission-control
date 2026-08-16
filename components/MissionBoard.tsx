@@ -784,13 +784,43 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
             value={selectedProjectId}
             onChange={e => setSelectedProjectId(e.target.value)}
             aria-label="Filter by project"
-            className={`shrink-0 bg-transparent border-b text-sm outline-none focus:ring-0 cursor-pointer py-1 ${
-              dark ? 'border-zinc-600 text-zinc-300' : 'border-zinc-500 text-zinc-700'
+            // `dp-select` restores the class every other select in this codebase
+            // carries and this one was missing — it applies appearance-none plus
+            // the inline-SVG caret. Without it the browser draws its own arrow
+            // and its own control chrome, which is half of why this dropdown
+            // looked unstyled next to the rest of the header.
+            //
+            // bg is now EXPLICIT rather than bg-transparent. A transparent
+            // select reads fine closed (it borrows the header behind it) and
+            // breaks open: the popup is painted by the OS, so on Windows/Chrome
+            // it renders white while the inherited text-zinc-300 stays light
+            // grey — light-on-light, effectively invisible.
+            className={`dp-select shrink-0 cursor-pointer rounded-md border px-2.5 py-1.5 pr-9 text-sm outline-none transition-colors ${
+              dark
+                ? 'border-white/10 bg-zinc-900 text-white focus:border-cyan-500/60 focus:ring-1 focus:ring-cyan-500/40'
+                : 'border-zinc-300 bg-white text-zinc-900 focus:border-cyan-500/60 focus:ring-1 focus:ring-cyan-500/30'
             }`}
           >
-            <option value="">All Projects</option>
+            {/* ⚠ EVERY <option> CARRIES ITS OWN COLOURS, DELIBERATELY.
+                Option elements are rendered by the platform, not the page —
+                they do NOT inherit background or colour from the parent select
+                on Windows or Linux. Styling only the select leaves the open
+                list at OS defaults, which is the bug being fixed here. The
+                classes look redundant against the select's own; they are not. */}
+            <option
+              value=""
+              className={dark ? 'bg-zinc-900 text-zinc-400' : 'bg-white text-zinc-500'}
+            >
+              All Projects
+            </option>
             {projects.map(p => (
-              <option key={p.id} value={p.id}>[{p.display_key}] {p.title}</option>
+              <option
+                key={p.id}
+                value={p.id}
+                className={dark ? 'bg-zinc-900 text-white' : 'bg-white text-zinc-900'}
+              >
+                [{p.display_key}] {p.title}
+              </option>
             ))}
           </select>
 

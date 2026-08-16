@@ -275,7 +275,11 @@ function anchorFor(index: number, total: number): [number, number] {
  *   3. Every figure below — openCount, overdueCount, headcount — is a
  *      `.filter().length` or a Set size over that local array. There is no
  *      COUNT(*), no RPC, no second fetch, and no server aggregate anywhere in
- *      this file. Grep it: the string 'supabase' does not appear.
+ *      this file. The check that actually holds: this module's import list is
+ *      react, three, fiber, drei, postprocessing, lib/types and lib/data —
+ *      no client, no action module, no data layer of any kind. Verify by
+ *      reading the imports at the top rather than grepping for a vendor name,
+ *      which this comment would itself match.
  *
  *   4. A department with zero VISIBLE tasks is omitted entirely — it never
  *      enters the returned array, so it has no anchor, contributes nothing to
