@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useMemo, useCallback } from 'react';
+import { useState, useEffect, useMemo, useCallback, Suspense } from 'react';
 import { createBrowserClient } from '@supabase/ssr';
 import type { User, Task, ViewId } from '../lib/types';
 import { isExecutive, tierAsString, type AuditLogEntry } from '../lib/data';
@@ -285,6 +285,22 @@ export default function DashboardShell({ currentUser: initialUser, tasks: initia
           </div>
         )}
         {currentView === 'board' && (
+          /* Suspense is REQUIRED, not defensive. MissionBoard calls
+             useSearchParams() for the project filter, and Next 14 refuses to
+             build a route containing an unsuspended useSearchParams unless the
+             whole route opts out of static rendering — the error is
+             "useSearchParams() should be wrapped in a suspense boundary",
+             raised at build time, not runtime.
+     
+             This route is already dynamic (app/page.tsx reads cookies), so the
+             build passes either way today. The boundary is here so that stays
+             true if the page is ever made static: without it, that change
+             would fail the build in a file that has nothing to do with search
+             params.
+     
+             The fallback is deliberately null — the board resolves in the same
+             tick client-side, and a spinner would flash on every mount. */
+          <Suspense fallback={null}>
           <MissionBoard
             currentUser={currentUser}
             tasks={tasks}
@@ -293,6 +309,7 @@ export default function DashboardShell({ currentUser: initialUser, tasks: initia
             auditLog={auditLog}
             onAddAuditEntry={handleAddAuditEntry}
           />
+          </Suspense>
         )}
         {currentView === 'ops' && (
           <DepartmentOps

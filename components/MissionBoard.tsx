@@ -2,6 +2,7 @@
 
 import { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import dynamic from 'next/dynamic';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import type { Task, TaskStatus, TaskPriority, User } from '../lib/types';
 
 /** Canonical priority vocabulary — uppercase, matching the DB column. */
@@ -602,10 +603,50 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
    * task silently vanishing from the board is worse than one shown without a
    * project header.
    */
-  /** Command Filter — '' means All Projects. Empty string rather than null so
-      it binds straight to <select value>; a null there makes React treat the
-      control as uncontrolled. */
-  const [selectedProjectId, setSelectedProjectId] = useState('');
+  // ── COMMAND FILTER — URL-BACKED ─────────────────────────────────────────
+  //
+  // Was useState(''), which lost the selection on every navigation away and
+  // back, and made the filtered view impossible to share or reload into.
+  //
+  // The URL is now the single source of truth: there is deliberately NO local
+  // mirror of this value. A useState synced to searchParams via useEffect is
+  // the usual shape here and it is a bug factory — two stores for one fact,
+  // with a render in between where they disagree (browser Back updates the URL
+  // but not the state until the effect flushes, so the dropdown briefly shows
+  // the wrong project).
+  const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+
+  /** '' means All Projects — binds straight to <select value>. */
+  const selectedProjectId = searchParams.get('projectId') ?? '';
+
+  /**
+   * Writes the filter to the URL.
+   *
+   * router.replace, not push: a filter change is not a navigation step. With
+   * push, an operator trying five projects would need five Back presses to
+   * leave the board.
+   *
+   * scroll:false is REQUIRED — Next scrolls to top on navigation by default,
+   * so without it changing the dropdown would yank a scrolled board back to
+   * the first swimlane.
+   *
+   * Built from the EXISTING params, never from scratch: this route also
+   * carries ?taskId= and ?chatId= deep links from the notification tray, and
+   * a fresh URLSearchParams would silently drop them mid-session.
+   */
+  const handleProjectFilterChange = useCallback((projectId: string) => {
+    const params = new URLSearchParams(searchParams.toString());
+    // Deleted rather than set to '': ?projectId= is noise in a shared link,
+    // and `.get()` returns '' for it anyway, so the two are equivalent to read
+    // and only one is clean to look at.
+    if (projectId) params.set('projectId', projectId);
+    else params.delete('projectId');
+
+    const query = params.toString();
+    router.replace(query ? `${pathname}?${query}` : pathname, { scroll: false });
+  }, [router, pathname, searchParams]);
 
   const swimlanes = useMemo(() => {
     const byProject = new Map<string, Task[]>();
@@ -782,7 +823,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
               when the header wraps. */}
           <select
             value={selectedProjectId}
-            onChange={e => setSelectedProjectId(e.target.value)}
+            onChange={e => handleProjectFilterChange(e.target.value)}
             aria-label="Filter by project"
             // `dp-select` restores the class every other select in this codebase
             // carries and this one was missing — it applies appearance-none plus

@@ -1,10 +1,21 @@
 'use client';
 
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo, useEffect, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import type { Task, User } from '../lib/types';
 import { selectVisibleTasks, tierAsString, canEditTaskFields } from '../lib/data';
 import { fetchAssignableProfiles, type AssignableProfileRow } from '../app/actions/task.actions';
 import TaskPanel from './TaskPanel';
+
+/**
+ * Pills shown per day cell before the remainder collapses into "+N more".
+ *
+ * Module scope, not inside the render loop: the cell slices with it and the
+ * overflow popover slices past it. Two local copies would silently disagree
+ * the moment one changed — the popover would list a task the cell was already
+ * showing, or skip one entirely.
+ */
+const OVERFLOW_AFTER = 3;
 
 /** Mirrors app/page.tsx — public.profiles stores full_name only. */
 function deriveInitials(name: string): string {
@@ -31,6 +42,49 @@ export default function TimelineCalendar({ currentUser, tasks, setTasks, dark }:
   const [selectedTask, setSelectedTask] = useState<Task | null>(null);
   const [draggedTaskId, setDraggedTaskId] = useState<string | null>(null);
   const [dragOverDate, setDragOverDate] = useState<string | null>(null);
+
+  /**
+   * Overflow popover. Two pieces of state, not one:
+   *   expandedDay — WHICH day's remainder is open (the cell's fullDate)
+   *   anchorRect  — WHERE to draw it, measured from the trigger button
+   *
+   * The rect is captured at click time rather than read during render because
+   * the popover is portalled out of the grid (see below) and therefore has no
+   * positioned ancestor to lay out against.
+   */
+  const [expandedDay, setExpandedDay] = useState<string | null>(null);
+  const [anchorRect, setAnchorRect] = useState<DOMRect | null>(null);
+
+  const closeOverflow = useCallback(() => {
+    setExpandedDay(null);
+    setAnchorRect(null);
+  }, []);
+
+  /**
+   * Dismissal. Escape and scroll, plus the backdrop rendered with the popover.
+   *
+   * Scroll closes rather than repositions: the popover is `fixed` at
+   * coordinates captured on click, so it would otherwise detach and float over
+   * an unrelated part of the calendar as the page moves. Closing is honest;
+   * tracking would mean a resize/scroll listener recomputing every frame for a
+   * transient menu.
+   */
+  useEffect(() => {
+    if (!expandedDay) return;
+
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') closeOverflow(); };
+    window.addEventListener('keydown', onKey);
+    // capture:true — the scroll happens on an inner container, and scroll
+    // events do not bubble, so a listener on window would never fire.
+    window.addEventListener('scroll', closeOverflow, true);
+    window.addEventListener('resize', closeOverflow);
+
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('scroll', closeOverflow, true);
+      window.removeEventListener('resize', closeOverflow);
+    };
+  }, [expandedDay, closeOverflow]);
   const [restrictionWarning, setRestrictionWarning] = useState<string | null>(null);
 
   // Live roster, replacing the mock getUserById() lookup. assigneeId holds a
@@ -191,8 +245,7 @@ export default function TimelineCalendar({ currentUser, tasks, setTasks, dark }:
              * height; the remainder is surfaced as a count rather than hidden,
              * so the day never under-reports its load.
              */
-            const MAX_VISIBLE = 3;
-            const visibleTasks = dayTasks.slice(0, MAX_VISIBLE);
+            const visibleTasks = dayTasks.slice(0, OVERFLOW_AFTER);
             const overflowCount = dayTasks.length - visibleTasks.length;
             return (
               <div
@@ -245,12 +298,26 @@ export default function TimelineCalendar({ currentUser, tasks, setTasks, dark }:
                   })}
 
                   {/* DP-FIND-92 — the hidden remainder is COUNTED, never
-                      silently dropped. Clicking opens the first hidden task
-                      so the overflow is reachable, not merely acknowledged. */}
+                      silently dropped.
+                      
+                      This used to call setSelectedTask(dayTasks[MAX_VISIBLE]),
+                      which opened the FIRST hidden task and nothing else. On a
+                      9-task day that made five tasks unreachable while the
+                      button implied otherwise — the count said "+6 more" and
+                      the click delivered exactly one, chosen by array order. It
+                      now opens a list and lets the operator pick. */}
                   {overflowCount > 0 && (
                     <button
                       type="button"
-                      onClick={() => setSelectedTask(dayTasks[MAX_VISIBLE])}
+                      aria-haspopup="dialog"
+                      aria-expanded={expandedDay === cell.fullDate}
+                      onClick={e => {
+                        if (expandedDay === cell.fullDate) { closeOverflow(); return; }
+                        // Measured here, from the element actually clicked —
+                        // a ref would need one per cell.
+                        setAnchorRect(e.currentTarget.getBoundingClientRect());
+                        setExpandedDay(cell.fullDate);
+                      }}
                       className={`w-full rounded-full border border-dashed px-2 py-0.5 text-[10px] font-semibold transition-colors ${
                         dark
                           ? 'border-zinc-700 text-zinc-400 hover:border-zinc-500 hover:text-white'
@@ -266,6 +333,97 @@ export default function TimelineCalendar({ currentUser, tasks, setTasks, dark }:
           })}
         </div>
       </div>
+
+      {/* ── OVERFLOW POPOVER ─────────────────────────────────────────────
+          ⚠ PORTALLED TO document.body, NOT rendered inside the cell.
+
+          The grid wrapper carries `overflow-hidden` (it clips the square cell
+          borders so the container's rounded-xl corners read cleanly). An
+          absolutely-positioned child of a cell is therefore CLIPPED at the
+          grid edge — the popover would be sliced in half on the last column
+          and invisible below the last row. Removing that overflow-hidden would
+          fix the popover and break the corners.
+
+          A portal escapes the stacking and clipping context entirely, which is
+          the case guardrail 1 anticipates. Position is `fixed` from the
+          measured anchor rect, since the portal has no positioned ancestor. */}
+      {expandedDay && anchorRect && typeof document !== 'undefined' && createPortal(
+        (() => {
+          // Record, not a Map — index access. MAX_VISIBLE is declared inside
+          // the cell loop and is out of scope here, so the 3 is repeated
+          // rather than reached for; the constant below keeps them tied.
+          const hidden: Task[] = (tasksByDate[expandedDay] ?? []).slice(OVERFLOW_AFTER);
+          const WIDTH = 264;
+          // Clamped into the viewport so a cell in the last column opens
+          // leftward instead of off-screen, and never sits under the edge.
+          const left = Math.min(Math.max(anchorRect.left, 12), window.innerWidth - WIDTH - 12);
+          // Flips above the trigger when there is no room below — the bottom
+          // row of a calendar is exactly where the remainder is most likely.
+          const spaceBelow = window.innerHeight - anchorRect.bottom;
+          const flipUp = spaceBelow < 260;
+
+          return (
+            <>
+              {/* Backdrop. Transparent but present: it captures the next click
+                  anywhere on the page, which is what makes "click outside to
+                  dismiss" work without a document-level listener that would
+                  also swallow the trigger's own click. */}
+              <div className="fixed inset-0 z-40" onClick={closeOverflow} />
+
+              <div
+                role="dialog"
+                aria-label={`Tasks on ${expandedDay}`}
+                style={{
+                  position: 'fixed',
+                  left,
+                  width: WIDTH,
+                  ...(flipUp
+                    ? { bottom: window.innerHeight - anchorRect.top + 6 }
+                    : { top: anchorRect.bottom + 6 }),
+                }}
+                className={`z-50 max-h-64 overflow-y-auto rounded-2xl border p-2 shadow-2xl backdrop-blur-xl ${
+                  dark
+                    ? 'border-white/10 bg-zinc-900/95 shadow-black/60'
+                    : 'border-zinc-300 bg-white/95 shadow-zinc-400/40'
+                }`}
+              >
+                <p className={`px-2 pb-1.5 pt-0.5 text-[10px] font-semibold uppercase tracking-wider ${t.sub}`}>
+                  {hidden.length} more on {expandedDay}
+                </p>
+
+                <div className="space-y-1">
+                  {hidden.map(tk => {
+                    const user = tk.assigneeId ? initialsById.get(tk.assigneeId) : undefined;
+                    return (
+                      <button
+                        key={tk.id}
+                        type="button"
+                        onClick={() => {
+                          // Close FIRST: leaving the popover mounted behind the
+                          // task drawer would keep a z-50 layer over the modal.
+                          closeOverflow();
+                          setSelectedTask(tk);
+                        }}
+                        className={`flex w-full items-center gap-2 rounded-xl px-2 py-1.5 text-left transition-colors ${
+                          dark ? 'hover:bg-white/5' : 'hover:bg-zinc-100'
+                        }`}
+                      >
+                        <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${STATUS_DOT[tk.status]}`} />
+                        <span className={`shrink-0 font-mono text-[10px] ${t.sub}`}>{tk.id}</span>
+                        {/* Full title, unlike the 4-char cell pill — space is
+                            the entire reason this popover exists. */}
+                        <span className={`truncate text-xs ${t.text}`}>{tk.title}</span>
+                        {user && <span className={`ml-auto shrink-0 text-[10px] ${t.sub}`}>{user.initials}</span>}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </>
+          );
+        })(),
+        document.body
+      )}
 
       {selectedTask && (
         <TaskPanel
