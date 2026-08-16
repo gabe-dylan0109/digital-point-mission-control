@@ -262,11 +262,21 @@ export default function Sidebar({
           left-aligns the mark; text-left would not, since the child is an
           <Image>, not text.
 
-          h-24 -> h-12 is a render-size change only. The asset is untouched
-          (Logo still resolves the same two PNGs), and 96px of chrome in a
-          280px rail was the bulk of the vertical space being reclaimed. */}
+          SIZING — the asset is SQUARE (8334x8334, measured), not a wide
+          wordmark. Height therefore sets width too, and "DIGITAL POINT" is
+          text rendered INSIDE that square, so it scales with the tile rather
+          than filling it. h-12 put the whole lockup in a 48px box and the
+          wordmark became unreadable — it read as a favicon.
+          
+          h-24 (96px) is the known-legible size this header shipped with before
+          the alignment pass; only the centring was ever the problem, not the
+          scale. It also still clears the rail's usable width comfortably:
+          280px - 32px nav padding - 24px brand padding = 224px available.
+          
+          Render size only. The asset is untouched — Logo resolves the same two
+          PNGs, and no replacement was created. */}
       <div className="mb-5 flex flex-col items-start px-3">
-        <Logo dark={dark} size="h-12" />
+        <Logo dark={dark} size="h-24" />
         <p className={`mt-1.5 text-[10px] font-semibold uppercase tracking-widest ${t.sub}`}>
           Mission Control
         </p>
