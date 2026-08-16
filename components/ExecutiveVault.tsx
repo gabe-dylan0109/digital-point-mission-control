@@ -783,7 +783,7 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
           <Lock size={18} />
         </div>
         <div>
-          <h1 className={`text-2xl font-bold ${t.text}`}>Executive Vault</h1>
+          <h1 className={`text-3xl font-bold tracking-tight ${t.text}`}>Executive Vault</h1>
           <p className={`text-xs ${t.sub}`}>Tier 1 clearance. This subtree is never mounted for lower tiers.</p>
         </div>
       </div>
@@ -996,7 +996,7 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
               type="button"
               onClick={addClientDeal}
               disabled={crmBusy}
-              className={`flex items-center gap-2 text-sm font-medium ${t.sub} hover:text-white transition-colors disabled:opacity-40 disabled:cursor-not-allowed`}
+              className={`flex items-center gap-2 text-sm font-medium ${t.sub} hover:text-slate-900 dark:hover:text-white transition-colors disabled:opacity-40 disabled:cursor-not-allowed`}
             >
               <Plus size={14} /> {crmBusy ? 'Saving…' : 'Add deal'}
             </button>
@@ -1118,7 +1118,7 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
               type="button"
               onClick={addComplianceRecord}
               disabled={complianceBusy}
-              className={`flex items-center gap-2 text-sm font-medium ${t.sub} hover:text-white transition-colors disabled:opacity-40 disabled:cursor-not-allowed`}
+              className={`flex items-center gap-2 text-sm font-medium ${t.sub} hover:text-slate-900 dark:hover:text-white transition-colors disabled:opacity-40 disabled:cursor-not-allowed`}
             >
               <Plus size={14} /> {complianceBusy ? 'Saving…' : 'Add obligation'}
             </button>
@@ -1302,7 +1302,7 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
       )}
 
       {tab === 'ops' && (
-        <div className={`flex-1 overflow-auto flex flex-col p-0 -mx-8 -my-8 px-8 py-8 ${t.bg}`}>
+        <div className={`flex-1 overflow-auto flex flex-col p-8 ${t.bg}`}>
           {/* Header */}
           {/* Project switcher removed — it listed two fabricated projects and
               scoped nothing (projectId is undefined on every live task, so
@@ -1386,7 +1386,7 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
                     {col.key === 'backlog' && (
                       <button
                         onClick={() => setShowNewExecTask(true)}
-                        className={`text-xs font-medium ${t.sub} hover:text-white transition-colors`}
+                        className={`text-xs font-medium ${t.sub} hover:text-slate-900 dark:hover:text-white transition-colors`}
                       >
                         + New Task
                       </button>

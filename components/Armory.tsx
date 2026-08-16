@@ -257,7 +257,7 @@ export default function Armory({ dark }: ArmoryProps) {
         </div>
         <button
           onClick={() => setShowNewAsset(true)}
-          className={`rounded-full border px-4 py-2 text-sm font-medium transition-colors ${dark ? 'border-zinc-700 text-zinc-200 hover:border-zinc-500 hover:text-white' : 'border-zinc-200 text-zinc-700 hover:border-zinc-400 hover:text-black'}`}
+          className={`rounded-full border px-4 py-2 text-sm font-medium transition-colors ${dark ? 'border-zinc-700 text-zinc-200 hover:border-zinc-500 hover:text-slate-900 dark:hover:text-white' : 'border-zinc-200 text-zinc-700 hover:border-zinc-400 hover:text-black'}`}
         >
           + New Asset
         </button>
@@ -315,7 +315,7 @@ export default function Armory({ dark }: ArmoryProps) {
                       asset.title || 'asset'
                     )}
                     disabled={downloadingId === asset.id}
-                    className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors disabled:opacity-60 ${dark ? 'border-zinc-700 text-zinc-200 hover:border-zinc-500 hover:text-white' : 'border-zinc-300 text-zinc-700 hover:border-zinc-500 hover:text-black'}`}
+                    className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors disabled:opacity-60 ${dark ? 'border-zinc-700 text-zinc-200 hover:border-zinc-500 hover:text-slate-900 dark:hover:text-white' : 'border-zinc-300 text-zinc-700 hover:border-zinc-500 hover:text-black'}`}
                   >
                     <Download size={13} />
                     {downloadingId === asset.id ? 'Downloading…' : 'Download'}
@@ -351,7 +351,7 @@ export default function Armory({ dark }: ArmoryProps) {
               <button
                 type="button"
                 onClick={() => setShowNewAsset(false)}
-                className={`rounded-full p-2 transition-colors ${dark ? 'text-zinc-400 hover:bg-white/5 hover:text-white' : 'text-zinc-500 hover:bg-zinc-100'}`}
+                className={`rounded-full p-2 transition-colors ${dark ? 'text-zinc-400 hover:bg-white/5 hover:text-slate-900 dark:hover:text-white' : 'text-zinc-500 hover:bg-zinc-100'}`}
               >
                 <X size={20} />
               </button>

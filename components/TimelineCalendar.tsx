@@ -260,7 +260,7 @@ export default function TimelineCalendar({ currentUser, tasks, setTasks, dark }:
     text: dark ? 'text-white' : 'text-zinc-900',
     sub: dark ? 'text-zinc-500' : 'text-zinc-600',
     pill: dark ? 'bg-bgInput border-zinc-700' : 'bg-zinc-100 border-zinc-200',
-    btn: dark ? 'border-zinc-700 text-zinc-400 hover:text-white' : 'border-zinc-300 text-zinc-500 hover:text-zinc-900',
+    btn: dark ? 'border-zinc-700 text-zinc-400 hover:text-slate-900 dark:hover:text-white' : 'border-zinc-300 text-zinc-500 hover:text-zinc-900',
   };
 
   const days = useMemo(() => {
@@ -419,7 +419,7 @@ export default function TimelineCalendar({ currentUser, tasks, setTasks, dark }:
                       }}
                       className={`w-full rounded-full border border-dashed px-2 py-0.5 text-[10px] font-semibold transition-colors ${
                         dark
-                          ? 'border-zinc-700 text-zinc-400 hover:border-zinc-500 hover:text-white'
+                          ? 'border-zinc-700 text-zinc-400 hover:border-zinc-500 hover:text-slate-900 dark:hover:text-white'
                           : 'border-zinc-300 text-zinc-500 hover:border-zinc-500 hover:text-zinc-900'
                       }`}
                     >

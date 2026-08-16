@@ -452,14 +452,18 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
     threadHeader: dark ? 'border-zinc-800/60 bg-bgMessages' : 'border-zinc-200 bg-white',
     bubbleThem:   dark ? 'bg-bgActive text-zinc-200 border border-zinc-800/40' : 'bg-zinc-100 text-zinc-800 border border-zinc-200',
     threadInput:  dark ? 'bg-bgSurface border-zinc-800/80 focus-within:border-zinc-700' : 'bg-white border-zinc-200 focus-within:border-zinc-400',
-    hoverTextH:   dark ? 'hover:text-white' : 'hover:text-zinc-900',
+    hoverTextH:   dark ? 'hover:text-slate-900 dark:hover:text-white' : 'hover:text-zinc-900',
     pickerHeader: dark ? 'text-zinc-400' : 'text-zinc-500',
   };
 
   // ─────────────────────────────────────────────────────────────────────────
 
+  // h-full REMOVED (P1-2). Combined with overflow-hidden it left the inner
+  // thread list no route to scroll its final message clear of the mobile tab
+  // bar — the worst case being that the NEWEST message is the one hidden.
+  // flex-1 sizes against the padded parent, so the reserve is respected.
   return (
-    <div className={`flex flex-1 h-full ${t.app} overflow-hidden font-sans`}>
+    <div className={`flex flex-1 min-h-0 ${t.app} overflow-hidden font-sans`}>
 
       {/* ── Sidebar ────────────────────────────────────────────────────────── */}
       <div className={`w-[320px] md:w-[380px] border-r ${t.col1} flex flex-col shrink-0`}>
@@ -478,7 +482,7 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
                 </svg>
               </button>
             )}
-            <h1 className={`text-xl font-bold ${t.textH} tracking-tight`}>
+            <h1 className={`text-3xl font-bold tracking-tight ${t.textH} tracking-tight`}>
               {isComposing ? 'New Chat' : 'Messages'}
             </h1>
           </div>
@@ -757,7 +761,7 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
               {/* Info Icon toggles Thread Drawer */}
               <button
                 onClick={() => setShowThreadDrawer(p => !p)}
-                className={`p-2 text-zinc-400 hover:text-white transition-colors ${showThreadDrawer ? 'text-white bg-zinc-800/50 rounded-lg' : ''}`}
+                className={`p-2 text-zinc-400 hover:text-slate-900 dark:hover:text-white transition-colors ${showThreadDrawer ? 'text-white bg-zinc-800/50 rounded-lg' : ''}`}
                 aria-label="Thread info"
               >
                 <Info size={20} />
@@ -871,7 +875,7 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
                       setShowAttachMenu(p => !p);
                       setShowEmojiPicker(false);
                     }}
-                    className={`p-1.5 text-zinc-400 hover:text-white transition-colors ${
+                    className={`p-1.5 text-zinc-400 hover:text-slate-900 dark:hover:text-white transition-colors ${
                       showAttachMenu
                         ? (dark ? 'bg-zinc-700/70 text-white border-zinc-600' : 'bg-zinc-200 text-zinc-900 border-zinc-300')
                         : (dark ? 'bg-zinc-800/50 hover:bg-zinc-700/50 border-zinc-700/50' : 'bg-zinc-100 hover:bg-zinc-200 border-zinc-200')
@@ -951,7 +955,7 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
                 <h3 className={`text-sm font-bold tracking-wider uppercase ${t.textH}`}>Thread Details</h3>
                 <button
                   onClick={() => setShowThreadDrawer(false)}
-                  className="text-zinc-500 hover:text-white p-1"
+                  className="text-zinc-500 hover:text-slate-900 dark:hover:text-white p-1"
                   aria-label="Close details"
                 >
                   <X size={16} />
@@ -1061,7 +1065,7 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
           dm_participants row per member. */}
       {showGroupModal && (
         <div
-          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4"
           onClick={() => setShowGroupModal(false)}
         >
           <div

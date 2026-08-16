@@ -268,7 +268,20 @@ export default function DashboardShell({ currentUser: initialUser, tasks: initia
           DepartmentOps) each still carry their OWN overflow-y-auto and are
           unaffected — they keep scrolling internally exactly as before, and
           this only changes who handles the overflow the board now produces. */}
-      <main className="flex-1 overflow-y-auto flex flex-col pb-16 md:pb-0">
+      {/* MOBILE BOTTOM RESERVE (P1-3). pb-16 (64px) under-measured the fixed
+          tab bar: py-2.5 + a 16px icon + gap-1 + a text-[10px] label + border-t
+          is ~75px before any home-indicator inset, so the last ~11px of every
+          list sat under the bar on Android and ~34px on a notched iPhone.
+
+          Two padding utilities on purpose, not a mistake. pb-24 (6rem) is the
+          floor for browsers with no env() support; the arbitrary value adds the
+          device's own safe-area inset on top and, being an arbitrary utility,
+          is emitted later in Tailwind's output so it wins where supported.
+          Progressive enhancement, with the plain class as the fallback.
+
+          md:pb-0 retained — the desktop rail is in normal flow and there is no
+          bottom bar to clear. */}
+      <main className="flex-1 overflow-y-auto flex flex-col pb-24 pb-[calc(6rem+env(safe-area-inset-bottom))] md:pb-0">
         {/* Delete failures are stated, not swallowed. Without this the action's
             error would be caught and discarded, and the task silently staying
             on screen would look like the click simply missed. */}

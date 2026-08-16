@@ -61,7 +61,7 @@ export default function NotificationsPanel({
               Clear All
             </button>
           )}
-          <button onClick={onClose} className="p-1 hover:text-white transition-colors" aria-label="Close panel">
+          <button onClick={onClose} className="p-1 hover:text-slate-900 dark:hover:text-white transition-colors" aria-label="Close panel">
             <X size={14} />
           </button>
         </div>

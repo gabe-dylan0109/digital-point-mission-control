@@ -109,7 +109,10 @@ export default function CommandPalette({ currentUser, dark, onNavigate }: Comman
   return (
     <div className="fixed inset-0 z-[100] flex items-start justify-center pt-32 px-4">
       {/* Strict flat overlay — bg-black/80, NO backdrop-blur. */}
-      <div className="absolute inset-0 bg-black/80" onClick={() => setIsOpen(false)} />
+      {/* Was bg-black/80 with NO backdrop-blur — the only overlay in the app
+          with no glassmorphic treatment, and the heaviest scrim of the ten.
+          Normalised to the bg-black/60 backdrop-blur-sm the other nine use. */}
+      <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={() => setIsOpen(false)} />
 
       <div className={`relative w-full max-w-lg rounded-none border-4 ${panelBg}`}>
         <div className={`flex items-center gap-3 border-b-4 px-4 py-3 ${dark ? 'border-zinc-500' : 'border-zinc-900'}`}>

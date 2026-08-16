@@ -2,6 +2,39 @@
 @tailwind components;
 @tailwind utilities;
 
+/* ══════════════════════════════════════════════════════════════════════════
+   GLOBAL FOCUS STANDARD (P2-3)
+   ══════════════════════════════════════════════════════════════════════════
+   82 elements across the app carry `outline-none` with no `focus:` style to
+   replace it. Each one strips the browser's native focus ring and substitutes
+   nothing, so the app cannot be navigated by keyboard and fails WCAG 2.4.7.
+   Fixing them individually is 82 edits that the 83rd element will miss; one
+   base rule covers every current and future control.
+
+   :focus-visible, NOT :focus. The browser only matches :focus-visible when
+   focus arrived by keyboard (or equivalent), so a mouse click on a button does
+   NOT paint a ring — which is precisely why authors reach for outline-none in
+   the first place. This restores the keyboard affordance without bringing back
+   the mouse-click artefact they were removing.
+
+   Declared in @layer base so any component-level `focus:ring-*` utility still
+   wins: utilities sort after base in Tailwind's cascade. This is a floor, not
+   a ceiling.
+
+   outline (not box-shadow) follows the element's border-radius natively and
+   never participates in layout, so it cannot shift a grid or clip inside an
+   overflow-hidden parent the way a ring can.
+   ══════════════════════════════════════════════════════════════════════════ */
+@layer base {
+  *:focus-visible {
+    outline: 2px solid theme('colors.cyan.500');
+    outline-offset: 2px;
+    /* Rounded to match the app's rounded-xl/2xl vocabulary rather than
+       tracing a hard rectangle around a soft control. */
+    border-radius: theme('borderRadius.sm');
+  }
+}
+
 body {
   margin: 0;
   padding: 0;

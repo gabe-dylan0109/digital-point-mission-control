@@ -242,13 +242,18 @@ export default function DepartmentOps({ currentUser, tasks, dark, onUpdateTask, 
     }));
   };
 
+  // h-screen REMOVED (P1-1). It forced 100vh regardless of the parent,
+  // overriding both <main>'s height AND its bottom padding — so the mobile
+  // tab bar covered the last rows of every list and they could not be
+  // scrolled into view. flex-1 alone already sizes this correctly against
+  // the flex parent; h-screen was actively defeating it.
   return (
-    <div className={`flex-1 h-screen ${t.page} overflow-y-auto p-8 font-sans`}>
+    <div className={`flex-1 ${t.page} overflow-y-auto p-8 font-sans`}>
 
       {/* ── Header ─────────────────────────────────────────────────────────── */}
       <div className={`flex items-start justify-between mb-6 pb-5 border-b ${dark ? 'border-zinc-800' : 'border-zinc-200'}`}>
         <div>
-          <h1 className={`text-2xl font-bold ${t.textH} tracking-tight flex items-center gap-3`}>
+          <h1 className={`text-3xl font-bold tracking-tight ${t.textH} tracking-tight flex items-center gap-3`}>
             <Layers size={22} className="text-cyan-400" />
             Department Ops
           </h1>

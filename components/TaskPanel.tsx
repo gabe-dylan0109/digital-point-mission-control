@@ -630,7 +630,7 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
                   Delete Task
                 </button>
               )}
-              <button onClick={onClose} className={`${label} hover:text-white transition-colors duration-150`}>
+              <button onClick={onClose} className={`${label} hover:text-slate-900 dark:hover:text-white transition-colors duration-150`}>
                 <X size={18} />
               </button>
             </div>
@@ -1184,7 +1184,7 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
               >
                 <div className="flex items-start justify-between gap-4 mb-3">
                   <h2 className={`text-lg font-bold ${dark ? 'text-white' : 'text-zinc-900'}`}>{previewSop.title}</h2>
-                  <button onClick={() => setPreviewSopId(null)} className={`${label} hover:text-white transition-colors`}>
+                  <button onClick={() => setPreviewSopId(null)} className={`${label} hover:text-slate-900 dark:hover:text-white transition-colors`}>
                     <X size={18} />
                   </button>
                 </div>

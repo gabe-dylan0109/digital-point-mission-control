@@ -75,7 +75,7 @@ function FilterChip({ label, onRemove, dark }: { label: string; onRemove: () => 
         type="button"
         onClick={onRemove}
         aria-label={`Remove filter ${label}`}
-        className={`transition-colors duration-150 ${dark ? 'text-zinc-500 hover:text-white' : 'text-zinc-600 hover:text-zinc-900'}`}
+        className={`transition-colors duration-150 ${dark ? 'text-zinc-500 hover:text-slate-900 dark:hover:text-white' : 'text-zinc-600 hover:text-zinc-900'}`}
       >
         <X size={10} />
       </button>
@@ -872,7 +872,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
     /* No overflow-auto here any more — <main> in DashboardShell owns the
        scroll now, so the board renders at its natural height and the whole
        page moves as one document. */
-    <div className={`flex-1 flex flex-col p-3 ${t.bg}`}>
+    <div className={`flex-1 flex flex-col p-8 ${t.bg}`}>
       {/* Header — title claims the left edge; every control is pushed to the
           far right. flex-wrap is load-bearing rather than defensive: below the
           md breakpoint the title, a w-64 input and the New Project button
@@ -880,7 +880,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
           a few characters instead of dropping to its own row. */}
       <div className="flex flex-wrap items-center justify-between mb-3 gap-x-4 gap-y-2">
         <div className="flex items-baseline gap-4">
-          <h1 className={`text-base font-bold ${t.text} tracking-tight`}>
+          <h1 className={`text-3xl font-bold tracking-tight ${t.text}`}>
             {tierAsString(currentUser.tier).includes('Tier 3') ? `My Desk | ${currentUser.name.split(' ')[0].toUpperCase()}'S ASSIGNMENTS` : 'Mission Board | GLOBAL OPERATIONS'}
           </h1>
           {/* Velocity counters moved out of the control cluster and in beside
@@ -1217,7 +1217,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
           <button
             type="button"
             onClick={() => setFilters(EMPTY_TASK_FILTERS)}
-            className={`text-[10px] font-mono uppercase tracking-tight transition-colors duration-150 ${t.sub} ${dark ? 'hover:text-white' : 'hover:text-zinc-900'}`}
+            className={`text-[10px] font-mono uppercase tracking-tight transition-colors duration-150 ${t.sub} ${dark ? 'hover:text-slate-900 dark:hover:text-white' : 'hover:text-zinc-900'}`}
           >
             Clear All
           </button>
@@ -1404,7 +1404,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
 
             <button
               onClick={() => setShowNewTask(true)}
-              className={`text-xs font-medium ${t.sub} hover:text-white transition-colors duration-150`}
+              className={`text-xs font-medium ${t.sub} hover:text-slate-900 dark:hover:text-white transition-colors duration-150`}
             >
               + New Task
             </button>
@@ -1520,7 +1520,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
                 {col.key === 'backlog' && exec && (
                   <button
                     onClick={() => setShowNewTask(true)}
-                    className={`text-xs font-medium ${t.sub} hover:text-white transition-colors duration-150`}
+                    className={`text-xs font-medium ${t.sub} hover:text-slate-900 dark:hover:text-white transition-colors duration-150`}
                   >
                     + New Task
                   </button>
@@ -1619,7 +1619,17 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
                           </div>
                         );
                       })()}
-                      <p className={`text-[13px] font-medium leading-snug mb-2 ${t.text}`}>{task.title}</p>
+                      {/* line-clamp-2, not truncate (P2-1). createTask caps titles at 120
+                          chars; at 13px in a ~220px column that wraps to ~6 lines and
+                          triples the card height. Because Kanban columns are
+                          align-items:stretch, ONE such card inflates every sibling
+                          column in the swimlane. Two lines is enough to disambiguate
+                          most titles, where a single-line truncate would not.
+                          `title` carries the full text for the hover tooltip. */}
+                      <p
+                        title={task.title}
+                        className={`text-[13px] font-medium leading-snug mb-2 line-clamp-2 ${t.text}`}
+                      >{task.title}</p>
                       <div className="flex items-center justify-between">
                         <StatusBadge status={task.status} dark={dark} />
                         {task.dueDate && <span className={`text-[11px] font-medium ${t.sub}`}>{fmtDate(task.dueDate)}</span>}

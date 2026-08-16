@@ -490,7 +490,7 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
           disabled={allFinancials.length === 0}
           title={allFinancials.length === 0 ? 'No entries to export' : 'Download the visible ledger as CSV'}
           className={`flex items-center gap-2 rounded-xl border px-4 py-2.5 text-sm font-semibold transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${
-            dark ? 'border-zinc-700 text-zinc-200 hover:border-zinc-500 hover:text-white' : 'border-zinc-300 text-zinc-700 hover:border-zinc-500 hover:text-black'
+            dark ? 'border-zinc-700 text-zinc-200 hover:border-zinc-500 hover:text-slate-900 dark:hover:text-white' : 'border-zinc-300 text-zinc-700 hover:border-zinc-500 hover:text-black'
           }`}
         >
           <Download size={16} />
@@ -621,15 +621,15 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
                 <div className="flex-1 w-full space-y-3">
                   <div className="flex items-center justify-between">
                     <span className="flex items-center gap-2 text-sm font-semibold"><span className="h-2.5 w-2.5 rounded-full bg-emerald-500" /> <span className={text}>Revenue</span></span>
-                    <span className={`text-sm font-bold ${text}`}>{ghs(revenueTotal)}</span>
+                    <span className={`text-sm font-bold truncate tabular-nums shrink-0 ${text}`}>{ghs(revenueTotal)}</span>
                   </div>
                   <div className="flex items-center justify-between">
                     <span className="flex items-center gap-2 text-sm font-semibold"><span className="h-2.5 w-2.5 rounded-full bg-rose-500" /> <span className={text}>Expenses</span></span>
-                    <span className={`text-sm font-bold ${text}`}>{ghs(expenseTotal)}</span>
+                    <span className={`text-sm font-bold truncate tabular-nums shrink-0 ${text}`}>{ghs(expenseTotal)}</span>
                   </div>
                   <div className={`flex items-center justify-between pt-3 border-t ${rowBorder}`}>
                     <span className={`text-sm font-semibold ${text}`}>Net Cash Flow</span>
-                    <span className={`text-sm font-bold ${netCashFlow >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>{ghs(netCashFlow)}</span>
+                    <span className={`text-sm font-bold truncate tabular-nums shrink-0 ${netCashFlow >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>{ghs(netCashFlow)}</span>
                   </div>
                 </div>
               </div>
@@ -701,7 +701,7 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
                         <p className={`text-sm font-semibold truncate ${text}`}>{inv.category || 'Uncategorised'}</p>
                         <p className={`text-xs truncate ${sub}`}>{inv.entity_name} · Due {formatDate(inv.due_date)}</p>
                       </div>
-                      <span className={`text-sm font-bold text-right ${text}`}>{ghs(Number(inv.amount))}</span>
+                      <span className={`text-sm font-bold text-right truncate tabular-nums ${text}`} title={ghs(Number(inv.amount))}>{ghs(Number(inv.amount))}</span>
                       <div className="flex justify-end">
                         {/* Tier 1 only. Non-executives keep the read-only pill —
                             isFinanceAuthorized gates the affordance, while
@@ -750,7 +750,7 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
                         <p className={`text-sm font-semibold truncate ${text}`}>{exp.category || 'Uncategorised'}</p>
                         <p className={`text-xs truncate ${sub}`}>{exp.entity_name} · {formatDate(exp.due_date)}</p>
                       </div>
-                      <span className={`text-sm font-bold text-right ${text}`}>{ghs(Number(exp.amount))}</span>
+                      <span className={`text-sm font-bold text-right truncate tabular-nums ${text}`} title={ghs(Number(exp.amount))}>{ghs(Number(exp.amount))}</span>
                       <div className="flex justify-end">
                         {/* Tier 1 only. Non-executives keep the read-only pill —
                             isFinanceAuthorized gates the affordance, while
@@ -836,7 +836,7 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
                       }`}>
                         {p.status.replace('_', ' ')}
                       </span>
-                      <span className={`ml-auto font-mono text-sm font-semibold ${hasBudget ? text : sub}`}>
+                      <span className={`ml-auto truncate tabular-nums font-mono text-sm font-semibold ${hasBudget ? text : sub}`}>
                         {hasBudget ? ghs(safeAmount) : 'N/A'}
                       </span>
                     </div>
@@ -850,7 +850,7 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
                   <span className={`text-[10px] font-bold uppercase tracking-widest ${sub}`}>
                     Total allocated ({projects.filter(p => p.total_budget !== null).length} of {projects.length})
                   </span>
-                  <span className={`font-mono text-sm font-bold ${text}`}>
+                  <span className={`truncate tabular-nums font-mono text-sm font-bold ${text}`}>
                     {ghs(projects.reduce((sum, p) => sum + (Number(p.total_budget) || 0), 0))}
                   </span>
                 </div>
@@ -869,7 +869,7 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
           <div className={`w-full max-w-md rounded-2xl border shadow-2xl max-h-[90vh] overflow-y-auto ${modal}`} onClick={e => e.stopPropagation()}>
             <div className={`sticky top-0 z-10 flex items-center justify-between p-6 border-b ${dark ? 'bg-zinc-900 border-zinc-800' : 'bg-white border-zinc-200'}`}>
               <h2 className={`text-sm font-bold tracking-[0.2em] uppercase ${text}`}>Add Entry</h2>
-              <button onClick={closeModal} className={`${label} hover:text-white transition-colors`}>
+              <button onClick={closeModal} className={`${label} hover:text-slate-900 dark:hover:text-white transition-colors`}>
                 <X size={18} />
               </button>
             </div>

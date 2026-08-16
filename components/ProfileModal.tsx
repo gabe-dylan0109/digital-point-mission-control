@@ -356,7 +356,7 @@ export default function ProfileModal({ user, dark, onClose, onUpdate }: ProfileM
           <h2 className={`text-sm font-bold tracking-[0.2em] uppercase ${dark ? 'text-white' : 'text-zinc-900'}`}>
             My Profile
           </h2>
-          <button onClick={onClose} className={`${label} hover:text-white transition-colors`}>
+          <button onClick={onClose} className={`${label} hover:text-slate-900 dark:hover:text-white transition-colors`}>
             <X size={18} />
           </button>
         </div>
@@ -371,7 +371,7 @@ export default function ProfileModal({ user, dark, onClose, onUpdate }: ProfileM
                 className={`text-sm font-semibold uppercase tracking-[0.2em] py-2 border-b-2 transition-colors ${
                   activeTab === 'directory'
                     ? 'border-white text-white'
-                    : 'border-transparent text-zinc-500 hover:text-white'
+                    : 'border-transparent text-zinc-500 hover:text-slate-900 dark:hover:text-white'
                 }`}
               >
                 Company Directory
@@ -693,7 +693,7 @@ export default function ProfileModal({ user, dark, onClose, onUpdate }: ProfileM
             />
             <button
               onClick={() => setShowLightbox(false)}
-              className="absolute -top-3 -right-3 w-8 h-8 rounded-full bg-zinc-900 border border-zinc-700 flex items-center justify-center text-zinc-400 hover:text-white transition-colors"
+              className="absolute -top-3 -right-3 w-8 h-8 rounded-full bg-zinc-900 border border-zinc-700 flex items-center justify-center text-zinc-400 hover:text-slate-900 dark:hover:text-white transition-colors"
               aria-label="Close lightbox"
             >
               <X size={14} />
