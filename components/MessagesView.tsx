@@ -511,7 +511,7 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
 
         {/* ── New Chat Picker (tier-gate enforced) ──────────────────────── */}
         {isComposing ? (
-          <div className="flex-1 overflow-y-auto mt-1">
+          <div className="flex-1 overflow-y-auto no-scrollbar mt-1">
             <div className={`px-6 pb-3 text-[11px] font-bold uppercase tracking-wider ${t.pickerHeader}`}>
               People you can message
             </div>
@@ -592,7 +592,7 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
             </div>
 
             {/* Thread rows */}
-            <div className="flex-1 overflow-y-auto mt-1 pb-2">
+            <div className="flex-1 overflow-y-auto no-scrollbar mt-1 pb-2">
               {threadsError && (
                 <div className="text-rose-400 text-xs font-medium text-center mt-4 p-4">
                   {threadsError}
@@ -769,7 +769,7 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
             </div>
 
             {/* Message bubbles */}
-            <div className="flex-1 overflow-y-auto p-6 flex flex-col gap-5">
+            <div className="flex-1 overflow-y-auto no-scrollbar p-6 flex flex-col gap-5">
               <div className="flex justify-center mb-2">
                 <span className="text-[11px] font-mono text-zinc-500 bg-zinc-900/30 px-3 py-1 rounded-full">Today</span>
               </div>

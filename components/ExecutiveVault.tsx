@@ -735,7 +735,7 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
 
   const t = {
     bg: dark ? 'bg-bgApp text-zinc-300' : 'bg-bgOffWhite text-zinc-600',
-    card: dark ? 'bg-bgPanel border-zinc-800' : 'bg-bgOffWhite border-zinc-400',
+    card: dark ? 'bg-bgPanel border-zinc-800' : 'bg-white border-zinc-200 shadow-sm',
     text: dark ? 'text-white' : 'text-zinc-900',
     sub: dark ? 'text-zinc-500' : 'text-zinc-600',
     input: dark ? 'bg-bgInput border-zinc-800 text-white' : 'bg-zinc-300 border-zinc-400 text-zinc-900',

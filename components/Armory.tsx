@@ -5,7 +5,7 @@ import {
 } from '../app/actions/armory.actions';
 import type { ArmoryAsset } from '../lib/types';
 import type { User } from '../lib/types';
-import { Package, Pin, Key, Database, ExternalLink, X, BookOpen, FileCheck2, Download } from 'lucide-react';
+import { Package, Pin, Key, Database, ExternalLink, X, BookOpen, FileCheck2, Download, Loader2 } from 'lucide-react';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import KnowledgeVault from './KnowledgeVault';
 import { safeHref } from '../lib/safe-url';
@@ -331,11 +331,24 @@ export default function Armory({ dark }: ArmoryProps) {
         })}
       </div>
 
+      {/* iPad-optimised states. Both were single unstyled <p> tags flush-left
+          under the grid — on a 1024px tablet that reads as a stray caption
+          rather than the view's state. p-12/py-16 and centre-alignment give
+          them the presence the surface deserves at that size. */}
       {isLoadingAssets && (
-        <p className={`text-sm mt-4 ${t.sub}`}>Loading assets…</p>
+        <div className="flex flex-col items-center justify-center gap-4 p-12 py-16">
+          <Loader2 size={28} className="animate-spin text-cyan-500" aria-hidden="true" />
+          <p className={`text-sm font-medium ${t.sub}`} role="status">Loading assets…</p>
+        </div>
       )}
       {!isLoadingAssets && assets.length === 0 && (
-        <p className={`text-sm mt-4 ${t.sub}`}>No shared assets yet.</p>
+        <div className={`mt-4 flex flex-col items-center justify-center gap-2 rounded-2xl border border-dashed p-12 py-16 text-center ${dark ? 'border-zinc-800' : 'border-zinc-300'}`}>
+          <Package size={30} className={t.sub} aria-hidden="true" />
+          <p className={`text-base font-semibold ${t.text}`}>No shared assets yet</p>
+          <p className={`max-w-sm text-sm ${t.sub}`}>
+            Upload a document or link a resource to make it available to your department.
+          </p>
+        </div>
       )}
       {assetError && (
         <p className="text-sm mt-4 font-medium text-rose-400">{assetError}</p>

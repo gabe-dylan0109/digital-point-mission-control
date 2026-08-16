@@ -351,7 +351,13 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
     bg: dark ? 'bg-bgApp text-zinc-300' : 'bg-bgOffWhite text-zinc-600',
     // Zero soft shadows (industrial-concrete doctrine) — cards separate from
     // the page via a sharp border only, no shadow-sm.
-    card: dark ? 'bg-bgPanel border-zinc-800' : 'bg-bgOffWhite border-zinc-400',
+    // LIGHT-MODE LAYERING. Was 'bg-bgOffWhite border-zinc-400' — bgOffWhite is
+    // #E4E4E2, which is DARKER than the shell's bg-zinc-50 (#fafafa) ground, so
+    // cards read as recessed slabs and a harsh zinc-400 border had to do all the
+    // separation work. That is the "flat and blinding" combination: near-white
+    // page, grey cards, hard lines. bg-white lifts the card ABOVE the ground and
+    // a soft shadow carries the elevation instead of a border.
+    card: dark ? 'bg-bgPanel border-zinc-800' : 'bg-white border-zinc-200 shadow-sm',
     input: dark ? 'bg-bgPanel border-zinc-800 text-white' : 'bg-zinc-300 border-zinc-400 text-zinc-900',
     text: dark ? 'text-white' : 'text-zinc-900',
     sub: dark ? 'text-zinc-500' : 'text-zinc-600',
@@ -880,7 +886,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
           a few characters instead of dropping to its own row. */}
       <div className="flex flex-wrap items-center justify-between mb-3 gap-x-4 gap-y-2">
         <div className="flex items-baseline gap-4">
-          <h1 className={`text-3xl font-bold tracking-tight ${t.text}`}>
+          <h1 className={`text-base font-semibold tracking-tight ${t.text}`}>
             {tierAsString(currentUser.tier).includes('Tier 3') ? `My Desk | ${currentUser.name.split(' ')[0].toUpperCase()}'S ASSIGNMENTS` : 'Mission Board | GLOBAL OPERATIONS'}
           </h1>
           {/* Velocity counters moved out of the control cluster and in beside
@@ -1478,7 +1484,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
               makes every column in a lane share the tallest column's height,
               so an empty column is still a full-height drop target rather
               than a thin sliver (guardrail 1). */}
-          <div className="flex gap-6 overflow-x-auto pb-2 snap-x snap-mandatory scroll-smooth md:snap-none">
+          <div className="flex gap-6 overflow-x-auto no-scrollbar pb-2 snap-x snap-mandatory scroll-smooth md:snap-none">
         {STATUSES.map(col => {
           const columnTasks = laneTasks.filter(tk => tk.status === col.key);
           return (

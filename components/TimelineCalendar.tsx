@@ -7,6 +7,7 @@ import { selectVisibleTasks, tierAsString, canEditTaskFields } from '../lib/data
 import { fetchAssignableProfiles, updateTaskDetails, type AssignableProfileRow } from '../app/actions/task.actions';
 import { useOptimisticAction } from '../hooks/useOptimisticAction';
 import TaskPanel from './TaskPanel';
+import { CalendarDays, Loader2 } from 'lucide-react';
 
 /**
  * Pills shown per day cell before the remainder collapses into "+N more".
@@ -151,14 +152,24 @@ export default function TimelineCalendar({ currentUser, tasks, setTasks, dark }:
   // Server Action's own tier rules, so a Tier 3 caller only ever resolves
   // names they are already permitted to see.
   const [profiles, setProfiles] = useState<AssignableProfileRow[]>([]);
+  /**
+   * Genuinely pending, not decorative. `tasks` arrive as props (already
+   * resolved server-side), so this roster fetch is the ONLY asynchronous load
+   * the calendar performs — and it is what supplies assignee initials on every
+   * pill. Gating the grid on it means the operator never sees a half-rendered
+   * month whose avatars pop in a beat later.
+   */
+  const [isLoadingProfiles, setIsLoadingProfiles] = useState(true);
   useEffect(() => {
     let cancelled = false;
+    setIsLoadingProfiles(true);
     fetchAssignableProfiles(currentUser.department)
       .then(result => {
         if (cancelled || 'error' in result) return;
         setProfiles(result);
       })
-      .catch(() => { /* pills simply render without initials */ });
+      .catch(() => { /* pills simply render without initials */ })
+      .finally(() => { if (!cancelled) setIsLoadingProfiles(false); });
     return () => { cancelled = true; };
   }, [currentUser.department]);
 
@@ -305,6 +316,20 @@ export default function TimelineCalendar({ currentUser, tasks, setTasks, dark }:
     return map;
   }, [tasks, currentUser]);
 
+  /**
+   * Tasks falling inside the rendered month. Drives the empty state.
+   *
+   * Counted from `days` (the rendered cells) rather than from `tasks`, so it
+   * answers the question the operator is actually asking — "is there anything
+   * THIS month" — not "does the corpus contain anything at all". A month with
+   * no work must read as empty even when other months are full.
+   */
+  const visibleMonthTaskCount = useMemo(
+    () => days.reduce((n, cell) => n + (tasksByDate[cell.fullDate]?.length ?? 0), 0),
+    [days, tasksByDate]
+  );
+
+
   const monthLabel = month.toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
 
   const prev = () => setMonth(new Date(month.getFullYear(), month.getMonth() - 1, 1));
@@ -327,6 +352,24 @@ export default function TimelineCalendar({ currentUser, tasks, setTasks, dark }:
             <div key={d} className={`text-center text-[10px] font-bold tracking-widest py-3 ${t.sub}`}>{d}</div>
           ))}
         </div>
+        {/* iPad-optimised states (Phase 2). The calendar previously rendered a
+            bare grid in every condition: a month with no tasks was visually
+            identical to a failed fetch, and there was no loading affordance at
+            all. Both are now explicit and generously padded for tablet. */}
+        {isLoadingProfiles ? (
+          <div className="flex flex-col items-center justify-center gap-4 p-12 py-20">
+            <Loader2 size={28} className="animate-spin text-cyan-500" aria-hidden="true" />
+            <p className={`text-sm font-medium ${t.sub}`} role="status">Loading schedule…</p>
+          </div>
+        ) : visibleMonthTaskCount === 0 ? (
+          <div className="flex flex-col items-center justify-center gap-2 p-12 py-20 text-center">
+            <CalendarDays size={30} className={t.sub} aria-hidden="true" />
+            <p className={`text-base font-semibold ${t.text}`}>Nothing scheduled this month</p>
+            <p className={`max-w-sm text-sm ${t.sub}`}>
+              Tasks with a due date in {month.toLocaleString(undefined, { month: 'long', year: 'numeric' })} will appear here.
+            </p>
+          </div>
+        ) : (
         <div className="grid grid-cols-7">
           {days.map((cell, i) => {
             const dayTasks = tasksByDate[cell.fullDate] || [];
@@ -431,6 +474,7 @@ export default function TimelineCalendar({ currentUser, tasks, setTasks, dark }:
             );
           })}
         </div>
+        )}
       </div>
 
       {/* ── OVERFLOW POPOVER ─────────────────────────────────────────────

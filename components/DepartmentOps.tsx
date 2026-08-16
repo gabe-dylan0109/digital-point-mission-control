@@ -248,7 +248,7 @@ export default function DepartmentOps({ currentUser, tasks, dark, onUpdateTask, 
   // scrolled into view. flex-1 alone already sizes this correctly against
   // the flex parent; h-screen was actively defeating it.
   return (
-    <div className={`flex-1 ${t.page} overflow-y-auto p-8 font-sans`}>
+    <div className={`flex-1 ${t.page} overflow-y-auto no-scrollbar p-8 font-sans`}>
 
       {/* ── Header ─────────────────────────────────────────────────────────── */}
       <div className={`flex items-start justify-between mb-6 pb-5 border-b ${dark ? 'border-zinc-800' : 'border-zinc-200'}`}>

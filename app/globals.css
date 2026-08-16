@@ -3,6 +3,31 @@
 @tailwind utilities;
 
 /* ══════════════════════════════════════════════════════════════════════════
+   SCROLLBAR ERADICATION
+   ══════════════════════════════════════════════════════════════════════════
+   Three declarations because there is no single cross-engine property:
+     • scrollbar-width: none   -> Firefox
+     • -ms-overflow-style: none -> legacy Edge / IE
+     • ::-webkit-scrollbar      -> Chrome, Edge, Safari, and every Chromium shell
+
+   Omit any one and that engine still paints the bar. macOS hides overlay
+   scrollbars by default, which is exactly why this reads as a Windows/Linux-
+   only defect and is easy to miss in review.
+
+   SCROLLING ITSELF IS UNAFFECTED — this hides the indicator, not the overflow.
+   The element still scrolls by wheel, trackpad, touch, and keyboard. Apply it
+   only where an alternative affordance exists (a visibly clipped row, a snap
+   strip); on a container whose only cue is the bar, hiding it hides the fact
+   that there is more content. */
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* ══════════════════════════════════════════════════════════════════════════
    GLOBAL FOCUS STANDARD (P2-3)
    ══════════════════════════════════════════════════════════════════════════
    82 elements across the app carry `outline-none` with no `focus:` style to
