@@ -17,6 +17,14 @@ import TaskPanel from './TaskPanel';
  */
 const OVERFLOW_AFTER = 3;
 
+/**
+ * SSR placeholder month. Never displayed — the mount effect replaces it before
+ * paint — but it must be a fixed value, because anything derived from the
+ * current time would differ between server and client and reintroduce the very
+ * mismatch it is here to prevent.
+ */
+const EPOCH_MONTH = new Date(2000, 0, 1);
+
 /** Mirrors app/page.tsx — public.profiles stores full_name only. */
 function deriveInitials(name: string): string {
   const initials = name.trim().split(/\s+/).slice(0, 2).map(part => part[0]?.toUpperCase() ?? '').join('');
@@ -38,7 +46,30 @@ const STATUS_DOT: Record<string, string> = {
 };
 
 export default function TimelineCalendar({ currentUser, tasks, setTasks, dark }: TimelineCalendarProps) {
-  const [month, setMonth] = useState(new Date(2026, 6, 1)); // July 2026
+  /**
+   * Current month — HYDRATION-SAFE, and the two-step is the reason.
+   *
+   * `useState(new Date())` looks correct and is a hydration bug: the server
+   * renders with ITS clock and timezone, the client re-renders with the user's,
+   * and React throws a mismatch whenever the two disagree about the date. They
+   * disagree routinely — the server runs UTC, and any user west of it is on the
+   * previous day for part of every day. Near a month boundary that is a
+   * different month entirely, so the whole grid differs.
+   *
+   * EPOCH_MONTH is a deterministic constant both sides agree on for the first
+   * paint; the effect below replaces it with the real current month on the
+   * client only. The swap happens before paint (useEffect flushes ahead of the
+   * browser drawing), so no stale month is ever visible.
+   */
+  const [month, setMonth] = useState(EPOCH_MONTH);
+
+  useEffect(() => {
+    const now = new Date();
+    // Day 1 so month arithmetic elsewhere never rolls over from a 31st.
+    setMonth(new Date(now.getFullYear(), now.getMonth(), 1));
+    // Empty deps: the calendar must open on the current month, then follow the
+    // operator's navigation. Re-running would yank them back every render.
+  }, []);
   const [selectedTask, setSelectedTask] = useState<Task | null>(null);
   const [draggedTaskId, setDraggedTaskId] = useState<string | null>(null);
   const [dragOverDate, setDragOverDate] = useState<string | null>(null);

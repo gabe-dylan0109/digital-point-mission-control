@@ -2,6 +2,7 @@
 
 import { useState, useMemo, useEffect, useCallback } from 'react';
 import dynamic from 'next/dynamic';
+import { useOptimisticAction } from '../hooks/useOptimisticAction';
 import type { Task, TaskStatus, DepartmentLabel } from '../lib/types';
 import {
   fmtDate, ghs, isExecutive,
@@ -15,7 +16,7 @@ import type { User } from '../lib/types';
 import { provisionOperator } from '../app/actions/admin.actions';
 import { fetchFinancialOverview } from '../app/actions/finance.actions';
 import { TRANSACTION_TYPE } from '../lib/finance.constants';
-import { createTask, fetchAssignableProfiles, fetchReviewBottleneck, type AssignableProfileRow, type ReviewBottleneck } from '../app/actions/task.actions';
+import { createTask, updateTaskStatus, fetchAssignableProfiles, fetchReviewBottleneck, type AssignableProfileRow, type ReviewBottleneck } from '../app/actions/task.actions';
 import { fetchProjects, type ProjectRow } from '../app/actions/project.actions';
 import {
   fetchClientDeals, createClientDeal, updateClientDeal, deleteClientDeal,
@@ -407,6 +408,11 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
   // exactly that reason.
   // `execProject` state removed with the switcher above it — same reason.
   const [execSearch, setExecSearch] = useState('');
+  /**
+   * Owns the optimistic/rollback/refresh cycle for Vault status drags. The
+   * local error state it replaces is gone — the hook is the single source.
+   */
+  const execStatus = useOptimisticAction();
   /** Projects for the Exec Ops task form — tasks.project_id is NOT NULL. */
   const [execProjects, setExecProjects] = useState<ProjectRow[]>([]);
   const [execProjectId, setExecProjectId] = useState('');
@@ -468,13 +474,36 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
     [tasks]
   );
 
+  /**
+   * Vault status drag. Persisted through useOptimisticAction.
+   *
+   * This handler previously called onUpdateTask() and nothing else — pure
+   * local state, no Server Action, so Vault moves vanished on refresh. It was
+   * then rewritten with a hand-rolled try/catch rollback; that logic now lives
+   * in the hook, which is the point of centralising it. What remains here is
+   * only what is specific to THIS board: which task moved, and what to revert
+   * to.
+   */
   const handleDropOnExecColumn = (newStatus: TaskStatus) => {
-    if (draggedExecTaskId) {
-      const dragged = tasks.find(t => t.id === draggedExecTaskId);
-      if (dragged) onUpdateTask({ ...dragged, status: newStatus });
-    }
+    const taskId = draggedExecTaskId;
     setDraggedExecTaskId(null);
     setDragOverExecCol(null);
+    if (!taskId) return;
+
+    const moving = tasks.find(t => t.id === taskId);
+    if (!moving) return;
+
+    // Captured before the optimistic update mutates anything — reading it
+    // inside the rollback closure would read the ALREADY-UPDATED value and
+    // revert to the status it was supposed to undo.
+    const previousStatus = moving.status;
+    if (previousStatus === newStatus) return;
+
+    void execStatus.execute({
+      optimisticUpdate: () => onUpdateTask({ ...moving, status: newStatus }),
+      action: () => updateTaskStatus(taskId, newStatus),
+      rollbackUpdate: () => onUpdateTask({ ...moving, status: previousStatus }),
+    });
   };
 
   /**
@@ -1317,6 +1346,22 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
               )}
             </div>
           </div>
+
+          {/* A refused status write is stated. Without this the card silently
+              snaps back and the operator has no idea whether they mis-dropped
+              or the server refused. */}
+          {execStatus.error && (
+            <div className="mb-4 flex items-start justify-between gap-4 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3">
+              <p className="text-sm font-medium text-rose-400">{execStatus.error}</p>
+              <button
+                type="button"
+                onClick={execStatus.clearError}
+                className="shrink-0 text-xs font-semibold uppercase tracking-wide text-rose-400 hover:text-rose-300"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
 
           {/* Kanban */}
           <div className="flex gap-4 flex-1 overflow-x-auto pb-4">

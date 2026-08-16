@@ -1,3 +1,17 @@
+/**
+ * ⚠ ALREADY DYNAMIC BEFORE THIS LINE — declared for explicitness, not effect.
+ *
+ * This route reads cookies() through createServerClient, and any dynamic
+ * function opts a route out of static rendering automatically. `next build`
+ * has reported it as `ƒ /  (Dynamic) server-rendered on demand` throughout.
+ *
+ * Stated anyway so the guarantee survives a refactor: if the Supabase client
+ * were ever swapped for one that does not touch cookies, this route would
+ * silently become static and start serving a cached task list. This makes that
+ * regression impossible rather than merely unlikely.
+ */
+export const dynamic = 'force-dynamic';
+
 import { cookies } from 'next/headers';
 import { createServerClient } from '@supabase/ssr';
 import { redirect } from 'next/navigation';

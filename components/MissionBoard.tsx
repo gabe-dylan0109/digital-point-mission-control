@@ -3,6 +3,7 @@
 import { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import dynamic from 'next/dynamic';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
+import { useOptimisticAction } from '../hooks/useOptimisticAction';
 import type { Task, TaskStatus, TaskPriority, User } from '../lib/types';
 
 /** Canonical priority vocabulary — uppercase, matching the DB column. */
@@ -208,6 +209,15 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
   /** DP-FIND-08 — surfaced when a drop is refused or a persist fails. */
   const [transitionError, setTransitionError] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<'kanban' | 'terrain'>('kanban');
+  /**
+   * Optimistic/rollback/refresh cycle for board status drags.
+   *
+   * `transitionError` below is kept SEPARATE and is not folded into the hook:
+   * it carries the workflow-rule refusal, which is decided client-side before
+   * any action runs, so it has no server round trip to attach to. Both render
+   * through the same banner.
+   */
+  const statusAction = useOptimisticAction();
   // ── PROJECTS. Scoped by projects_select_scoped, so a Tier 2/3 operator
   // receives their own department plus the 'Global' default — the same set
   // their tasks can belong to.
@@ -768,52 +778,40 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
     : null;
 
   const handleDropOnColumn = (newStatus: TaskStatus) => {
-    if (draggedTaskId) {
-      const taskId = draggedTaskId;
-      const moving = tasks.find(tk => tk.id === taskId);
-      const previousStatus = moving?.status;
-
-      // ── DP-FIND-08 — refuse the skip BEFORE any optimistic update ────────
-      // Checked up front so an invalid drop never moves the card at all. The
-      // card simply stays where it was, which IS the snap-back: nothing was
-      // mutated, so there is no animation to reverse.
-      if (previousStatus && !isValidTransition(previousStatus, newStatus)) {
-        setTransitionError(
-          `Tasks advance one stage at a time — ${previousStatus.replace('_', ' ')} cannot jump to ${newStatus.replace('_', ' ')}.`
-        );
-        setDraggedTaskId(null);
-        setDragOverCol(null);
-        return;
-      }
-
-      setTransitionError(null);
-      setTasks(prev => prev.map(tk => tk.id === taskId ? { ...tk, status: newStatus } : tk));
-
-      updateTaskStatus(taskId, newStatus)
-        .then(result => {
-          if ('error' in result) {
-            // TRUE SNAP-BACK. The optimistic update above was previously never
-            // reverted on failure: the card stayed in its new column while the
-            // database still held the old status, and the two silently
-            // disagreed until a refresh. Restoring the prior status is what
-            // makes the optimistic update honest.
-            console.error(`Failed to persist status change for ${taskId}:`, result.error);
-            if (previousStatus) {
-              setTasks(prev => prev.map(tk => tk.id === taskId ? { ...tk, status: previousStatus } : tk));
-            }
-            setTransitionError(result.error);
-          }
-        })
-        .catch(err => {
-          console.error(`Failed to persist status change for ${taskId}:`, err);
-          if (previousStatus) {
-            setTasks(prev => prev.map(tk => tk.id === taskId ? { ...tk, status: previousStatus } : tk));
-          }
-          setTransitionError('The status change could not be saved.');
-        });
-    }
+    const taskId = draggedTaskId;
     setDraggedTaskId(null);
     setDragOverCol(null);
+    if (!taskId) return;
+
+    const moving = tasks.find(tk => tk.id === taskId);
+    const previousStatus = moving?.status;
+
+    // ── DP-FIND-08 — refuse the skip BEFORE any optimistic update ──────────
+    //
+    // Stays OUTSIDE the hook, deliberately. This is a business rule about
+    // which transitions are legal, not rollback plumbing — and it must run
+    // first, because a refused drop should never move the card at all. Nothing
+    // is mutated, so there is no animation to reverse: the card simply stays
+    // put, which IS the snap-back.
+    if (previousStatus && !isValidTransition(previousStatus, newStatus)) {
+      setTransitionError(
+        `Tasks advance one stage at a time — ${previousStatus.replace('_', ' ')} cannot jump to ${newStatus.replace('_', ' ')}.`
+      );
+      return;
+    }
+    if (!moving || !previousStatus) return;
+
+    setTransitionError(null);
+
+    // Captured before the optimistic update — reading status inside the
+    // rollback closure would read the already-updated value.
+    void statusAction.execute({
+      optimisticUpdate: () =>
+        setTasks(prev => prev.map(tk => (tk.id === taskId ? { ...tk, status: newStatus } : tk))),
+      action: () => updateTaskStatus(taskId, newStatus),
+      rollbackUpdate: () =>
+        setTasks(prev => prev.map(tk => (tk.id === taskId ? { ...tk, status: previousStatus } : tk))),
+    });
   };
 
   const handleNewTask = async (e: React.FormEvent) => {
@@ -1343,13 +1341,26 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
 
       {/* DP-FIND-08 — a refused drop must SAY why. Without this the card simply
           fails to move and the operator concludes the drag did not register. */}
-      {transitionError && (
-        <div className="mb-3 flex items-start justify-between gap-4 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3">
-          <p className="text-sm font-medium text-amber-400">{transitionError}</p>
+      {/* Two failure sources, one banner. `transitionError` is the client-side
+          workflow-rule refusal (amber — you asked for something disallowed);
+          `statusAction.error` is a server refusal after an optimistic move
+          already rolled back (rose — the system could not do it). Different
+          colours because they call for different responses. */}
+      {(transitionError || statusAction.error) && (
+        <div className={`mb-3 flex items-start justify-between gap-4 rounded-xl border px-4 py-3 ${
+          transitionError
+            ? 'border-amber-500/40 bg-amber-500/10'
+            : 'border-rose-500/40 bg-rose-500/10'
+        }`}>
+          <p className={`text-sm font-medium ${transitionError ? 'text-amber-400' : 'text-rose-400'}`}>
+            {transitionError ?? statusAction.error}
+          </p>
           <button
             type="button"
-            onClick={() => setTransitionError(null)}
-            className="shrink-0 text-xs font-semibold uppercase tracking-wide text-amber-400 hover:text-amber-300"
+            onClick={() => { setTransitionError(null); statusAction.clearError(); }}
+            className={`shrink-0 text-xs font-semibold uppercase tracking-wide ${
+              transitionError ? 'text-amber-400 hover:text-amber-300' : 'text-rose-400 hover:text-rose-300'
+            }`}
           >
             Dismiss
           </button>

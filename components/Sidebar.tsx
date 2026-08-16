@@ -247,18 +247,30 @@ export default function Sidebar({
   return (
     <>
     {/* Desktop: permanent left-side vertical nav, unchanged below md. */}
-    {/* w-[280px] is the specified figure. Note this WIDENS the rail from the
-        previous w-64 (256px) rather than narrowing it — the number in the
-        wireframe was taken as the intent over the word "reduce".
+    <nav className={`hidden md:flex w-[280px] border-r md:flex-col px-4 pb-4 pt-4 shrink-0 ${t.bg}`}>
+      {/* ── BRAND BLOCK ────────────────────────────────────────────────────
+          Left-aligned and compact, replacing a centred h-24 mark.
 
-        pt-2 (not p-4) is where the branding tightening actually happens: the
-        dead space above "MISSION CONTROL" was 16px of nav padding plus 16px of
-        logo margin stacked under a h-24 mark. */}
-    <nav className={`hidden md:flex w-[280px] border-r md:flex-col px-4 pb-4 pt-2 shrink-0 ${t.bg}`}>
-      <div className="flex items-center justify-center gap-2.5 mb-1 px-6">
-        <Logo dark={dark} size="h-24" />
+          px-3 is not arbitrary: the nav buttons below carry px-3 on their own
+          className, so the brand's left edge now sits on the SAME optical axis
+          as every nav label. It was previously px-6, which put the logo 12px
+          further in than the items beneath it — the misalignment that made the
+          header read as floating rather than as part of the rail.
+
+          items-start replaces justify-center. The wrapper is a flex COLUMN, so
+          items-* controls the cross (horizontal) axis — this is what actually
+          left-aligns the mark; text-left would not, since the child is an
+          <Image>, not text.
+
+          h-24 -> h-12 is a render-size change only. The asset is untouched
+          (Logo still resolves the same two PNGs), and 96px of chrome in a
+          280px rail was the bulk of the vertical space being reclaimed. */}
+      <div className="mb-5 flex flex-col items-start px-3">
+        <Logo dark={dark} size="h-12" />
+        <p className={`mt-1.5 text-[10px] font-semibold uppercase tracking-widest ${t.sub}`}>
+          Mission Control
+        </p>
       </div>
-      <p className={`text-[9px] tracking-[0.2em] uppercase mb-3 px-6 ${t.sub}`}>Mission Control</p>
 
       {/* -mt-2 removed: it was a negative-margin hack compensating for the
           very dead space that has now been removed at source. Keeping both
