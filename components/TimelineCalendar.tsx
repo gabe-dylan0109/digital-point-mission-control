@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useMemo, useEffect, useCallback } from 'react';
+import { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import type { Task, User } from '../lib/types';
 import { selectVisibleTasks, tierAsString, canEditTaskFields } from '../lib/data';
@@ -55,6 +55,21 @@ export default function TimelineCalendar({ currentUser, tasks, setTasks, dark }:
   const [expandedDay, setExpandedDay] = useState<string | null>(null);
   const [anchorRect, setAnchorRect] = useState<DOMRect | null>(null);
 
+  /**
+   * When the popover opened. Guards the scroll listener below.
+   *
+   * ⚠ THIS IS THE OTHER HALF OF THE "CLOSES INSTANTLY" BUG, and the half
+   * stopPropagation does not reach.
+   *
+   * Clicking a button focuses it, and the browser scrolls a partially-visible
+   * focused element into view. That emits a scroll event on the calendar's
+   * scroll container — which the dismissal listener registers with
+   * capture:true precisely so it hears inner-container scrolls. So opening the
+   * popover on any cell near the viewport edge scrolled the page, which closed
+   * the popover, in the same gesture that opened it. The trigger looked inert.
+   */
+  const openedAt = useRef(0);
+
   const closeOverflow = useCallback(() => {
     setExpandedDay(null);
     setAnchorRect(null);
@@ -73,15 +88,24 @@ export default function TimelineCalendar({ currentUser, tasks, setTasks, dark }:
     if (!expandedDay) return;
 
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') closeOverflow(); };
+
+    // Ignores the focus-scroll the opening click itself causes (see openedAt).
+    // 250ms is comfortably longer than a smooth scroll-into-view and far
+    // shorter than any deliberate scroll a reader would perform next.
+    const onScroll = () => {
+      if (Date.now() - openedAt.current < 250) return;
+      closeOverflow();
+    };
+
     window.addEventListener('keydown', onKey);
     // capture:true — the scroll happens on an inner container, and scroll
     // events do not bubble, so a listener on window would never fire.
-    window.addEventListener('scroll', closeOverflow, true);
+    window.addEventListener('scroll', onScroll, true);
     window.addEventListener('resize', closeOverflow);
 
     return () => {
       window.removeEventListener('keydown', onKey);
-      window.removeEventListener('scroll', closeOverflow, true);
+      window.removeEventListener('scroll', onScroll, true);
       window.removeEventListener('resize', closeOverflow);
     };
   }, [expandedDay, closeOverflow]);
@@ -312,11 +336,16 @@ export default function TimelineCalendar({ currentUser, tasks, setTasks, dark }:
                       aria-haspopup="dialog"
                       aria-expanded={expandedDay === cell.fullDate}
                       onClick={e => {
+                        // Stops the click reaching any ancestor or document
+                        // handler that would treat it as an outside-click and
+                        // dismiss the popover in the same tick it opened.
+                        e.stopPropagation();
                         if (expandedDay === cell.fullDate) { closeOverflow(); return; }
                         // Measured here, from the element actually clicked —
                         // a ref would need one per cell.
                         setAnchorRect(e.currentTarget.getBoundingClientRect());
                         setExpandedDay(cell.fullDate);
+                        openedAt.current = Date.now();
                       }}
                       className={`w-full rounded-full border border-dashed px-2 py-0.5 text-[10px] font-semibold transition-colors ${
                         dark

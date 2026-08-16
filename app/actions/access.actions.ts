@@ -3,6 +3,7 @@
 import { createServerClient } from '@supabase/ssr';
 import { cookies } from 'next/headers';
 import { revalidatePath } from 'next/cache';
+import { getSignedAvatarUrls } from './armory.actions';
 
 // Not exported — a 'use server' file may only export async functions.
 function getSupabaseServerClient() {
@@ -54,6 +55,15 @@ export interface AccessRecordRow {
   clearance: string | null;
   /** NULL when unset OR masked (caller is not the owner and not Tier 1). */
   vault_access: VaultAccessStatus | null;
+  /**
+   * SIGNED avatar URL, or null.
+   *
+   * profiles.avatar_url stores a STORAGE PATH ('<uid>/avatar.png') and the
+   * avatars bucket is private, so the raw column value is unusable in an
+   * <img src>. It is signed server-side below before it leaves this action —
+   * the same fix already applied in dm.actions and profile.actions.
+   */
+  avatar_url: string | null;
 }
 
 export async function fetchAccessRecords(): Promise<AccessRecordRow[] | { error: string }> {
@@ -72,12 +82,34 @@ export async function fetchAccessRecords(): Promise<AccessRecordRow[] | { error:
     // but could call the action directly) receives NULL for both. The mask is
     // therefore a second, database-side guard behind assertTier1 below.
     .from('directory_profiles')
-    .select('id, full_name, tier, department, clearance, vault_access')
+    .select('id, full_name, tier, department, clearance, vault_access, avatar_url')
     .order('tier', { ascending: true })
     .order('full_name', { ascending: true })
     .returns<AccessRecordRow[]>();
 
   if (error) return { error: error.message };
+
+  // Sign the storage paths before they leave the server. Returning them raw
+  // renders <img src="<uid>/avatar.png">, which the browser resolves relative
+  // to the app origin, 404s, and silently falls back to initials — the avatar
+  // would appear "not set" for every operator who has one.
+  const paths = data.map(r => r.avatar_url).filter((p): p is string => Boolean(p));
+  if (paths.length > 0) {
+    try {
+      const signed = await getSignedAvatarUrls(paths);
+      for (const row of data) {
+        // Unsignable resolves to null, NOT the bare path — a path would render
+        // as a broken relative image rather than falling through to initials.
+        if (row.avatar_url) row.avatar_url = signed[row.avatar_url] ?? null;
+      }
+    } catch (err: unknown) {
+      // Non-fatal: the roster is the point, avatars are decoration. Every row
+      // falls back to initials rather than the table failing to load.
+      console.error('[access] avatar signing failed:', err instanceof Error ? err.message : String(err));
+      for (const row of data) row.avatar_url = null;
+    }
+  }
+
   return data;
 }
 

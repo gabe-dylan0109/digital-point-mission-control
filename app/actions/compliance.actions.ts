@@ -152,10 +152,14 @@ export async function updateComplianceRecord(
     return { error: 'Invalid compliance status.' };
   }
 
-  const payload: Record<string, string | number> = {};
+  const payload: Record<string, string | number | null> = {};
   if ('obligation' in patch) payload.obligation = patch.obligation ?? '';
   if ('authority' in patch) payload.authority = patch.authority ?? '';
-  if ('due' in patch) payload.due = patch.due ?? '';
+  // NULL, not ''. compliance_records.due is a `date` column as of migration
+  // 20260818120000, and Postgres rejects '' for a date with 22007 — so the
+  // previous `?? ''` made clearing a deadline impossible. `|| null` also
+  // catches a whitespace-only string, which would fail the same way.
+  if ('due' in patch) payload.due = patch.due?.trim() || null;
   if ('status' in patch && patch.status) payload.status = patch.status;
 
   if ('amount' in patch && patch.amount !== undefined) {

@@ -8,7 +8,7 @@ import type { Task, TaskStatus, TaskPriority, User } from '../lib/types';
 /** Canonical priority vocabulary — uppercase, matching the DB column. */
 const TASK_PRIORITIES: TaskPriority[] = ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'];
 import {
-  DEPARTMENTS, fmtDate, isExecutive, selectVisibleTasks, deriveExecutiveMetrics,
+  DEPARTMENTS, fmtDate, isExecutive, selectVisibleTasks, deriveExecutiveMetrics, toDepartmentSlug,
   applyFilters, searchVisibleTasks, EMPTY_TASK_FILTERS, tierAsString, type AuditLogEntry, type TaskFilterState,
 } from '../lib/data';
 import TaskPanel from './TaskPanel';
@@ -56,6 +56,9 @@ const WorkloadTerrain = dynamic(() => import('./WorkloadTerrain'), {
 // into all four department pickers as a selectable value that matched no task.
 // Typing DEPARTMENTS as DepartmentLabel[] is what turned that silent no-op into
 // a compile error.
+/** localStorage key for the remembered project filter. */
+const PROJECT_FILTER_KEY = 'dp_last_project_id';
+
 const SWITCHABLE_DEPARTMENTS = DEPARTMENTS.filter(d => d !== 'Global');
 
 /** Sprint 13 — removable, font-mono filter chip for the active filter row. */
@@ -349,7 +352,28 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
   // Tier 3: Further filter to only show tasks where assigneeId === currentUser.id.
   const visibleTasks = useMemo(
     () => {
-      const base = selectVisibleTasks(currentUser, tasks);
+      // EXECUTIVE OPS SEGREGATION.
+      //
+      // Applied FIRST, before the tier and sub-task filters, so nothing
+      // downstream can reintroduce a row it removes — every derived value on
+      // this screen (swimlanes, velocity counters, the intelligence ticker,
+      // the terrain) reads from visibleTasks, so one chokepoint covers them
+      // all rather than each needing its own guard.
+      //
+      // ⚠ DELIBERATELY NOT DONE AT THE QUERY LEVEL, despite the guardrail
+      // preferring it. fetchTasks() feeds DashboardShell's single `tasks`
+      // array, which is passed to BOTH MissionBoard and ExecutiveVault
+      // (DashboardShell.tsx:339). A .neq('department', 'Executive Ops') in
+      // that fetch would empty the Vault as well — deleting the destination
+      // these tasks are being isolated INTO. The filter has to sit on the
+      // board's own pipeline, which is where it is.
+      //
+      // Slug-normalised rather than compared to the literal 'Executive Ops':
+      // tasks.department is free text and has held both the label and the
+      // slug, so a raw === match silently lets one spelling through.
+      const nonExecutive = tasks.filter(t => toDepartmentSlug(t.department) !== 'executive-ops');
+
+      const base = selectVisibleTasks(currentUser, nonExecutive);
       if (tierAsString(currentUser.tier).includes('Tier 3')) {
         return base.filter(t => t.assigneeId === currentUser.id && t.parentTaskId !== null);
       }
@@ -614,6 +638,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
   // with a render in between where they disagree (browser Back updates the URL
   // but not the state until the effect flushes, so the dropdown briefly shows
   // the wrong project).
+  // Namespaced so it cannot collide with another app on the same origin.
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -644,9 +669,76 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
     if (projectId) params.set('projectId', projectId);
     else params.delete('projectId');
 
+    // Mirrored to localStorage on every DELIBERATE change — never on the
+    // hydration path below, or a shared link would overwrite the recipient's
+    // own remembered filter just by being opened.
+    //
+    // try/catch because localStorage throws, it does not return null: Safari
+    // private mode and a full quota both raise, and an unhandled throw here
+    // would abort the URL update too, making the dropdown appear frozen.
+    try {
+      if (projectId) window.localStorage.setItem(PROJECT_FILTER_KEY, projectId);
+      else window.localStorage.removeItem(PROJECT_FILTER_KEY);
+    } catch {
+      // Persistence is a convenience; the URL remains the source of truth.
+    }
+
     const query = params.toString();
     router.replace(query ? `${pathname}?${query}` : pathname, { scroll: false });
   }, [router, pathname, searchParams]);
+
+  /**
+   * HYDRATION FROM STORAGE — runs once, after mount.
+   *
+   * ⚠ localStorage is read in an EFFECT, never during render. The server has
+   * no localStorage, so a render-time read produces markup the client cannot
+   * reproduce, and React throws a hydration mismatch on the whole tree. An
+   * effect runs only on the client, after the first paint has already matched.
+   *
+   * Restores only when the URL is SILENT on the matter. An explicit
+   * ?projectId= always wins — a shared link must show the sender's filter, not
+   * the recipient's last session. Cleared-to-All-Projects is written as a
+   * removal above, so this cannot resurrect a filter the operator just cleared.
+   */
+  const hydratedFromStorage = useRef(false);
+
+  useEffect(() => {
+    // Once per mount. Without this, replacing the URL re-runs the effect via
+    // the searchParams dependency and it fights itself.
+    if (hydratedFromStorage.current) return;
+    hydratedFromStorage.current = true;
+
+    if (searchParams.get('projectId')) return; // URL wins.
+
+    let stored: string | null = null;
+    try {
+      stored = window.localStorage.getItem(PROJECT_FILTER_KEY);
+    } catch {
+      return; // Unavailable storage is simply no stored preference.
+    }
+    if (!stored) return;
+
+    const params = new URLSearchParams(searchParams.toString());
+    params.set('projectId', stored);
+    router.replace(`${pathname}?${params.toString()}`, { scroll: false });
+  }, [router, pathname, searchParams]);
+
+  /**
+   * Drops a remembered project that no longer resolves.
+   *
+   * A deleted or newly-invisible project would otherwise leave the board
+   * permanently empty with a dropdown showing a value that is not in its own
+   * option list — which renders as blank in most browsers, so the operator
+   * sees an empty board and no indication why.
+   *
+   * Waits for a non-empty `projects`, since an empty array during the initial
+   * fetch would clear a perfectly valid selection.
+   */
+  useEffect(() => {
+    if (!selectedProjectId || projects.length === 0) return;
+    if (projects.some(p => p.id === selectedProjectId)) return;
+    handleProjectFilterChange('');
+  }, [selectedProjectId, projects, handleProjectFilterChange]);
 
   const swimlanes = useMemo(() => {
     const byProject = new Map<string, Task[]>();

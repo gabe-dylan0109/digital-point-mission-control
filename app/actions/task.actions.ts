@@ -423,7 +423,18 @@ export async function updateTaskStatus(
     return { error: 'The server rejected this request.' };
   }
 
-  revalidatePath('/');
+  // 'layout' rather than the page segment alone.
+  //
+  // ⚠ NOT revalidatePath('/executive-vault') — that route does not exist.
+  // The build manifest registers '/', '/login' and '/update-password'; the
+  // Vault is a client-side view (ViewId 'vault') inside '/'. Revalidating an
+  // unregistered path is a silent no-op, so it would have looked like a fix
+  // and changed nothing.
+  //
+  // The 'layout' variant purges the whole tree beneath '/', which is what
+  // actually reaches every surface rendering a task — board, Vault, calendar
+  // and Department Ops all read the same server-fetched array.
+  revalidatePath('/', 'layout');
   return { success: true };
 }
 
@@ -508,7 +519,18 @@ export async function updateTaskDetails(
     );
   }
 
-  revalidatePath('/');
+  // 'layout' rather than the page segment alone.
+  //
+  // ⚠ NOT revalidatePath('/executive-vault') — that route does not exist.
+  // The build manifest registers '/', '/login' and '/update-password'; the
+  // Vault is a client-side view (ViewId 'vault') inside '/'. Revalidating an
+  // unregistered path is a silent no-op, so it would have looked like a fix
+  // and changed nothing.
+  //
+  // The 'layout' variant purges the whole tree beneath '/', which is what
+  // actually reaches every surface rendering a task — board, Vault, calendar
+  // and Department Ops all read the same server-fetched array.
+  revalidatePath('/', 'layout');
   return { success: true };
 }
 
@@ -750,7 +772,18 @@ export async function deleteTask(
   // Reached ONLY after a confirmed row removal. Revalidating before this point
   // would refresh the cache against unchanged data and present a failed delete
   // as a successful one.
-  revalidatePath('/');
+  // 'layout' rather than the page segment alone.
+  //
+  // ⚠ NOT revalidatePath('/executive-vault') — that route does not exist.
+  // The build manifest registers '/', '/login' and '/update-password'; the
+  // Vault is a client-side view (ViewId 'vault') inside '/'. Revalidating an
+  // unregistered path is a silent no-op, so it would have looked like a fix
+  // and changed nothing.
+  //
+  // The 'layout' variant purges the whole tree beneath '/', which is what
+  // actually reaches every surface rendering a task — board, Vault, calendar
+  // and Department Ops all read the same server-fetched array.
+  revalidatePath('/', 'layout');
   return { success: true };
 }
 

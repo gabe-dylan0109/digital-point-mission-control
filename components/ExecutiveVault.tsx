@@ -190,6 +190,8 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
     member: string;
     role: string;
     initials: string;
+    /** Signed URL from access.actions, or null when unset/unsignable. */
+    avatarUrl: string | null;
     clearance: string;
     vaultAccess: VaultAccessStatus;
   }
@@ -282,6 +284,7 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
       role: `Tier ${row.tier} · ${row.department ?? 'Unassigned'}`,
       initials: (row.full_name || '??').trim().split(/\s+/).slice(0, 2)
         .map(part => part[0]?.toUpperCase() ?? '').join('') || '??',
+      avatarUrl: row.avatar_url,
       // Falls back to the tier-derived label when clearance was never
       // explicitly set. Flagged as a DISPLAY default only — it is not written
       // back to the database, so an unset clearance stays unset.
@@ -1003,17 +1006,46 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
                 className={`w-full rounded-xl border px-3.5 py-2 text-sm outline-none ${t.input}`}
                 placeholder="Authority"
               />
+              {/* due is a `date` column as of migration 20260818120000, so
+                  the ISO guard and the amber "Legacy:" hint are gone with it —
+                  the database now rejects anything that is not a real date, and
+                  a workaround for a class of value that can no longer exist is
+                  just noise for the next reader.
+     
+                  Clearing the field is now legitimate: NULL means "no deadline
+                  recorded". The old onBlur refused to write an empty value
+                  because doing so destroyed an unparseable legacy string; there
+                  is nothing left to protect, and refusing would make a deadline
+                  impossible to remove. */}
               <input
+                type="date"
                 value={record.due}
                 onChange={e => patchComplianceLocal(record.id, 'due', e.target.value)}
-                onBlur={e => persistCompliance(record.id, { due: e.target.value })}
-                className={`w-full rounded-xl border px-3.5 py-2 text-sm outline-none ${t.input}`}
-                placeholder="Due date"
+                onBlur={e => {
+                  if (e.target.value === record.due) return; // no-op write
+                  persistCompliance(record.id, { due: e.target.value });
+                }}
+                className={`dp-date w-full rounded-xl border px-3.5 py-2 text-sm outline-none ${t.input}`}
               />
+
               {/* Amount is numeric in state but free-text in the cell, so the
                   draft holds the raw string while typing and the Server
                   Action parses it on blur. */}
               <input
+                // type="number" is what actually blocks alphabetical entry —
+                // the browser refuses non-numeric keystrokes rather than the
+                // component filtering them after the fact.
+                //
+                // step="0.01" matches numeric(12,2) exactly: without it the
+                // implicit step of 1 makes the spinners jump in whole cedis
+                // and marks '1250.50' as invalid on a native validity check.
+                // min="0" — a statutory obligation cannot be negative.
+                type="number"
+                step="0.01"
+                min="0"
+                // Surfaces the decimal keypad on mobile. `decimal` not
+                // `numeric`: the latter offers no decimal separator.
+                inputMode="decimal"
                 value={amountDrafts[record.id] ?? String(record.amount)}
                 onChange={e => setAmountDrafts(prev => ({ ...prev, [record.id]: e.target.value }))}
                 onBlur={async e => {
@@ -1091,8 +1123,35 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
             return (
             <div key={record.id} className={`grid grid-cols-[1fr_1fr_1.5fr_1fr] gap-4 px-6 py-4 items-center border-b last:border-0 ${t.row}`}>
               <div className="flex items-center gap-3">
-                <div className={`w-8 h-8 rounded-full ${userColor} flex items-center justify-center font-bold text-white text-xs`}>
-                  {record.initials}
+                {/* Avatar with initials fallback.
+     
+                    The initials circle is rendered UNDERNEATH the image rather
+                    than as an either/or branch: if the signed URL expires or
+                    the object 404s, the <img> simply disappears and the
+                    initials are already in place. A conditional would leave an
+                    empty hole in that case, because the failure happens after
+                    React has committed.
+     
+                    The tint is derived from the row id (see above), so a
+                    person keeps the same colour across sessions and devices
+                    without storing a preference. */}
+                <div className={`relative h-8 w-8 shrink-0 overflow-hidden rounded-full border ${dark ? 'border-white/10' : 'border-zinc-300'} ${userColor}`}>
+                  <span className="absolute inset-0 flex items-center justify-center text-xs font-bold text-white">
+                    {record.initials}
+                  </span>
+                  {record.avatarUrl && (
+                    // eslint-disable-next-line @next/next/no-img-element -- signed
+                    // Supabase URL with a short TTL; next/image would need the
+                    // host in remotePatterns and would cache a URL built to expire.
+                    <img
+                      src={record.avatarUrl}
+                      alt=""
+                      className="absolute inset-0 h-full w-full object-cover"
+                      // Hides a broken image so the initials beneath show
+                      // through, instead of the browser's torn-page glyph.
+                      onError={e => { e.currentTarget.style.display = 'none'; }}
+                    />
+                  )}
                 </div>
                 <span className={`text-sm font-semibold ${t.text}`}>{record.member}</span>
               </div>
