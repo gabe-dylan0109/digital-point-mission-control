@@ -785,18 +785,33 @@ export default function WorkloadTerrain({
         // sage, muddying the one channel that carries meaning here.
         flat
         camera={{ position: HOME_POS.toArray(), fov: 42, near: 0.1, far: 400 }}
-        // Retina restored. The DPR cap was the right call under a CONTINUOUS
-        // loop, where 4x the pixels was 4x the per-second cost forever. Under
-        // frameloop="demand" that arithmetic inverts: the scene draws a handful
-        // of frames and then sleeps, so the cost of a high-density frame is
-        // paid once rather than 60 times a second. This is the trade the
-        // demand loop bought — high-resolution static frames instead of cheap
-        // continuous ones.
+        // The scene is static geometry: nothing animates unless the camera is
+        // moving or the task data changed. Under "always" the GPU redrew an
+        // identical frame 60x a second, indefinitely, on a display running
+        // 24/7. Under "demand" it draws once and sleeps until something calls
+        // invalidate() — which drei's OrbitControls does on interaction, and
+        // CameraRecovery does per-frame during its return animation.
+        frameloop="demand"
+        // ⚠ dpr={1}, REVERTED FROM [1, 2] AFTER TESTING ON HARDWARE.
         //
-        // It also matters most for the two things this view is made of: SDF
-        // text and 1px diagonal wireframe lines, both of which are exactly
-        // what a sub-native framebuffer destroys first.
-        dpr={[1, 2]}
+        // My previous reasoning was that the demand loop makes a high-density
+        // frame a one-off cost rather than a per-second one. That holds while
+        // the scene is IDLE — and is irrelevant to the case that actually
+        // matters, because the loop is awake for exactly the moments a human
+        // is watching: a drag, and the recovery glide. During those the frames
+        // are continuous, and a 2x framebuffer means the full-screen Bloom
+        // fragment pass runs over 4x the pixels at 60fps. That is where it
+        // fell over.
+        //
+        // The trade is explicit: crisper static frames are worth less than a
+        // drag that does not stutter. Nobody studies a still frame at pixel
+        // level from across a room; everybody notices judder the instant they
+        // touch the display.
+        //
+        // Anti-aliasing therefore comes from MSAA (gl.antialias below), not
+        // from supersampling — which is the cheaper mechanism for the thin
+        // diagonal lines this scene is made of anyway.
+        dpr={1}
         // antialias stays ON despite the bloom pass: the wireframe is all thin
         // diagonal lines — the worst case for stair-stepping — and with DPR now
         // pinned to 1 there is no supersampling left to hide it. The
