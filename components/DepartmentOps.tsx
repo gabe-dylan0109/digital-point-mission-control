@@ -481,7 +481,15 @@ export default function DepartmentOps({ currentUser, tasks, dark, onUpdateTask, 
                             // Keyed writes — only THIS parent's row changes.
                             setSubTaskErrorByTask(prev => ({ ...prev, [parent.id]: null }));
                             setDelegatingByTask(prev => ({ ...prev, [parent.id]: true }));
-                            const result = await createTask({
+                            // scope 'delegated' — a Department Head raising a
+                            // sub-task INSIDE their own department. This is the
+                            // Tier 2 path the server deliberately permits, and
+                            // it is why createTask could not simply be gated to
+                            // Tier 1 wholesale: doing so would have broken
+                            // delegation, which is a legitimate Tier 2 feature.
+                            let result: Awaited<ReturnType<typeof createTask>>;
+                            try {
+                              result = await createTask({
                               title: subTaskTitle.trim(),
                               department: activeDepartment,
                               priority: 'MEDIUM',
@@ -499,7 +507,16 @@ export default function DepartmentOps({ currentUser, tasks, dark, onUpdateTask, 
                               // would break the swimlane grouping and mean a
                               // task tree spanning two operational scopes.
                               projectId: parent.projectId ?? '',
-                            });
+                              }, 'delegated');
+                            } catch (err: unknown) {
+                              setDelegatingByTask(prev => ({ ...prev, [parent.id]: false }));
+                              console.error('[DepartmentOps] createTask threw:', err instanceof Error ? err.message : String(err));
+                              setSubTaskErrorByTask(prev => ({
+                                ...prev,
+                                [parent.id]: 'The sub-task could not be delegated. Please try again.',
+                              }));
+                              return;
+                            }
                             setDelegatingByTask(prev => ({ ...prev, [parent.id]: false }));
 
                             if ('error' in result) {

@@ -530,7 +530,13 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
 
     setExecTaskError(null);
     setIsCreatingExecTask(true);
-    const result = await createTask({
+    // scope 'global' — the Vault creates top-level Executive Ops tasks, not
+    // delegated sub-tasks. The Vault is already Tier 1 only, so this gate
+    // should never fire here; it is declared so the server rule holds if the
+    // Vault's own access ever widens.
+    let result: Awaited<ReturnType<typeof createTask>>;
+    try {
+      result = await createTask({
       title: draftExecTitle.trim(),
       department: 'Executive Ops',
       priority: 'MEDIUM',
@@ -539,7 +545,17 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
       // Mandatory: tasks.project_id is NOT NULL. Preselected on load, so the
       // Vault's quick-add stays fast; the guard below refuses a blank.
       projectId: execProjectId,
-    });
+      }, 'global');
+    } catch (err: unknown) {
+      setIsCreatingExecTask(false);
+      console.error('[ExecutiveVault] createTask threw:', err instanceof Error ? err.message : String(err));
+      setExecTaskError(
+        err instanceof Error && err.message.startsWith('Unauthorized')
+          ? 'Only Tier 1 executives may create executive tasks.'
+          : 'The task could not be created. Please try again.'
+      );
+      return;
+    }
     setIsCreatingExecTask(false);
 
     if ('error' in result) {

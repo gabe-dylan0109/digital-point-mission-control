@@ -183,14 +183,81 @@ async function generateDisplayId(
   return `${prefix}${String(nextNumber).padStart(3, '0')}`;
 }
 
+/**
+ * Where a task is being created FROM. Required, never defaulted.
+ *
+ *   'global'    — the Mission Board / Executive Vault. A top-level task in the
+ *                 company-wide corpus. TIER 1 ONLY.
+ *   'delegated' — a sub-task raised by a Department Head inside their own
+ *                 department (DepartmentOps). Tier 2 permitted.
+ *
+ * Deliberately has NO default. A default would silently pick a side for any
+ * future call site the author forgot to consider, and the safe-looking choice
+ * ('delegated') is the permissive one — so the omission would widen access
+ * rather than fail. Making it required turns that oversight into a compile
+ * error at every call site instead.
+ */
+export type TaskCreationScope = 'global' | 'delegated';
+
 export async function createTask(
-  data: CreateTaskInput
+  data: CreateTaskInput,
+  scope: TaskCreationScope
 ): Promise<{ success: true; task: CreateTaskInput } | { error: string }> {
   const supabase = getSupabaseServerClient();
 
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) {
     throw new Error('Unauthorized');
+  }
+
+  // ── SERVER-SIDE SCOPE AUTHORIZATION ──────────────────────────────────────
+  //
+  // Runs BEFORE any validation, display-id generation, or write — so a refused
+  // request never consumes a sequence number and never touches the table.
+  //
+  // WHY THIS EXISTS: the UI gate on the Mission Board is an affordance, not a
+  // control. A Server Action is a real network endpoint; a Tier 2 caller can
+  // invoke it directly with any payload. RLS does not close this either —
+  // tasks_insert_own permits ANY authenticated user to insert where
+  // created_by = auth.uid(), because that same policy must keep serving Tier 2
+  // delegation. The global/delegated distinction is a product rule the
+  // database has no way to infer, so it is enforced here.
+  //
+  // FAIL-CLOSED: an unrecognised scope is refused rather than treated as
+  // delegated. A future 'imported' or 'automated' scope must be an explicit
+  // decision, not something that inherits the permissive branch by default.
+  if (scope !== 'global' && scope !== 'delegated') {
+    throw new Error('Unauthorized: unrecognised task creation scope.');
+  }
+
+  if (scope === 'global') {
+    // ⚠ READ FROM public.profiles.tier — NOT `user.clearance`.
+    //
+    // `user` here is the Supabase AUTH user (auth.users), which has no
+    // clearance field of any kind. public.profiles.clearance does exist but is
+    // a free-text LABEL column ('Tier 2', 'Restricted') supplied by
+    // admin_update_user_access(new_clearance text) — it is not the permission
+    // axis and is operator-editable. Comparing it to the integer 1 would be
+    // `undefined === 1` or `'Tier 1' === 1`: permanently false, refusing Tier 1
+    // executives and breaking global task creation outright.
+    //
+    // `tier` is the integer axis (1 = Executive), and it is what
+    // get_user_tier() reads inside every RLS policy in this schema. Checking
+    // the same column the database checks is what keeps the two in agreement.
+    //
+    // Read from the caller's OWN row under their own session — never accepted
+    // as an argument, or the gate would be decorative.
+    const { data: profile } = await supabase
+      .from('profiles')
+      .select('tier')
+      .eq('id', user.id)
+      .maybeSingle<{ tier: number }>();
+
+    // Strict integer comparison, and it FAILS CLOSED: an unreadable profile
+    // yields undefined, which is not 1.
+    if (profile?.tier !== 1) {
+      throw new Error('Unauthorized: global task creation requires Tier 1 clearance.');
+    }
   }
 
   // DP-FIND-56 — due_date is a REQUIRED contract, enforced server-side.

@@ -842,7 +842,17 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
     // No local setTasks append here by design: createTask()'s
     // revalidatePath('/') is solely responsible for the new task becoming
     // visible, via DashboardShell's tasks-prop sync effect.
-    const result = await createTask({
+    // scope 'global' — a top-level task in the company-wide corpus. The server
+    // independently verifies Tier 1; the exec gate on this form is UX.
+    //
+    // try/catch is REQUIRED, not defensive: createTask THROWS on an
+    // unauthorized scope, and this handler previously had none — a refusal
+    // would have surfaced as an unhandled rejection, leaving the form stuck in
+    // its "creating…" state with no message. The pre-existing !user throw had
+    // the same hole.
+    let result: Awaited<ReturnType<typeof createTask>>;
+    try {
+      result = await createTask({
       title: draftTitle,
       department: draftDepartment,
       // Now the user's actual selection rather than a hardcoded constant.
@@ -859,7 +869,17 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
       // The submit button is disabled until a project is chosen, and the
       // Server Action refuses a blank one independently.
       projectId: draftProjectId,
-    });
+      }, 'global');
+    } catch (err: unknown) {
+      setIsCreatingTask(false);
+      console.error('[MissionBoard] createTask threw:', err instanceof Error ? err.message : String(err));
+      setNewTaskError(
+        err instanceof Error && err.message.startsWith('Unauthorized')
+          ? 'Only Tier 1 executives may create tasks on the Global Mission Board.'
+          : 'The task could not be created. Please try again.'
+      );
+      return;
+    }
     setIsCreatingTask(false);
 
     if ('error' in result) {
@@ -1408,13 +1428,34 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
           <div className={`rounded-xl border border-dashed py-12 text-center ${dark ? 'border-zinc-800' : 'border-zinc-300'}`}>
             <p className={`text-sm font-medium ${t.sub}`}>No tasks match the current filters.</p>
 
-            <button
-              onClick={() => setShowNewTask(true)}
-              className={`text-xs font-medium ${t.sub} hover:text-slate-900 dark:hover:text-white transition-colors duration-150`}
-            >
-              + New Task
-            </button>
+            {/* ── RBAC LEAK CLOSED ──────────────────────────────────────────
+                This button was the ONLY task-creation trigger on the board with
+                no gate. Its twin on the backlog column header (further down) has
+                always carried `exec &&`; this one did not, so any Tier 2 or
+                Tier 3 operator who filtered the board to zero results was handed
+                a "+ New Task" affordance the rest of the view withholds from
+                them. Filtering to empty is ordinary use, not an edge case.
 
+                Gated on `exec` — the same binding the column header uses — so
+                the two cannot drift apart again. `exec` is
+                isExecutive(currentUser), which resolves Tier 1 ONLY.
+
+                ⚠ NOT `currentUser.clearance === 1`. The User type has no
+                `clearance` field at all; `clearance` is a free-text column on
+                public.profiles holding a label ("Tier 2", "Restricted"), not
+                the permission axis. That comparison would evaluate
+                `undefined === 1` — permanently false — and would have hidden
+                the button from Tier 1 executives as well, turning a permission
+                leak into a total loss of the feature. `tier` is the axis, and
+                isExecutive() is its single declarative reader. */}
+            {exec && (
+              <button
+                onClick={() => setShowNewTask(true)}
+                className={`text-xs font-medium ${t.sub} hover:text-slate-900 dark:hover:text-white transition-colors duration-150`}
+              >
+                + New Task
+              </button>
+            )}
           </div>
         )}
 
@@ -1697,7 +1738,12 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
         />
       )}
 
-      {showNewTask && (
+      {/* L1 DOM EXCLUSION. Both triggers are gated and handleNewTask re-checks
+          `exec` before submitting, so this is the third layer — but it is the
+          one that keeps the form out of the DOM entirely rather than merely
+          unreachable. Matches how the Tier 1 intelligence ticker is handled
+          above: structurally absent for lower tiers, never hidden with CSS. */}
+      {showNewTask && exec && (
         <div className={`fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 transition-opacity duration-150 ${newTaskEntered ? 'opacity-100' : 'opacity-0'}`}>
           <div className={`w-full max-w-md rounded-2xl border p-6 ${dark ? 'bg-bgPanel border-zinc-800' : 'bg-bgOffWhite border-zinc-400'}`}>
             <div className="mb-5">
