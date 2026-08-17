@@ -35,8 +35,16 @@ export default function UpdatePasswordPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState(false);
-  /** null = still resolving the token; false = no session could be established. */
-  const [sessionReady, setSessionReady] = useState<boolean | null>(null);
+  /**
+   * Starts TRUE and only ever becomes false once every recovery path has run.
+   *
+   * The error banner is gated on this. Previously the page decided from a
+   * single getSession() snapshot and rendered "invalid or expired" the moment
+   * it came back empty — which it always did, for the reason below.
+   */
+  const [isVerifying, setIsVerifying] = useState(true);
+  /** True once a session exists, by any route. */
+  const [sessionReady, setSessionReady] = useState(false);
 
   const supabase = useMemo(
     () =>
@@ -50,31 +58,95 @@ export default function UpdatePasswordPage() {
   useEffect(() => {
     let cancelled = false;
 
+    // Registered BEFORE any await. supabase-js emits SIGNED_IN / PASSWORD_RECOVERY
+    // from its own async init, and a listener attached after the first await can
+    // miss an event that already fired. Subscribing first costs nothing and
+    // closes that window entirely.
+    const { data: subscription } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (cancelled || !session) return;
+      setSessionReady(true);
+      setError(null);
+      setIsVerifying(false);
+    });
+
     (async () => {
       try {
-        // PKCE first: ?code= must be exchanged explicitly. The hash flow needs
-        // no call — the client consumes it during construction — so a plain
-        // getSession() covers that case immediately after.
-        const code = new URLSearchParams(window.location.search).get('code');
+        const hashParams = new URLSearchParams(window.location.hash.slice(1));
+        const queryParams = new URLSearchParams(window.location.search);
+
+        // ── 1. An explicit error from Supabase wins over everything ────────
+        const urlError = hashParams.get('error_description') ?? hashParams.get('error');
+        if (urlError) {
+          setError(decodeURIComponent(urlError.replace(/\+/g, ' ')));
+          return;
+        }
+
+        // ── 2. IMPLICIT FLOW — the case that was silently failing ──────────
+        //
+        // ⚠ THIS IS THE BUG. @supabase/ssr's createBrowserClient hardcodes
+        // `flowType: "pkce"` (createBrowserClient.js:40 — spread AFTER
+        // ...options?.auth, so it CANNOT be overridden through options).
+        //
+        // An invite link delivers an IMPLICIT payload: #access_token=…&type=invite.
+        // supabase-js detects it correctly — _isImplicitGrantCallback() only
+        // looks for access_token and ignores flowType — and sets
+        // callbackUrlType='implicit'. But _getSessionFromURL() then reaches
+        // GoTrueClient.js:3251:
+        //
+        //     case 'implicit':
+        //       if (this.flowType === 'pkce') throw AuthPKCEGrantCodeExchangeError
+        //
+        // …and throws. _initialize() catches that into this._debug(), which is a
+        // NO-OP unless the client was built with debug:true. Hence the exact
+        // reported symptom: the token is ignored, nothing is logged, and
+        // getSession() legitimately returns null.
+        //
+        // setSession() bypasses _getSessionFromURL entirely and never consults
+        // flowType, so it works regardless of how the library is configured.
+        const accessToken = hashParams.get('access_token');
+        const refreshToken = hashParams.get('refresh_token');
+
+        if (accessToken && refreshToken) {
+          const { error: setErr } = await supabase.auth.setSession({
+            access_token: accessToken,
+            refresh_token: refreshToken,
+          });
+          if (setErr) throw setErr;
+
+          // Strip the tokens from the address bar once consumed. They are
+          // credentials: leaving them in the URL puts them in browser history,
+          // in any screenshot, and in the Referer of the next navigation.
+          window.history.replaceState(window.history.state, '', window.location.pathname);
+
+          if (cancelled) return;
+          setSessionReady(true);
+          return;
+        }
+
+        // ── 3. PKCE FLOW — ?code= must be exchanged explicitly ─────────────
+        const code = queryParams.get('code');
         if (code) {
           const { error: exchangeError } = await supabase.auth.exchangeCodeForSession(code);
           if (exchangeError) throw exchangeError;
+          if (cancelled) return;
+          setSessionReady(true);
+          return;
         }
 
+        // ── 4. No payload — an already-established session, or nothing ─────
         const { data, error: sessionError } = await supabase.auth.getSession();
         if (sessionError) throw sessionError;
         if (cancelled) return;
 
-        setSessionReady(Boolean(data.session));
-        if (!data.session) {
+        if (data.session) {
+          setSessionReady(true);
+        } else {
           setError('This link is invalid or has expired. Ask an executive to re-issue your invitation.');
         }
       } catch (err: unknown) {
         if (cancelled) return;
-        // Narrowed rather than cast — `catch` is `unknown` under strict mode
-        // and the shape of a thrown value is not knowable in advance.
+        // Narrowed rather than cast — `catch` is `unknown` under strict mode.
         console.error('[update-password] session bootstrap failed:', err);
-        setSessionReady(false);
         setError(
           err instanceof Error
             ? err.message
@@ -82,11 +154,16 @@ export default function UpdatePasswordPage() {
               ? err
               : 'This link could not be verified. Ask an executive to re-issue your invitation.'
         );
+      } finally {
+        // The ONLY place verification ends. Until this runs the UI shows the
+        // spinner, never the error banner — which is what stops the flash.
+        if (!cancelled) setIsVerifying(false);
       }
     })();
 
     return () => {
       cancelled = true;
+      subscription.subscription.unsubscribe();
     };
   }, [supabase]);
 
@@ -162,8 +239,14 @@ export default function UpdatePasswordPage() {
           </div>
         </div>
 
-        {sessionReady === null ? (
-          <p className="py-10 text-center text-sm text-zinc-400">Verifying your invitation…</p>
+        {isVerifying ? (
+          <div className="flex flex-col items-center justify-center gap-3 py-12">
+            <div
+              className="h-8 w-8 animate-spin rounded-full border-2 border-white/10 border-t-cyan-400"
+              aria-hidden="true"
+            />
+            <p className="text-sm text-zinc-400" role="status">Verifying secure link…</p>
+          </div>
         ) : (
           <form onSubmit={handleSubmit} className="space-y-4">
             <div>
@@ -235,7 +318,7 @@ export default function UpdatePasswordPage() {
               {busy ? 'Setting password…' : 'Set Password & Continue'}
             </button>
 
-            {sessionReady === false && (
+            {!sessionReady && (
               <button
                 type="button"
                 onClick={() => router.push('/login')}
