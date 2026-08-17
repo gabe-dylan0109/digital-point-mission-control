@@ -1,7 +1,6 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { useRouter } from 'next/navigation';
 import LoginPage from '../../components/LoginPage';
 
 /**
@@ -78,7 +77,6 @@ function detectAuthPayload(): boolean {
 }
 
 export default function LoginRoute() {
-  const router = useRouter();
   const [isForwarding, setIsForwarding] = useState(false);
 
   useEffect(() => {
@@ -97,12 +95,37 @@ export default function LoginRoute() {
     // opaque and any normalisation risks corrupting a token that must verify
     // byte-for-byte on the other side.
     const { search, hash } = window.location;
-    router.replace(`/update-password${search}${hash}`);
 
-    // replace(), not push(). The login entry must not remain in history: a Back
-    // press would return the operator to a page whose token has already been
-    // consumed, which fails with no explanation.
-  }, [router]);
+    // ⚠ NATIVE window.location.replace, NOT router.replace — and the
+    // distinction is the whole fix.
+    //
+    // router.replace performs a SOFT navigation: React unmounts this tree and
+    // mounts /update-password's inside the SAME document. No new page load
+    // occurs, so nothing re-bootstraps. The destination builds its Supabase
+    // browser client in a useMemo, and supabase-js reads the URL for a session
+    // exactly once, at client CONSTRUCTION — during a partial hydration cycle
+    // that races the router's own history update. The client can therefore
+    // boot against a URL that does not yet carry the fragment, find nothing,
+    // and settle into a permanent "link invalid or expired" state while the
+    // token sits intact in the address bar.
+    //
+    // A hard navigation removes the race rather than timing around it: the
+    // browser tears down the document, requests /update-password fresh, and
+    // the Supabase client is constructed once, after the URL is final. The
+    // fragment is already there when detectSessionInUrl runs.
+    //
+    // The cost is a full page load. On a once-per-account credential handoff
+    // that is not a cost worth optimising — reliable token consumption
+    // outranks SPA transition speed here.
+    //
+    // .replace(), not .assign(): the login entry must not remain in history.
+    // A Back press would return the operator to a page whose token has already
+    // been consumed, failing with no explanation.
+    window.location.replace(`/update-password${search}${hash}`);
+
+    // Empty deps: this runs once on mount. `router` is no longer referenced —
+    // the navigation left the framework entirely.
+  }, []);
 
   if (isForwarding) {
     return (
