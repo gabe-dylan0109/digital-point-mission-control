@@ -4,6 +4,7 @@ import { createServerClient } from '@supabase/ssr';
 import { cookies } from 'next/headers';
 import { revalidatePath } from 'next/cache';
 import { emitNotification } from './notification.actions';
+import type { TaskStatus } from '../../lib/types';
 
 // Not exported — a 'use server' file may only export async functions, and
 // this is just shared setup, not an action of its own. Mirrors the exact
@@ -570,15 +571,38 @@ export interface UpdateTaskDetailsInput {
   dueDate?: string | null;
   department?: string;
   priority?: string;
+  /**
+   * STATUS GHOST WRITE FIX. TaskPanel's status pills (updateDraft({ status:
+   * s.key })) only ever touched local draftTask state — handleSave's patch
+   * never carried it and this interface never accepted it, so a status
+   * change made via the modal appeared to succeed and reverted on the next
+   * refetch, the same class of bug DP-FIND-56/the assignee/description/
+   * dueDate/department/priority fields above were already fixed for.
+   *
+   * Typed as TaskStatus, not string: the column's CHECK constraint
+   * (tasks_status_check) only accepts 'backlog'/'in_progress'/'review'/
+   * 'deployed', and draftTask.status is already this same union — so a
+   * value that couldn't reach the database can't be constructed here
+   * either, without needing a runtime check to enforce it.
+   *
+   * Unlike updateTaskStatus() (the drag-and-drop path), this does NOT
+   * re-validate the transition server-side against the row's current
+   * status (DP-FIND-08) — it persists whatever the panel's pills already
+   * let the operator select, exactly like every other field in this
+   * struct. The pills themselves impose no sequencing today, so this does
+   * not newly permit a jump that the UI didn't already offer; it only
+   * makes that existing UI capability actually persist.
+   */
+  status?: TaskStatus;
 }
 
 /**
  * Persists Task Panel edits. AUDIT FIX (un-persisted UI inputs): TaskPanel
- * renders editable controls for assignee, description, due date and
- * department, but handleSave only called onUpdate() — pure local React
- * state. Every one of those edits appeared to succeed and then silently
- * reverted on the next refetch. This is the single write path for all of
- * them, so one save produces one round trip rather than four.
+ * renders editable controls for assignee, description, due date,
+ * department and status, but handleSave only called onUpdate() — pure
+ * local React state. Every one of those edits appeared to succeed and then
+ * silently reverted on the next refetch. This is the single write path for
+ * all of them, so one save produces one round trip rather than five.
  *
  * Only keys explicitly present on the input are written, so a caller
  * changing one field cannot accidentally null out the others. Matched on
@@ -615,6 +639,7 @@ export async function updateTaskDetails(
   }
   if ('department' in patch && patch.department) payload.department = patch.department;
   if ('priority' in patch && patch.priority) payload.priority = patch.priority;
+  if ('status' in patch && patch.status) payload.status = patch.status;
 
   // Nothing to write — return success rather than issuing an UPDATE with an
   // empty payload, which PostgREST rejects.

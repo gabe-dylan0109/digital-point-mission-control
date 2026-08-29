@@ -456,15 +456,21 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
 
     // Persist every changed field in one round trip. Previously this
     // function only called onUpdate() — pure local React state — so
-    // assignee, description, due date and department edits all appeared to
-    // succeed and then silently reverted on the next refetch. Only changed
-    // keys are included, so an unrelated save cannot null out other fields.
+    // assignee, description, due date, department and status edits all
+    // appeared to succeed and then silently reverted on the next refetch.
+    // Only changed keys are included, so an unrelated save cannot null out
+    // other fields.
     const patch: UpdateTaskDetailsInput = {};
     if (draftTask.assigneeId !== task.assigneeId) patch.assigneeId = draftTask.assigneeId;
     if (draftTask.description !== task.description) patch.description = draftTask.description ?? null;
     if (draftTask.dueDate !== task.dueDate) patch.dueDate = draftTask.dueDate ?? null;
     if (draftTask.department !== task.department) patch.department = draftTask.department;
     if (draftTask.priority !== task.priority) patch.priority = draftTask.priority;
+    // STATUS GHOST WRITE FIX — see UpdateTaskDetailsInput.status in
+    // task.actions.ts. The pills (updateDraft({ status: s.key })) already
+    // only ever mutated draftTask locally; this is the same
+    // changed-key-only pattern every other field on this panel already uses.
+    if (draftTask.status !== task.status) patch.status = draftTask.status;
 
     if (Object.keys(patch).length > 0) {
       const result = await updateTaskDetails(task.id, patch);
