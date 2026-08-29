@@ -10,7 +10,8 @@ import type { Task, TaskStatus, TaskPriority, User } from '../lib/types';
 const TASK_PRIORITIES: TaskPriority[] = ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'];
 import {
   DEPARTMENTS, fmtDate, isExecutive, selectVisibleTasks, deriveExecutiveMetrics, toDepartmentSlug,
-  applyFilters, searchVisibleTasks, EMPTY_TASK_FILTERS, tierAsString, type AuditLogEntry, type TaskFilterState,
+  applyFilters, searchVisibleTasks, EMPTY_TASK_FILTERS, tierAsString, findDuplicateTaskTitle,
+  type AuditLogEntry, type TaskFilterState,
 } from '../lib/data';
 import TaskPanel from './TaskPanel';
 import ExecutiveMetricBar from './ExecutiveMetricBar';
@@ -300,6 +301,15 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
       cancelled = true;
     };
   }, [currentUser.department]);
+
+  // Live pre-submit duplicate-title warning (project-scoped, case-insensitive,
+  // trimmed) — findDuplicateTaskTitle mirrors createTask()'s own server-side
+  // check, which is the real enforcement point; this only lets the operator
+  // see the conflict while typing, before they submit.
+  const duplicateTitleTask = useMemo(
+    () => findDuplicateTaskTitle(tasks, draftProjectId, draftTitle),
+    [tasks, draftProjectId, draftTitle]
+  );
 
   // Draft New Task modal — assignee options are strictly re-derived from
   // the selected department (DP-BUG-01), never a full unfiltered roster.
@@ -849,6 +859,15 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
       return;
     }
     if (!draftDueDate.trim()) return;
+    // Pre-submit duplicate check (project-scoped, case-insensitive, trimmed).
+    // The real enforcement is createTask()'s own server-side check below —
+    // this only saves a round trip for the common case where the live
+    // `tasks` list already answers the question.
+    const dupeTask = findDuplicateTaskTitle(tasks, draftProjectId, draftTitle);
+    if (dupeTask) {
+      setNewTaskError(`A task titled "${draftTitle.trim()}" already exists in this project (${dupeTask.id}). Choose a different title.`);
+      return;
+    }
 
     setNewTaskError(null);
     setIsCreatingTask(true);
@@ -1781,6 +1800,11 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
                   placeholder="What needs to be done?"
                   className={`w-full rounded-2xl border px-4 py-3 text-sm outline-none ${t.input}`}
                 />
+                {duplicateTitleTask && (
+                  <p className="mt-1.5 text-xs font-medium text-rose-400">
+                    A task titled &quot;{draftTitle.trim()}&quot; already exists in this project ({duplicateTitleTask.id}).
+                  </p>
+                )}
               </div>
               <div>
                 <label className={`block text-xs font-bold mb-2 ${t.sub}`}>
@@ -1938,7 +1962,8 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
                     !draftDepartment ||
                     !draftDueDate.trim() ||
                     isLoadingProfiles ||
-                    isCreatingTask
+                    isCreatingTask ||
+                    !!duplicateTitleTask
                   }
                   className={`rounded-2xl px-5 py-3 text-sm font-semibold transition-colors duration-150 disabled:opacity-60 disabled:cursor-not-allowed ${dark ? 'bg-zinc-900 text-white hover:bg-zinc-800' : 'bg-zinc-100 text-black hover:bg-zinc-200'}`}
                 >

@@ -299,6 +299,32 @@ export function toDepartmentSlug(value: string | undefined | null): Department {
   return 'unassigned';
 }
 
+/**
+ * Project-scoped duplicate-title check — case-insensitive, trimmed. Mirrors
+ * the real enforcement point (createTask()'s server-side check in
+ * task.actions.ts) so the three creation forms (MissionBoard, DepartmentOps
+ * delegation, ExecutiveVault) can warn a user BEFORE they submit, without
+ * each form re-implementing the comparison. This is pre-submit feedback
+ * only — a Server Action is a real network endpoint a caller can invoke
+ * directly, so the server check is what actually prevents the duplicate;
+ * this function existing does not relax that.
+ *
+ * `tasks` is expected to be the caller's already-loaded, live task list
+ * (every consumer of this function already holds one) — public.tasks has no
+ * soft-delete column, so a task no longer in that list is a task that was
+ * actually deleted, not merely hidden, and correctly drops out of the
+ * comparison on its own.
+ */
+export function findDuplicateTaskTitle(
+  tasks: Task[],
+  projectId: string | null | undefined,
+  title: string
+): Task | undefined {
+  const normalized = title.trim().toLowerCase();
+  if (!normalized || !projectId) return undefined;
+  return tasks.find(t => t.projectId === projectId && t.title.trim().toLowerCase() === normalized);
+}
+
 /* RLS: USING (department = auth.jwt()->>'department' OR is_tier1(auth.uid())) */
 export function selectVisibleTasks(currentUser: User, tasks: Task[]): Task[] {
   // Tier 1 Rule: Executives see everything, including unassigned tasks.

@@ -303,6 +303,61 @@ export async function createTask(
     return { error: 'Invalid project reference.' };
   }
 
+  // ── DUPLICATE TITLE — PROJECT-SCOPED, CASE-INSENSITIVE, TRIMMED ─────────
+  //
+  // CONFIRMED UNIQUENESS SCOPE (per remediation brief): unique within one
+  // project; case-insensitive; trimmed; ignoring deleted tasks. This is the
+  // shared write path every creation call site (MissionBoard, DepartmentOps
+  // delegation, ExecutiveVault) already funnels through, so this is the one
+  // place that closes all three at once — a client-side check alone cannot
+  // be the real enforcement, since a Server Action is a real network
+  // endpoint a caller can invoke directly with any payload.
+  //
+  // No soft-delete column exists on public.tasks (verified against the live
+  // schema: id, display_id, title, description, department, status,
+  // priority, parent_task_id, due_date, created_by, created_at, updated_at,
+  // assignee_id, classification, project_id — no deleted_at/is_deleted), so
+  // every row returned by a plain SELECT is a live row; there is nothing to
+  // exclude on that basis.
+  //
+  // Compared in JS rather than a SQL ILIKE pattern match: the caller's title
+  // can legitimately contain '%' or '_', which ILIKE would otherwise treat
+  // as wildcards and produce false-positive matches against unrelated
+  // titles. Scoped to project_id first so this reads at most one project's
+  // worth of rows, not the whole table.
+  //
+  // Runs through getSupabaseServerClient() — the CALLER's own session, same
+  // as every other read in this function — so RLS (tasks_select_scoped /
+  // the classification-tier restriction) applies exactly as it does
+  // everywhere else. A Tier 2 delegate whose title happens to collide with
+  // an Executive-classified task they cannot read will therefore not be
+  // blocked or told that task exists; that is the correct, existing access
+  // boundary, not a gap introduced here.
+  const trimmedTitle = data.title?.trim();
+  if (!trimmedTitle) {
+    return { error: 'A title is required.' };
+  }
+  {
+    const normalizedTitle = trimmedTitle.toLowerCase();
+    const { data: projectTasks, error: dupeCheckError } = await supabase
+      .from('tasks')
+      .select('display_id, title')
+      .eq('project_id', projectId)
+      .returns<{ display_id: string; title: string }[]>();
+
+    if (dupeCheckError) {
+      console.error('[tasks] duplicate-title check failed:', dupeCheckError);
+      return { error: 'The server rejected this request.' };
+    }
+
+    const conflict = projectTasks?.find(t => t.title.trim().toLowerCase() === normalizedTitle);
+    if (conflict) {
+      return {
+        error: `A task titled "${trimmedTitle}" already exists in this project (${conflict.display_id}). Choose a different title.`,
+      };
+    }
+  }
+
   // ── DP-FIND-07 — SUBTASK DEADLINE BOUND ─────────────────────────────────
   //
   // SCOPE NOTE: public.subtasks (the checklist table) has NO due_date column —
@@ -386,7 +441,11 @@ export async function createTask(
   // uppercase 'OPEN' default here), unlike display_id.
   const { error } = await supabase.from('tasks').insert({
     display_id: displayId,
-    title: data.title,
+    // trimmedTitle, not data.title: the duplicate check above compares
+    // trimmed values, so storing the untrimmed original could leave a row
+    // whose surrounding whitespace is only visible on the next comparison,
+    // not on this one.
+    title: trimmedTitle,
     department: data.department,
     priority: data.priority,
     created_by: user.id,

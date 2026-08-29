@@ -6,7 +6,7 @@ import { useOptimisticAction } from '../hooks/useOptimisticAction';
 import type { Task, TaskStatus, DepartmentLabel } from '../lib/types';
 import {
   fmtDate, ghs, isExecutive,
-  DEPARTMENT_LABELS, type AuditLogEntry,
+  DEPARTMENT_LABELS, findDuplicateTaskTitle, type AuditLogEntry,
 } from '../lib/data';
 import TaskPanel from './TaskPanel';
 import type { User } from '../lib/types';
@@ -525,6 +525,14 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
     if (!draftExecTitle.trim() || !draftExecDueDate.trim()) return;
     if (!execProjectId) {
       setExecTaskError('No project available. A Tier 1 operator must authorise one first.');
+      return;
+    }
+    // Pre-submit duplicate check (project-scoped, case-insensitive, trimmed).
+    // The real enforcement is createTask()'s own server-side check below —
+    // this only saves a round trip for the common case.
+    const dupeExecTask = findDuplicateTaskTitle(tasks, execProjectId, draftExecTitle);
+    if (dupeExecTask) {
+      setExecTaskError(`A task titled "${draftExecTitle.trim()}" already exists in this project (${dupeExecTask.id}).`);
       return;
     }
 
@@ -1487,6 +1495,16 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
                   placeholder="What needs to be done?"
                   className={`w-full rounded-2xl border px-4 py-3 text-sm outline-none ${t.input}`}
                 />
+                {/* Live pre-submit duplicate check — see the same check inside
+                    handleNewExecTask above. */}
+                {(() => {
+                  const liveDupe = findDuplicateTaskTitle(tasks, execProjectId, draftExecTitle);
+                  return liveDupe ? (
+                    <p className="mt-1.5 text-xs font-medium text-rose-400">
+                      A task titled &quot;{draftExecTitle.trim()}&quot; already exists in this project ({liveDupe.id}).
+                    </p>
+                  ) : null;
+                })()}
               </div>
               <div>
                 <label className={`block text-xs font-bold mb-2 ${t.sub}`}>Due Date <span className="text-[10px] font-medium text-zinc-500">(Required)</span></label>
@@ -1546,7 +1564,7 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
                 </button>
                 <button
                   type="submit"
-                  disabled={isCreatingExecTask}
+                  disabled={isCreatingExecTask || !!findDuplicateTaskTitle(tasks, execProjectId, draftExecTitle)}
                   className={`rounded-2xl px-5 py-3 text-sm font-semibold transition-colors disabled:opacity-60 disabled:cursor-not-allowed ${dark ? 'bg-zinc-900 text-white hover:bg-zinc-800' : 'bg-zinc-100 text-black hover:bg-zinc-200'}`}
                 >
                   {isCreatingExecTask ? 'Creating…' : 'Create Task'}

@@ -7,6 +7,7 @@ import {
   selectVisibleTasks,
   deriveDepartmentMetrics,
   tierAsString,
+  findDuplicateTaskTitle,
 } from '../lib/data';
 import { createTask, fetchAssignableProfiles, type AssignableProfileRow } from '../app/actions/task.actions';
 import {
@@ -462,6 +463,19 @@ export default function DepartmentOps({ currentUser, tasks, dark, onUpdateTask, 
                           onSubmit={async (e) => {
                             e.preventDefault();
                             if (!subTaskTitle.trim() || !subTaskAssigneeId) return;
+                            // Pre-submit duplicate check (project-scoped, same
+                            // project as the parent task — see the projectId
+                            // comment on the createTask() call below). The
+                            // real enforcement is createTask()'s own
+                            // server-side check; this only saves a round trip.
+                            const dupeSubTask = findDuplicateTaskTitle(tasks, parent.projectId, subTaskTitle);
+                            if (dupeSubTask) {
+                              setSubTaskErrorByTask(prev => ({
+                                ...prev,
+                                [parent.id]: `A task titled "${subTaskTitle.trim()}" already exists in this project (${dupeSubTask.id}).`,
+                              }));
+                              return;
+                            }
 
                             // PERSISTENCE DOCTRINE: this previously built a
                             // Task object in memory via mintSubTaskId() and
@@ -585,7 +599,13 @@ export default function DepartmentOps({ currentUser, tasks, dark, onUpdateTask, 
                           </select>
                           <button
                             type="submit"
-                            disabled={Boolean(delegatingByTask[parent.id]) || selectedTaskId !== parent.id || !subTaskTitle.trim() || !subTaskAssigneeId}
+                            disabled={
+                              Boolean(delegatingByTask[parent.id]) ||
+                              selectedTaskId !== parent.id ||
+                              !subTaskTitle.trim() ||
+                              !subTaskAssigneeId ||
+                              (selectedTaskId === parent.id && !!findDuplicateTaskTitle(tasks, parent.projectId, subTaskTitle))
+                            }
                             className="text-[10px] font-bold px-3 py-1 rounded-lg bg-blue-600 text-white hover:bg-blue-500 transition-colors disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
                           >
                             {delegatingByTask[parent.id] ? 'Saving…' : 'Add'}
@@ -598,6 +618,16 @@ export default function DepartmentOps({ currentUser, tasks, dark, onUpdateTask, 
                       {subTaskErrorByTask[parent.id] && (
                         <p className="mt-1 text-[10px] font-medium text-rose-400">{subTaskErrorByTask[parent.id]}</p>
                       )}
+                      {/* Live pre-submit duplicate warning — see the same
+                          check inside the form's onSubmit above. */}
+                      {selectedTaskId === parent.id && !subTaskErrorByTask[parent.id] && (() => {
+                        const liveDupe = findDuplicateTaskTitle(tasks, parent.projectId, subTaskTitle);
+                        return liveDupe ? (
+                          <p className="mt-1 text-[10px] font-medium text-rose-400">
+                            A task titled &quot;{subTaskTitle.trim()}&quot; already exists in this project ({liveDupe.id}).
+                          </p>
+                        ) : null;
+                      })()}
 
                     </div>
                   )}
