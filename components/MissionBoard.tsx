@@ -194,9 +194,16 @@ interface MissionBoardProps {
   dark: boolean;
   auditLog: AuditLogEntry[];
   onAddAuditEntry: (entry: AuditLogEntry) => void;
+  /**
+   * Server-first delete (see DashboardShell's handleDeleteTask / task.actions.ts
+   * deleteTask). Same callback already wired into DepartmentOps and
+   * ExecutiveVault — the Board's own handleDelete used to call setTasks
+   * directly instead, which never reached the database (UAT-011 zombie task).
+   */
+  onDeleteTask: (id: string) => void;
 }
 
-export default function MissionBoard({ currentUser, tasks, setTasks, dark, auditLog, onAddAuditEntry }: MissionBoardProps) {
+export default function MissionBoard({ currentUser, tasks, setTasks, dark, auditLog, onAddAuditEntry, onDeleteTask }: MissionBoardProps) {
   const [search, setSearch] = useState('');
   const [searchFocused, setSearchFocused] = useState(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -505,8 +512,18 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
     setSelectedTask(updated);
   };
 
+  /**
+   * UAT-011 ZOMBIE TASK FIX. This previously called setTasks directly — a
+   * local-state filter with no database call, so the row survived untouched
+   * in public.tasks and reappeared on the next refresh. onDeleteTask (backed
+   * by the deleteTask Server Action) is now the same server-first path
+   * DepartmentOps and ExecutiveVault already use: the panel closes
+   * immediately, and the shared `tasks` array (passed down from
+   * DashboardShell, not a local copy) only drops the row once the DELETE is
+   * confirmed against the database.
+   */
   const handleDelete = (id: string) => {
-    setTasks(prev => prev.filter(tk => tk.id !== id));
+    onDeleteTask(id);
     setSelectedTask(null);
   };
 

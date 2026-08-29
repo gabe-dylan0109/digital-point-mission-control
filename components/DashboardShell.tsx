@@ -19,10 +19,13 @@ import CommandPalette from './CommandPalette';
 import FinancialLedger from './FinancialLedger';
 
 /**
- * ZOMBIE TASK FIX. Both delete call sites previously ran
+ * ZOMBIE TASK FIX. All three delete call sites (Mission Board, Department
+ * Ops, Executive Vault) previously ran either
  *   onDeleteTask={taskId => setTasks(prev => prev.filter(...))}
- * — a local-state filter with NO database call. The row survived untouched in
- * public.tasks and returned on the next refresh.
+ * or, in MissionBoard's case (UAT-011), a local handleDelete that called its
+ * own setTasks prop directly — a local-state filter with NO database call
+ * either way. The row survived untouched in public.tasks and returned on the
+ * next refresh.
  *
  * Now the server is the source of truth: the row is deleted FIRST, and local
  * state is trimmed only after the action confirms it. On failure the task
@@ -321,6 +324,7 @@ export default function DashboardShell({ currentUser: initialUser, tasks: initia
             dark={dark}
             auditLog={auditLog}
             onAddAuditEntry={handleAddAuditEntry}
+            onDeleteTask={handleDeleteTask}
           />
           </Suspense>
         )}
