@@ -352,32 +352,6 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
     setDraftAssignee(prev => (draftDeptUsers.some(p => p.id === prev) ? prev : ''));
   }, [draftDepartment, draftDeptUsers, showNewTask, isLoadingProfiles]);
 
-  /**
-   * DP-BUG-TBD (UAT-009) — prepopulate the project field from the board's
-   * active project context on open.
-   *
-   * selectedProjectId ('' in All Projects, a valid id otherwise — the stale-
-   * project effect above self-clears it, so a non-empty value here is
-   * guaranteed to exist in `projects`) is deliberately read only at the
-   * moment the modal opens, not kept in sync afterward: once the operator is
-   * inside the form, their own choice in the <select> — including switching
-   * to a different project, or the inline "create project" flow's own
-   * setDraftProjectId(result.project.id) — must win. Re-syncing on every
-   * selectedProjectId change (e.g. a board filter change in another tab)
-   * would stomp that mid-draft choice, so selectedProjectId is intentionally
-   * excluded from the dependency array below.
-   *
-   * All Projects context falls through unchanged: selectedProjectId is '',
-   * so this sets draftProjectId to '' exactly as it already defaulted to,
-   * and the existing "Select a project" placeholder + submit guard still
-   * force an explicit choice.
-   */
-  useEffect(() => {
-    if (!showNewTask) return;
-    setDraftProjectId(selectedProjectId);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- selectedProjectId is read once per open by design; see comment above.
-  }, [showNewTask]);
-
   useEffect(() => {
     if (!showNewTask) {
       setNewTaskEntered(false);
@@ -758,6 +732,26 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
   const selectedProjectId = searchParams.get('projectId') ?? '';
 
   /**
+   * DP-BUG-TBD (UAT-009) — seed the task form from the board's existing
+   * project context at open, before the modal's first paint.
+   *
+   * selectedProjectId is the URL-backed Command Filter (`?projectId=`), the
+   * same value the swimlanes and header dropdown already read. A non-empty
+   * value is copied into draftProjectId so the operator is not asked to pick
+   * the same project a second time. All Projects leaves it as '', so the
+   * placeholder and submit guard still require an explicit choice.
+   *
+   * Copied once at open, not kept in sync: once the form is open the
+   * operator's own <select> choice must win over a later filter change.
+   * All Projects falls back to any in-hand draft (handleCreateProject
+   * preselects a just-authorised project) rather than inventing one.
+   */
+  const openNewTask = () => {
+    setDraftProjectId(prev => selectedProjectId || prev);
+    setShowNewTask(true);
+  };
+
+  /**
    * Writes the filter to the URL.
    *
    * router.replace, not push: a filter change is not a navigation step. With
@@ -995,6 +989,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
     setDraftDueDate('');
     setDraftDepartment(currentUser.department);
     setDraftAssignee(currentUser.id);
+    setDraftProjectId('');
     setShowNewTask(false);
   };
 
@@ -1554,7 +1549,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
                 isExecutive() is its single declarative reader. */}
             {exec && (
               <button
-                onClick={() => setShowNewTask(true)}
+                onClick={openNewTask}
                 className={`text-xs font-medium ${t.sub} hover:text-slate-900 dark:hover:text-white transition-colors duration-150`}
               >
                 + New Task
@@ -1670,7 +1665,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
                 </div>
                 {col.key === 'backlog' && exec && (
                   <button
-                    onClick={() => setShowNewTask(true)}
+                    onClick={openNewTask}
                     className={`text-xs font-medium ${t.sub} hover:text-slate-900 dark:hover:text-white transition-colors duration-150`}
                   >
                     + New Task
@@ -1879,10 +1874,10 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
                 <label className={`block text-xs font-bold mb-2 ${t.sub}`}>
                   Project <span className="text-[10px] font-medium text-zinc-500">(Required)</span>
                 </label>
-                {/* Command & Control: no orphaned tasks. The blank option is
-                    present so nothing is silently preselected — an operator
-                    must choose, rather than discovering later that the task
-                    landed in whichever project happened to sort first. */}
+                {/* Command & Control: no orphaned tasks. When the board is
+                    filtered to a project, openNewTask already seeded
+                    draftProjectId from ?projectId= — the blank option is the
+                    All Projects fallback so nothing is silently invented. */}
                 <select
                   value={draftProjectId}
                   onChange={e => setDraftProjectId(e.target.value)}
@@ -2004,6 +1999,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
                     setDraftDueDate('');
                     setDraftDepartment(currentUser.department);
                     setDraftAssignee(currentUser.id);
+                    setDraftProjectId('');
                   }}
                   className={`rounded-2xl border px-5 py-3 text-sm transition-colors duration-150 ${dark ? 'border-zinc-600 text-zinc-300 hover:bg-zinc-800/80' : 'border-zinc-300 text-zinc-700 hover:bg-zinc-100'}`}
                 >
