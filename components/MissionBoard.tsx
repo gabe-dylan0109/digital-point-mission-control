@@ -385,6 +385,26 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
   // Tier 3: Further filter to only show tasks where assigneeId === currentUser.id.
   const visibleTasks = useMemo(
     () => {
+      // UAT-013 FIX — ASSIGNMENT OVERRIDES SEGREGATION.
+      //
+      // A task specifically assigned to the current user must always be
+      // visible to them here, regardless of department or whether it is a
+      // top-level task or a delegated sub-task. Computed from the full
+      // `tasks` array — never from `nonExecutive` or `base` below — so
+      // neither the Executive Ops segregation filter nor
+      // selectVisibleTasks()'s department scoping can strip a row this
+      // viewer is the assignee of before this chokepoint adds it back.
+      //
+      // Previously two independent filters each silently dropped an
+      // assigned task with no assignee exception: the Executive Ops
+      // segregation filter below removed every 'Executive Ops' row
+      // unconditionally, and the old Tier 3 branch additionally required
+      // `t.parentTaskId !== null` — so a TOP-LEVEL task a Tier 1 executive
+      // assigned directly to a Tier 3 operator (via either this board's own
+      // "Draft New Task" form or the Executive Vault) never appeared on
+      // that operator's My Desk, in any department, sub-task or not.
+      const assignedToMe = tasks.filter(t => t.assigneeId === currentUser.id);
+
       // EXECUTIVE OPS SEGREGATION.
       //
       // Applied FIRST, before the tier and sub-task filters, so nothing
@@ -407,10 +427,17 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
       const nonExecutive = tasks.filter(t => toDepartmentSlug(t.department) !== 'executive-ops');
 
       const base = selectVisibleTasks(currentUser, nonExecutive);
-      if (tierAsString(currentUser.tier).includes('Tier 3')) {
-        return base.filter(t => t.assigneeId === currentUser.id && t.parentTaskId !== null);
-      }
-      return base.filter(t => t.parentTaskId === null);
+      const scoped = tierAsString(currentUser.tier).includes('Tier 3')
+        ? base.filter(t => t.assigneeId === currentUser.id)
+        : base.filter(t => t.parentTaskId === null);
+
+      // Union with assignedToMe, deduped by the real primary key (rowId,
+      // falling back to the display id for a locally-constructed Task that
+      // predates one). guardrail: this ONLY ever adds rows already filtered
+      // to `assigneeId === currentUser.id` above — it cannot leak an
+      // unrelated departmental or global task to anyone.
+      const seen = new Set(scoped.map(t => t.rowId ?? t.id));
+      return [...scoped, ...assignedToMe.filter(t => !seen.has(t.rowId ?? t.id))];
     },
     [currentUser, tasks]
   );
