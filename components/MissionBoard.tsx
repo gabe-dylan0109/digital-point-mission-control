@@ -1805,6 +1805,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
           // deep-links to reliably land on the requested tab.
           key={selectedTask.id}
           task={selectedTask}
+          tasks={tasks}
           currentUser={currentUser}
           dark={dark}
           showDelete={exec}

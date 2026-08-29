@@ -27,7 +27,7 @@ function formatUpdated(iso: string): string {
   return new Date(iso).toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' });
 }
 import {
-  DEPARTMENT_LABELS, normalizeTask, isExecutive,
+  DEPARTMENT_LABELS, normalizeTask, isExecutive, findDuplicateTaskTitle,
   resolveTaskAttachments, toDepartmentSlug, tierAsString, canEditTaskFields, type AuditLogEntry,
 } from '../lib/data';
 import {
@@ -74,6 +74,13 @@ interface TaskPanelProps {
   onAddAuditEntry?: (entry: AuditLogEntry) => void;
   /** Optional deep-link target tab, e.g. a MENTION/COMMENT_ADDED notification opening straight to Comments. Defaults to 'details' when omitted. */
   initialTab?: 'details' | 'files' | 'comments';
+  /**
+   * The host's already-loaded, live task list — needed for the project-scoped
+   * duplicate-title pre-submit check on rename (findDuplicateTaskTitle). Every
+   * host that renders TaskPanel already holds this array locally, so this is
+   * a pass-through, not a new fetch.
+   */
+  tasks: Task[];
 }
 
 /** Escapes regex metacharacters so a user's display name can be used safely inside a RegExp. */
@@ -98,7 +105,7 @@ function deriveMentionedUserIds(body: string, candidates: { id: string; name: st
   return found;
 }
 
-export default function TaskPanel({ task, currentUser, dark, showDelete, onClose, onUpdate, onDelete, onAddAuditEntry, initialTab }: TaskPanelProps) {
+export default function TaskPanel({ task, currentUser, dark, showDelete, onClose, onUpdate, onDelete, onAddAuditEntry, initialTab, tasks }: TaskPanelProps) {
   const panel = dark ? 'bg-bgPanel border-zinc-800' : 'bg-bgOffWhite border-zinc-400';
   const input = dark ? 'bg-bgInput border-zinc-800 text-white' : 'bg-zinc-300 border-zinc-400 text-zinc-900';
   const label = dark ? 'text-zinc-400' : 'text-zinc-600';
@@ -107,6 +114,15 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
   // missing/unknown department is coerced to 'Unassigned' + unmapped: true.
   const [draftTask, setDraftTask] = useState<Task>(() => normalizeTask(task));
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  /**
+   * TITLE PERSISTENCE FIX. Surfaces a rejected save (duplicate title, or any
+   * other server-side refusal) so the operator sees why nothing changed.
+   * Previously handleSave had no error state at all: onUpdate()+onClose()
+   * ran unconditionally even after a server error, so a rejected save still
+   * closed the panel and displayed the rejected draft as if it had
+   * persisted.
+   */
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<'details' | 'files' | 'comments'>(initialTab ?? 'details');
 
   // Drawer slide-in / backdrop fade-in — starts in the "hidden" position on
@@ -436,6 +452,8 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
   };
 
   const handleSave = async () => {
+    setSaveError(null);
+
     // Defense: Guard clause against unauthorized mutation. assignableProfiles
     // is already server-filtered to the caller's own department for a
     // non-executive (see fetchAssignableProfiles), so checking membership
@@ -456,10 +474,10 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
 
     // Persist every changed field in one round trip. Previously this
     // function only called onUpdate() — pure local React state — so
-    // assignee, description, due date, department and status edits all
-    // appeared to succeed and then silently reverted on the next refetch.
-    // Only changed keys are included, so an unrelated save cannot null out
-    // other fields.
+    // assignee, description, due date, department, status and title edits
+    // all appeared to succeed and then silently reverted on the next
+    // refetch. Only changed keys are included, so an unrelated save cannot
+    // null out other fields.
     const patch: UpdateTaskDetailsInput = {};
     if (draftTask.assigneeId !== task.assigneeId) patch.assigneeId = draftTask.assigneeId;
     if (draftTask.description !== task.description) patch.description = draftTask.description ?? null;
@@ -472,10 +490,39 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
     // changed-key-only pattern every other field on this panel already uses.
     if (draftTask.status !== task.status) patch.status = draftTask.status;
 
+    // TITLE PERSISTENCE FIX. Trimmed comparison so trailing/leading
+    // whitespace typed into the input doesn't register as a "change" against
+    // the already-trimmed stored title (createTask() and updateTaskDetails()
+    // both store the trimmed form). A blank title is refused before it ever
+    // reaches the server — same as the due-date guard already does.
+    const trimmedTitle = draftTask.title.trim();
+    const titleChanged = trimmedTitle !== task.title.trim();
+    if (titleChanged) {
+      if (!trimmedTitle) {
+        setSaveError('A title is required.');
+        return;
+      }
+      // Pre-submit duplicate check (project-scoped, case-insensitive,
+      // trimmed), excluding this task's own id — findDuplicateTaskTitle
+      // mirrors updateTaskDetails()'s own server-side check below, which is
+      // the real enforcement point; this only lets the operator see the
+      // conflict before submitting.
+      const dupeTask = findDuplicateTaskTitle(tasks, draftTask.projectId, trimmedTitle, task.id);
+      if (dupeTask) {
+        setSaveError(`A task titled "${trimmedTitle}" already exists in this project (${dupeTask.id}).`);
+        return;
+      }
+      patch.title = trimmedTitle;
+    }
+
     if (Object.keys(patch).length > 0) {
       const result = await updateTaskDetails(task.id, patch);
       if ('error' in result) {
         console.error(`Failed to persist task edits for ${task.id}:`, result.error);
+        // Rejected save — the draft stays open with its attempted edits
+        // still visible, rather than closing and reporting them as saved.
+        setSaveError(result.error);
+        return;
       }
     }
 
@@ -663,10 +710,13 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
 
           <input
             value={draftTask.title}
-            onChange={e => updateDraft({ title: e.target.value })}
+            onChange={e => { updateDraft({ title: e.target.value }); setSaveError(null); }}
             disabled={!canEditFields}
             className={`w-full rounded-xl border px-4 py-3 text-lg font-semibold outline-none focus:border-zinc-500 ${input}`}
           />
+          {saveError && (
+            <p className="mt-1.5 text-xs font-medium text-rose-400">{saveError}</p>
+          )}
           </div>
 
           {/* The "View-only" banner was removed here deliberately.

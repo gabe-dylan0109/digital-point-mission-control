@@ -571,6 +571,7 @@ export default function TimelineCalendar({ currentUser, tasks, setTasks, dark }:
       {selectedTask && (
         <TaskPanel
           task={selectedTask}
+          tasks={tasks}
           currentUser={currentUser}
           dark={dark}
           onClose={() => setSelectedTask(null)}

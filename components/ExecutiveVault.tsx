@@ -1466,6 +1466,7 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
           {selectedExecTask && (
             <TaskPanel
               task={selectedExecTask}
+              tasks={tasks}
               currentUser={currentUser}
               dark={dark}
               showDelete={true}

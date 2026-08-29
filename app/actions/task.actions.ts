@@ -572,6 +572,22 @@ export interface UpdateTaskDetailsInput {
   department?: string;
   priority?: string;
   /**
+   * TITLE PERSISTENCE FIX. TaskPanel's title <input> (updateDraft({ title:
+   * e.target.value })) only ever touched local draftTask state — handleSave's
+   * patch never carried it and this interface never accepted it, so a rename
+   * appeared to succeed and reverted on the next refetch, the same class of
+   * bug every other field on this struct was already fixed for.
+   *
+   * CONFIRMED UNIQUENESS SCOPE (matches createTask()'s own check): unique
+   * within one project, case-insensitive, trimmed, ignoring deleted tasks
+   * (public.tasks has no soft-delete column, verified live, so every row a
+   * plain SELECT returns is a live row). Enforced inside updateTaskDetails
+   * below, explicitly excluding this task's own row — saving a task with its
+   * own unchanged title, or renaming it to a still-unique title, must both
+   * succeed.
+   */
+  title?: string;
+  /**
    * STATUS GHOST WRITE FIX. TaskPanel's status pills (updateDraft({ status:
    * s.key })) only ever touched local draftTask state — handleSave's patch
    * never carried it and this interface never accepted it, so a status
@@ -598,11 +614,11 @@ export interface UpdateTaskDetailsInput {
 
 /**
  * Persists Task Panel edits. AUDIT FIX (un-persisted UI inputs): TaskPanel
- * renders editable controls for assignee, description, due date,
+ * renders editable controls for title, assignee, description, due date,
  * department and status, but handleSave only called onUpdate() — pure
  * local React state. Every one of those edits appeared to succeed and then
  * silently reverted on the next refetch. This is the single write path for
- * all of them, so one save produces one round trip rather than five.
+ * all of them, so one save produces one round trip rather than six.
  *
  * Only keys explicitly present on the input are written, so a caller
  * changing one field cannot accidentally null out the others. Matched on
@@ -622,6 +638,64 @@ export async function updateTaskDetails(
   }
 
   const payload: Record<string, string | null> = {};
+
+  // ── TITLE — PROJECT-SCOPED DUPLICATE CHECK, EXCLUDING THIS ROW ──────────
+  //
+  // Checked first: it needs an extra round trip (the row's own uuid +
+  // project_id, since this function is keyed on display_id, which carries
+  // neither), so a refused rename fails before any other field's validation
+  // does unnecessary work — same fail-fast convention createTask() already
+  // uses for its own checks.
+  if ('title' in patch) {
+    const trimmedTitle = patch.title?.trim();
+    if (!trimmedTitle) {
+      return { error: 'A title is required.' };
+    }
+
+    const { data: current, error: lookupError } = await supabase
+      .from('tasks')
+      .select('id, project_id')
+      .eq('display_id', displayId)
+      .maybeSingle<{ id: string; project_id: string }>();
+
+    if (lookupError) {
+      console.error('[tasks] updateTaskDetails title lookup failed:', lookupError);
+      return { error: 'The server rejected this request.' };
+    }
+    if (!current) {
+      return { error: 'Task not found.' };
+    }
+
+    // Compared in JS, not a SQL ILIKE pattern match, for the same reason
+    // createTask() does: a title containing '%' or '_' would otherwise be
+    // read as an ILIKE wildcard and produce a false-positive match against
+    // an unrelated title.
+    const normalizedTitle = trimmedTitle.toLowerCase();
+    const { data: projectTasks, error: dupeCheckError } = await supabase
+      .from('tasks')
+      .select('display_id, title')
+      .eq('project_id', current.project_id)
+      // Self-exclusion — id.neq.taskId. Without this, saving a task with
+      // its own unchanged (or merely re-cased/re-trimmed) title would
+      // collide with itself and every save would be refused.
+      .neq('id', current.id)
+      .returns<{ display_id: string; title: string }[]>();
+
+    if (dupeCheckError) {
+      console.error('[tasks] updateTaskDetails duplicate-title check failed:', dupeCheckError);
+      return { error: 'The server rejected this request.' };
+    }
+
+    const conflict = projectTasks?.find(t => t.title.trim().toLowerCase() === normalizedTitle);
+    if (conflict) {
+      return {
+        error: `A task titled "${trimmedTitle}" already exists in this project (${conflict.display_id}). Choose a different title.`,
+      };
+    }
+
+    payload.title = trimmedTitle;
+  }
+
   if ('assigneeId' in patch) payload.assignee_id = patch.assigneeId || null;
   if ('description' in patch) payload.description = patch.description?.trim() || null;
   // DP-FIND-56 — an EDIT may not clear a due date either. The key is only
