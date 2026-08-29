@@ -1,0 +1,639 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DP-BOARD-001 — Findings Triage Console</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* ═══════════════════════════════════════════════════════════════════════
+   DP-BOARD-001 — Findings Triage Console
+   Built to DP-SOP-DSN-001 Mode OBSIDIAN.
+   Zero radius (M-1). Hard offset shadows, zero blur (M-2). No gradients
+   (M-3). border-2 minimum on structure (M-4). No arbitrary hex outside
+   this token block (M-5).
+   ═══════════════════════════════════════════════════════════════════════ */
+
+:root{
+  /* Ink elevation scale — DSN-001 §3.2 */
+  --ink-void:#000000; --ink-000:#09090B; --ink-050:#0A0A0A; --ink-100:#0F0F0F;
+  --ink-200:#121212; --ink-300:#161616; --ink-400:#1A1A1A; --ink-500:#1E1E1E;
+  --ink-600:#2A2A2A;
+  /* Line — §3.3 */
+  --line-structural:#27272A; --line-emphasis:#FFFFFF; --line-recessive:#18181B;
+  /* Text — §3.3 */
+  --text-primary:#FFFFFF; --text-secondary:#A1A1AA; --text-tertiary:#71717A;
+  --text-inverse:#0A0A0A;
+  /* Signal — §3.4. The ONLY colour. Never a large surface fill.
+     Never without a text label AND an icon glyph. */
+  --signal-critical:#EF4444; --signal-warning:#F59E0B;
+  --signal-nominal:#22C55E; --signal-active:#3B82F6;
+  --shadow-color:#FFFFFF;
+}
+
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0;border-radius:0}
+
+html{-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale}
+
+body{
+  background:var(--ink-050);
+  color:var(--text-primary);
+  font-family:'Inter',system-ui,sans-serif;
+  font-size:14px; line-height:20px;
+  padding:16px;
+}
+@media(min-width:900px){body{padding:32px 48px}}
+
+.mono{font-family:'JetBrains Mono',ui-monospace,monospace;font-variant-numeric:tabular-nums}
+
+/* Type scale — §4.4 */
+.t-display{font-size:32px;line-height:36px;letter-spacing:-.02em;font-weight:700}
+.t-heading{font-size:20px;line-height:28px;letter-spacing:-.01em;font-weight:600}
+.t-sub{font-size:16px;line-height:24px;font-weight:600}
+.t-meta{font-size:12px;line-height:16px;letter-spacing:.02em}
+.t-micro{font-size:10px;line-height:14px;letter-spacing:.08em;font-weight:500;text-transform:uppercase}
+
+/* Structural focus — §10.2. Hard outline, never a soft ring. */
+:focus-visible{outline:2px solid var(--line-emphasis);outline-offset:2px}
+
+.wrap{max-width:1240px;margin:0 auto}
+
+/* ── Masthead ───────────────────────────────────────────────────────── */
+.mast{border:4px solid var(--line-emphasis);background:var(--ink-100);
+  box-shadow:8px 8px 0 0 var(--shadow-color);padding:24px;margin-bottom:32px}
+.mast-top{display:flex;flex-wrap:wrap;gap:16px;justify-content:space-between;
+  align-items:flex-start;padding-bottom:16px;border-bottom:2px solid var(--line-structural)}
+.mast-id{color:var(--text-tertiary);margin-bottom:8px}
+.mast h1{margin-bottom:4px}
+.mast-sub{color:var(--text-secondary)}
+.stamp{border:2px solid var(--signal-critical);color:var(--signal-critical);
+  padding:6px 12px;white-space:nowrap;align-self:flex-start}
+
+/* ── Signature: the detection strip ─────────────────────────────────── */
+/* Ten cells. Zero filled. The single most consequential true fact in the
+   register, rendered as the thing it actually is — empty. */
+.gauge{padding-top:24px;display:grid;gap:16px}
+@media(min-width:820px){.gauge{grid-template-columns:auto 1fr;align-items:center;gap:32px}}
+.gauge-read{display:flex;align-items:baseline;gap:12px}
+.gauge-num{font-size:56px;line-height:52px;font-weight:500;color:var(--signal-critical)}
+.gauge-den{font-size:24px;line-height:24px;color:var(--text-tertiary)}
+.gauge-label{color:var(--text-secondary);margin-top:6px;max-width:34ch}
+.cells{display:flex;flex-wrap:wrap;gap:8px}
+.cell{width:56px;height:40px;border:2px solid var(--line-structural);
+  background:var(--ink-000);display:flex;align-items:center;justify-content:center;
+  color:var(--text-tertiary)}
+.cell.armed{border-color:var(--signal-nominal);color:var(--signal-nominal);background:var(--ink-200)}
+
+/* ── Counters ───────────────────────────────────────────────────────── */
+.counts{display:grid;grid-template-columns:repeat(2,1fr);gap:16px;margin-bottom:32px}
+@media(min-width:700px){.counts{grid-template-columns:repeat(4,1fr)}}
+.count{border:2px solid var(--line-structural);background:var(--ink-200);padding:16px}
+.count-n{font-size:32px;line-height:36px;font-weight:500}
+.count-l{color:var(--text-tertiary);margin-top:4px}
+.count.crit{border-left:4px solid var(--signal-critical)}
+.count.high{border-left:4px solid var(--signal-warning)}
+.count.med{border-left:4px solid var(--signal-active)}
+.count.low{border-left:4px solid var(--line-structural)}
+
+/* ── Section headers ────────────────────────────────────────────────── */
+.sec{margin-bottom:32px}
+.sec-head{display:flex;align-items:baseline;gap:12px;padding-bottom:8px;
+  border-bottom:2px solid var(--line-structural);margin-bottom:16px}
+.sec-head .n{color:var(--text-tertiary)}
+
+/* ── Filters ────────────────────────────────────────────────────────── */
+.filters{display:flex;flex-wrap:wrap;gap:24px;margin-bottom:16px}
+.fgroup{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.flabel{color:var(--text-tertiary);margin-right:4px}
+.chip{font-family:'JetBrains Mono',ui-monospace,monospace;font-size:10px;
+  letter-spacing:.08em;text-transform:uppercase;font-weight:500;
+  height:28px;padding:0 12px;background:var(--ink-400);
+  border:2px solid var(--line-recessive);color:var(--text-secondary);
+  cursor:pointer;transition:none}
+.chip:hover{border-color:var(--line-structural);color:var(--text-primary)}
+.chip[aria-pressed="true"]{background:var(--line-emphasis);color:var(--text-inverse);
+  border-color:var(--line-emphasis)}
+@media(prefers-reduced-motion:no-preference){
+  .chip{transition:background 150ms linear,color 150ms linear,border-color 150ms linear}
+}
+
+/* ── Register ───────────────────────────────────────────────────────── */
+.register{border:2px solid var(--line-structural);background:var(--ink-200)}
+.rhead{display:none}
+@media(min-width:900px){
+  .rhead{display:grid;grid-template-columns:88px 1fr 108px 92px 132px 96px;
+    gap:16px;padding:0 16px;height:36px;align-items:center;
+    background:var(--ink-100);border-bottom:2px solid var(--line-structural);
+    color:var(--text-tertiary)}
+}
+.row{border-bottom:2px solid var(--line-recessive)}
+.row:last-child{border-bottom:0}
+.row-btn{width:100%;background:transparent;border:0;color:inherit;
+  font-family:inherit;font-size:14px;text-align:left;cursor:pointer;
+  padding:12px 16px;display:grid;gap:4px 16px;
+  grid-template-columns:1fr auto;align-items:center}
+@media(min-width:900px){
+  .row-btn{grid-template-columns:88px 1fr 108px 92px 132px 96px;
+    min-height:40px;padding:8px 16px;gap:16px}
+}
+.row-btn:hover{background:var(--ink-400)}
+.row.open .row-btn{background:var(--ink-500)}
+.r-id{color:var(--text-tertiary)}
+.r-title{font-weight:500}
+.r-cell{color:var(--text-secondary)}
+@media(max-width:899px){
+  .r-id{grid-column:1}
+  .r-title{grid-column:1/-1}
+  .r-sev{grid-column:2;grid-row:1;justify-self:end}
+  .r-owner,.r-doc,.r-dir{display:none}
+}
+
+/* Severity badge — colour ALWAYS paired with a glyph and a word. §3.4 rule 2 */
+.sev{display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 8px;
+  border:2px solid currentColor;font-family:'JetBrains Mono',ui-monospace,monospace;
+  font-size:10px;letter-spacing:.08em;text-transform:uppercase;font-weight:500;
+  white-space:nowrap}
+.sev-critical{color:var(--signal-critical)}
+.sev-high{color:var(--signal-warning)}
+.sev-medium{color:var(--signal-active)}
+.sev-low{color:var(--text-tertiary)}
+
+.gate{display:inline-block;padding:0 6px;height:20px;line-height:16px;
+  border:2px solid var(--line-recessive);color:var(--text-tertiary)}
+.gate.blocked{border-color:var(--signal-critical);color:var(--signal-critical)}
+.gate.ready{border-color:var(--signal-nominal);color:var(--signal-nominal)}
+
+.detail{display:none;padding:0 16px 16px;background:var(--ink-300);
+  border-top:2px solid var(--line-recessive)}
+.row.open .detail{display:block}
+.detail-inner{padding-top:16px;display:grid;gap:16px}
+@media(min-width:820px){.detail-inner{grid-template-columns:1fr 280px}}
+.detail p{color:var(--text-secondary);max-width:72ch}
+.detail .impact{border-left:4px solid var(--signal-critical);padding-left:12px;
+  color:var(--text-primary)}
+.facts{border:2px solid var(--line-structural);background:var(--ink-200);padding:12px;
+  align-self:start}
+.fact{display:flex;justify-content:space-between;gap:12px;padding:4px 0;
+  border-bottom:2px solid var(--line-recessive)}
+.fact:last-child{border-bottom:0}
+.fact dt{color:var(--text-tertiary)}
+.fact dd{color:var(--text-primary);text-align:right}
+
+.empty{padding:32px 16px;text-align:center;color:var(--text-tertiary)}
+
+/* ── Keystone lane ──────────────────────────────────────────────────── */
+.lane{display:grid;gap:16px}
+@media(min-width:900px){.lane{grid-template-columns:300px 1fr;align-items:start}}
+.keystone{border:4px solid var(--line-emphasis);background:var(--ink-200);
+  box-shadow:4px 4px 0 0 var(--shadow-color);padding:16px}
+.keystone .k-tag{color:var(--text-tertiary);margin-bottom:8px}
+.keystone h3{margin-bottom:8px}
+.keystone p{color:var(--text-secondary);font-size:12px;line-height:16px}
+.blocked-list{display:grid;gap:8px}
+.blk{border:2px solid var(--line-structural);background:var(--ink-200);
+  border-left:4px solid var(--signal-critical);padding:12px 16px;
+  display:grid;gap:4px 16px;grid-template-columns:1fr auto;align-items:center}
+.blk .b-id{color:var(--text-tertiary)}
+.blk .b-t{grid-column:1/-1;color:var(--text-primary);font-weight:500}
+.blk .b-w{grid-column:1/-1;color:var(--text-secondary);font-size:12px;line-height:16px}
+.blk.ready{border-left-color:var(--signal-nominal)}
+
+/* ── Day one ────────────────────────────────────────────────────────── */
+.dayone{display:grid;gap:16px}
+@media(min-width:760px){.dayone{grid-template-columns:repeat(2,1fr)}}
+@media(min-width:1080px){.dayone{grid-template-columns:repeat(4,1fr)}}
+.task{border:2px solid var(--line-structural);background:var(--ink-200);padding:16px;
+  display:flex;flex-direction:column;gap:8px}
+.task .t-id{color:var(--text-tertiary)}
+.task .t-name{font-weight:600;font-size:16px;line-height:24px}
+.task .t-body{color:var(--text-secondary);font-size:12px;line-height:16px;flex:1}
+.task .t-time{color:var(--signal-nominal)}
+
+footer{margin-top:32px;padding-top:16px;border-top:2px solid var(--line-structural);
+  color:var(--text-tertiary);display:flex;flex-wrap:wrap;gap:8px;
+  justify-content:space-between}
+
+@media(prefers-reduced-motion:reduce){
+  *,*::before,*::after{transition-duration:.01ms!important;animation-duration:.01ms!important}
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <!-- ══ MASTHEAD ══════════════════════════════════════════════════════ -->
+  <header class="mast">
+    <div class="mast-top">
+      <div>
+        <div class="mono t-micro mast-id">DP-BOARD-001 · REV 1.0 · TIER 1</div>
+        <h1 class="t-display">Findings Triage Console</h1>
+        <div class="mast-sub">Mission Control Panel — pre-backend go-live gate</div>
+      </div>
+      <div class="stamp mono t-micro">Go-live blocked</div>
+    </div>
+
+    <!-- Signature element: ten cells, none filled. DP-FIND-08 rendered as
+         the thing it actually is rather than described. -->
+    <div class="gauge">
+      <div>
+        <div class="gauge-read">
+          <span class="mono gauge-num">0</span>
+          <span class="mono gauge-den">/ 10</span>
+        </div>
+        <div class="t-meta gauge-label">Detection tripwires armed. Every incident
+          playbook assumes a signal nothing currently generates.</div>
+      </div>
+      <div>
+        <div class="mono t-micro" style="color:var(--text-tertiary);margin-bottom:8px">
+          TW-01 → TW-10 · DP-SOP-EXEC-001 §2.1</div>
+        <div class="cells" role="img" aria-label="Zero of ten detection tripwires armed">
+          <div class="cell mono t-micro">01</div><div class="cell mono t-micro">02</div>
+          <div class="cell mono t-micro">03</div><div class="cell mono t-micro">04</div>
+          <div class="cell mono t-micro">05</div><div class="cell mono t-micro">06</div>
+          <div class="cell mono t-micro">07</div><div class="cell mono t-micro">08</div>
+          <div class="cell mono t-micro">09</div><div class="cell mono t-micro">10</div>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <!-- ══ COUNTERS ══════════════════════════════════════════════════════ -->
+  <div class="counts">
+    <div class="count crit"><div class="mono count-n" id="n-crit">7</div>
+      <div class="mono t-micro count-l">Critical</div></div>
+    <div class="count high"><div class="mono count-n" id="n-high">10</div>
+      <div class="mono t-micro count-l">High</div></div>
+    <div class="count med"><div class="mono count-n" id="n-med">7</div>
+      <div class="mono t-micro count-l">Medium</div></div>
+    <div class="count low"><div class="mono count-n" id="n-low">1</div>
+      <div class="mono t-micro count-l">Low</div></div>
+  </div>
+
+  <!-- ══ KEYSTONE ══════════════════════════════════════════════════════ -->
+  <section class="sec">
+    <div class="sec-head">
+      <h2 class="t-heading">The blocker chain</h2>
+      <span class="mono t-micro n">DP-SPRINT-000</span>
+    </div>
+    <div class="lane">
+      <div class="keystone">
+        <div class="mono t-micro k-tag">Keystone · read-only</div>
+        <h3 class="t-sub">DP-DIR-002 — Schema truth pass</h3>
+        <p>Ten introspection queries against the live schema. Writes nothing.
+           Four criticals cannot be scoped until its output exists — every
+           attempt to fix them first is a guess against contradictory sources
+           that both claim verification.</p>
+      </div>
+      <div class="blocked-list">
+        <div class="blk">
+          <span class="mono t-meta b-id">DP-DIR-004</span>
+          <span class="mono t-micro" style="color:var(--signal-critical)">◼ BLOCKED</span>
+          <span class="b-t">Status enum unification</span>
+          <span class="b-w">Two migrations assert contradictory vocabularies. Picking
+            one without evidence either corrupts stored rows or rejects every write.</span>
+        </div>
+        <div class="blk">
+          <span class="mono t-meta b-id">DP-DIR-005</span>
+          <span class="mono t-micro" style="color:var(--signal-critical)">◼ BLOCKED</span>
+          <span class="b-t">Tasks RLS symmetry</span>
+          <span class="b-w">The remediation depends entirely on which policies exist
+            today. Nobody has looked.</span>
+        </div>
+        <div class="blk">
+          <span class="mono t-meta b-id">DP-DIR-006</span>
+          <span class="mono t-micro" style="color:var(--signal-critical)">◼ BLOCKED</span>
+          <span class="b-t">Forensic audit log</span>
+          <span class="b-w">Bimodal scope. If a hash-chained trigger is found this is
+            extension — days. If not, it is build-from-zero — weeks.</span>
+        </div>
+        <div class="blk">
+          <span class="mono t-meta b-id">DP-DIR-007</span>
+          <span class="mono t-micro" style="color:var(--signal-critical)">◼ BLOCKED</span>
+          <span class="b-t">Telemetry &amp; tripwires</span>
+          <span class="b-w">Fills the strip above. Closing it is what lets Comms drop
+            the DP-FIND-23 phrasing constraint.</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ══ DAY ONE ═══════════════════════════════════════════════════════ -->
+  <section class="sec">
+    <div class="sec-head">
+      <h2 class="t-heading">Day one</h2>
+      <span class="mono t-micro n">4 directives · 2 parallel tracks</span>
+    </div>
+    <div class="dayone">
+      <div class="task">
+        <span class="mono t-meta t-id">DP-DIR-001</span>
+        <span class="t-name">Quarantine the reset file</span>
+        <span class="t-body">One <span class="mono">git mv</span> plus a CI grep.
+          Removes a file one <span class="mono">db push</span> from
+          <span class="mono">DROP SCHEMA public CASCADE</span>.</span>
+        <span class="mono t-micro t-time">◆ 10 minutes · no risk</span>
+      </div>
+      <div class="task">
+        <span class="mono t-meta t-id">DP-DIR-002</span>
+        <span class="t-name">Schema truth pass</span>
+        <span class="t-body">Read-only. Produces the evidence four blocked directives
+          require before they can be written at all.</span>
+        <span class="mono t-micro t-time">◆ 1 hour · no risk</span>
+      </div>
+      <div class="task">
+        <span class="mono t-meta t-id">DP-DIR-003</span>
+        <span class="t-name">Vault tier predicate</span>
+        <span class="t-body">L2 route guard at the mount boundary, plus a fail-closed
+          redirect that emits TW-07.</span>
+        <span class="mono t-micro t-time">◆ 2 hours · low risk</span>
+      </div>
+      <div class="task">
+        <span class="mono t-meta t-id">DP-DIR-008</span>
+        <span class="t-name">Execution Contract</span>
+        <span class="t-body">Pre-push hook and CI stages 0–5. No test runner exists —
+          <span class="mono">tsc</span> and lint are the whole safety net.</span>
+        <span class="mono t-micro t-time">◆ 1 hour · no risk</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- ══ REGISTER ══════════════════════════════════════════════════════ -->
+  <section class="sec">
+    <div class="sec-head">
+      <h2 class="t-heading">Findings register</h2>
+      <span class="mono t-micro n" id="showing">25 of 25</span>
+    </div>
+
+    <div class="filters">
+      <div class="fgroup" role="group" aria-label="Filter by severity">
+        <span class="mono t-micro flabel">Severity</span>
+        <button class="chip" data-f="sev" data-v="critical" aria-pressed="false">Critical</button>
+        <button class="chip" data-f="sev" data-v="high" aria-pressed="false">High</button>
+        <button class="chip" data-f="sev" data-v="medium" aria-pressed="false">Medium</button>
+        <button class="chip" data-f="sev" data-v="low" aria-pressed="false">Low</button>
+      </div>
+      <div class="fgroup" role="group" aria-label="Filter by owner">
+        <span class="mono t-micro flabel">Owner</span>
+        <button class="chip" data-f="own" data-v="Duke" aria-pressed="false">Duke</button>
+        <button class="chip" data-f="own" data-v="Rodney" aria-pressed="false">Rodney</button>
+        <button class="chip" data-f="own" data-v="Kelvin" aria-pressed="false">Kelvin</button>
+        <button class="chip" data-f="own" data-v="Kenneth" aria-pressed="false">Kenneth</button>
+        <button class="chip" data-f="own" data-v="Nadia" aria-pressed="false">Nadia</button>
+        <button class="chip" data-f="own" data-v="Dylan" aria-pressed="false">Dylan</button>
+      </div>
+    </div>
+
+    <div class="register">
+      <div class="rhead mono t-micro" aria-hidden="true">
+        <span>ID</span><span>Finding</span><span>Severity</span><span>Owner</span>
+        <span>Source</span><span>Directive</span>
+      </div>
+      <div id="rows"></div>
+    </div>
+  </section>
+
+  <footer class="mono t-micro">
+    <span>Digital Point — Mission Control Panel · Tier 1 restricted</span>
+    <span>Compiled 3 August 2026 · 25 findings across 6 documents</span>
+  </footer>
+</div>
+
+<script>
+/* Findings register. Sourced from the cumulative Appendix F of DP-SOP-PR-001.
+   In-memory only — no browser storage. */
+const F=[
+ {id:"DP-FIND-01",sev:"critical",own:"Duke",doc:"EXEC-001 IR-D",dir:"DP-DIR-001",gate:"ready",
+  t:"Master schema reset armed in the live migration path",
+  d:"99999999999999_master_schema_reset.sql sorts last in lexical migration order, so any supabase db push executes it as the final act against the target project. Its first executable statement is DROP SCHEMA public CASCADE.",
+  i:"Total, unrecoverable data loss — plus a privilege regression that would grant every Tier 3 contributor full read and write access to invoices, expenses, and project budgets.",
+  fix:"Move to _staged/ with a .QUARANTINED suffix. Add CI Stage 4."},
+
+ {id:"DP-FIND-02",sev:"critical",own:"Rodney",doc:"ENG-001 §6.2",dir:"DP-DIR-003",gate:"ready",
+  t:"Executive Vault mount lacks a tier predicate",
+  d:"DashboardShell.tsx mounts ExecutiveVault on view state alone. If Sidebar's conditional render is the only guard, anything able to influence currentView reaches the Vault subtree.",
+  i:"A Tier 2 operator can mount the full Executive Vault, violating the standing constraint that Tier 2 never has Vault visibility in the DOM.",
+  fix:"Tier 1 predicate at the mount boundary, plus a fail-closed effect that redirects and emits an RBAC_VIOLATION entry."},
+
+ {id:"DP-FIND-03",sev:"critical",own:"Rodney",doc:"DAT-001 §3.2",dir:"DP-DIR-004",gate:"blocked",
+  t:"tasks.status carries two contradictory vocabularies",
+  d:"One migration asserts OPEN/IN_PROGRESS/REVIEW/DONE. Another, plus lib/types.ts, asserts backlog/in_progress/review/deployed. Two translation layers sit between them converting in opposite directions.",
+  i:"Every historical throughput, cycle-time, and completion-rate metric is unreliable — rows are partitioned by whichever vocabulary was current when each was written. Prime suspect for the saves-but-does-not-reappear symptom.",
+  fix:"Adopt what introspection proves is stored. Delete both translation layers. Add the enum drift assertion to CI."},
+
+ {id:"DP-FIND-04",sev:"critical",own:"Duke",doc:"EXEC-001 IR-B",dir:"DP-DIR-005",gate:"blocked",
+  t:"public.tasks RLS not confirmed symmetric",
+  d:"Policies are not verified consistent across SELECT, INSERT, UPDATE and DELETE. An INSERT policy permitting a write that SELECT then refuses to return produces exactly the documented symptom.",
+  i:"The same asymmetry class, inverted, is a read exposure. RLS is the only real enforcement boundary in this architecture.",
+  fix:"Symmetric policy set, verified against live introspection, staged before production."},
+
+ {id:"DP-FIND-05",sev:"medium",own:"Kelvin",doc:"DAT-001 §5.3",dir:"DP-DIR-002",gate:"ready",
+  t:"Unlocated digest() call site",
+  d:"A migration documents function digest(text, unknown) does not exist, with no digest() call anywhere in the repository. A hash-chained audit trigger provisioned outside migration history is the leading hypothesis.",
+  i:"Determines whether the forensic audit log is an extension project or a build-from-zero project — a difference of weeks.",
+  fix:"Two catalog queries settle it. Hypothesis is not acted on until confirmed."},
+
+ {id:"DP-FIND-06",sev:"medium",own:"Rodney",doc:"ENG-001 §3.2",dir:"DP-DIR-008",gate:"ready",
+  t:"No pre-push hook — Execution Contract is manual",
+  d:"There is no test runner in this repository. Type checking and linting are the entire automated safety net, and both currently depend on an engineer remembering.",
+  i:"Manual discipline decays, and a broken main blocks the whole pod.",
+  fix:"Plain git pre-push hook running tsc, lint and build. No new dependency."},
+
+ {id:"DP-FIND-07",sev:"high",own:"Kenneth",doc:"DSN-001 §4.1",dir:"—",gate:"ready",
+  t:"No fontFamily tokens registered",
+  d:"tailwind.config.ts registers no font families, so font-sans and font-mono resolve to whatever the operating system supplies.",
+  i:"The mandated Inter and JetBrains Mono stack is not in effect anywhere in the application. Every typographic rule is presently theoretical.",
+  fix:"next/font loader plus fontFamily tokens pointing at the CSS variables."},
+
+ {id:"DP-FIND-08",sev:"critical",own:"Kelvin",doc:"DAT-001 §5.5",dir:"DP-DIR-007",gate:"blocked",
+  t:"Detection tripwires specified but not armed",
+  d:"TW-01 through TW-10 exist on paper. None runs. Detection currently depends on deploy-time checks and human observation.",
+  i:"Every containment playbook assumes a detection event that nothing generates. A breach in progress would be found by accident or not at all.",
+  fix:"30-day baseline first, then arm. TW-01 — the daily automated R-05 probe — leads."},
+
+ {id:"DP-FIND-09",sev:"high",own:"Kelvin",doc:"DAT-001 §5.2",dir:"DP-DIR-007",gate:"blocked",
+  t:"No durable log export",
+  d:"Supabase and Vercel log retention is measured in days and varies by plan. Nothing is exported to durable storage.",
+  i:"An incident discovered three weeks later is uninvestigable — not because logs were deleted, but because they aged out. Evidence capture requires the window plus 72 hours preceding.",
+  fix:"Scheduled export to write-once storage. 12-month retention floor. A failed export is a SEV-2."},
+
+ {id:"DP-FIND-10",sev:"critical",own:"Duke",doc:"DAT-001 §5.3",dir:"DP-DIR-006",gate:"blocked",
+  t:"Audit log is client-side React state",
+  d:"DashboardShell.tsx holds the audit log in useState. It initialises empty, lives in one browser tab, and is destroyed on refresh.",
+  i:"Zero evidentiary value. There is currently no tamper-evident server-side record of who did what.",
+  fix:"Append-only audit schema outside PostgREST, unconditional triggers, SHA-256 hash chain, Tier 1 read path."},
+
+ {id:"DP-FIND-11",sev:"high",own:"Dylan",doc:"EXEC-001 §4.3",dir:"—",gate:"ready",
+  t:"MFA enrolment unverified across Tier 1 and Tier 2",
+  d:"No audit has confirmed that executive and department-head accounts carry multi-factor authentication.",
+  i:"A Tier 1 credential compromise reaches the Executive Vault and every financial table.",
+  fix:"Roster reconciliation under audit A-2. Enforce enrolment."},
+
+ {id:"DP-FIND-12",sev:"high",own:"Rodney",doc:"EXEC-001 §4.5",dir:"—",gate:"ready",
+  t:"Point-in-time recovery never exercised",
+  d:"PITR is presumed available on the production project. No restore has ever been tested.",
+  i:"Untested backups are not backups. The first use must never be during an active data-loss incident.",
+  fix:"Restore against a branch database. Repeat every 90 days."},
+
+ {id:"DP-FIND-13",sev:"medium",own:"Kenneth",doc:"DSN-001 §8.1",dir:"—",gate:"ready",
+  t:"dark prop threaded to every component",
+  d:"darkMode is class-based and the class is already applied to documentElement, so the effect does the whole job. The prop duplicates it.",
+  i:"Two sources of truth, prop drilling into modals, and imperative branching — which is exactly where hardcoded off-token values entered the codebase.",
+  fix:"Remove the prop. Components resolve theme through dark: variants. Scoped as its own sprint."},
+
+ {id:"DP-FIND-14",sev:"medium",own:"Rodney",doc:"DSN-001 Part VI",dir:"—",gate:"ready",
+  t:"lucide-react version specifier may be phantom",
+  d:"package.json declares ^1.24.0. Published versions have historically been on a 0.x line.",
+  i:"The installed package may not be what the manifest claims, and documented icon names may not resolve.",
+  fix:"Verify with npm ls and npm view before any icon work. Not corrected on assumption."},
+
+ {id:"DP-FIND-15",sev:"high",own:"Kenneth",doc:"DSN-001 §1.4",dir:"—",gate:"ready",
+  t:"Logo assets carry the legacy gradient",
+  d:"Both project logo files render the aperture and POINT wordmark in cyan-to-blue.",
+  i:"Non-compliant with the Material Honesty ruling, which has no waiver path. Affects every document, deck, and public surface.",
+  fix:"Cut the four sanctioned monochrome variants. Withdraw the current assets."},
+
+ {id:"DP-FIND-16",sev:"low",own:"Kenneth",doc:"DSN-001 App. D",dir:"—",gate:"ready",
+  t:"Hardcoded off-token values in DashboardShell",
+  d:"bg-zinc-50, text-zinc-300 and text-zinc-700 bypass the token registry entirely.",
+  i:"Token drift. Changing the palette requires auditing components individually.",
+  fix:"Map to concrete-ground, text-secondary and concrete-line during the token migration."},
+
+ {id:"DP-FIND-17",sev:"high",own:"Kelvin",doc:"DAT-001 §3.3",dir:"DP-DIR-002",gate:"ready",
+  t:"No updated_at on financial tables",
+  d:"invoices and expenses carry created_at only, with no status-transition history.",
+  i:"When an invoice moved to Paid is unknowable, so days-sales-outstanding and collection velocity cannot be computed at all. No incremental extraction either.",
+  fix:"updated_at plus trigger, and a status history table for the transitions that drive the metrics."},
+
+ {id:"DP-FIND-18",sev:"high",own:"Kelvin",doc:"DAT-001 §3.3",dir:"DP-DIR-002",gate:"ready",
+  t:"No currency column",
+  d:"amount is a bare numeric with Ghana Cedi assumed implicitly at the presentation layer.",
+  i:"The first USD or EUR invoice is stored as a plain number and summed directly into a GHS total. Silent financial corruption with no error raised.",
+  fix:"currency char(3) not null default GHS, plus an FX rate table with effective dates."},
+
+ {id:"DP-FIND-19",sev:"high",own:"Kelvin",doc:"DAT-001 §3.3",dir:"DP-DIR-002",gate:"ready",
+  t:"project_budgets.amount_spent is unlinked",
+  d:"A standalone numeric with no relationship to the expenses table. Nothing enforces or reconciles it.",
+  i:"It will drift from actual expenses, and both figures get presented as authoritative. Budget utilisation is not currently trustworthy.",
+  fix:"Derive from expenses, or retain as a reconciliation target and publish the variance."},
+
+ {id:"DP-FIND-20",sev:"high",own:"Kelvin",doc:"DAT-001 §3.3",dir:"DP-DIR-002",gate:"ready",
+  t:"No department on financial tables",
+  d:"Neither invoices nor expenses carry department attribution.",
+  i:"Departmental profit and loss is unbuildable. Contribution by department is the most-requested executive view in any consultancy.",
+  fix:"Add department, backfill from project or client mapping."},
+
+ {id:"DP-FIND-21",sev:"medium",own:"Rodney",doc:"DAT-001 §3.3",dir:"DP-DIR-002",gate:"ready",
+  t:"No indexes declared",
+  d:"No migration declares an index on status, due_date, expense_date, created_at, or any foreign key.",
+  i:"Dashboard queries degrade with row count — invisible now, a problem during the first quarter-end reporting run.",
+  fix:"Index the actual query paths once introspection confirms what exists."},
+
+ {id:"DP-FIND-22",sev:"medium",own:"Rodney",doc:"DAT-001 §6.4",dir:"—",gate:"ready",
+  t:"No charting library in the dependency tree",
+  d:"package.json carries three.js and React Three Fiber for the 3D topology view, but nothing for 2D charts.",
+  i:"No BI dashboard can be built. Adding a dependency requires CTO authorisation.",
+  fix:"Recharts recommended for the authorisation decision. Not installed."},
+
+ {id:"DP-FIND-23",sev:"critical",own:"Nadia",doc:"PR-001 §0.3",dir:"chained",gate:"blocked",
+  t:"Cannot honestly issue a no-evidence statement",
+  d:"With zero tripwires armed and the audit log in client state, the absence of evidence is the absence of a mechanism to produce evidence.",
+  i:"On the day Digital Point most needs to reassure a client, it cannot do so honestly. A competent CISO or journalist asks what logging you have, and the answer is the story.",
+  fix:"Closes automatically when DP-FIND-08, -09 and -10 close. Constrained phrasing mandatory until then."},
+
+ {id:"DP-FIND-24",sev:"high",own:"Nadia",doc:"PR-001 §5.3",dir:"—",gate:"ready",
+  t:"No status page",
+  d:"Outage communication depends entirely on email — slow, unreachable if mail is affected, invisible to anyone not on the list.",
+  i:"The 15-minute acknowledgement target cannot be met. Users conclude the problem is theirs alone, and post about it.",
+  fix:"Independent hosting, off the infrastructure it reports on. Four states per component."},
+
+ {id:"DP-FIND-25",sev:"medium",own:"Nadia",doc:"PR-001 App. B",dir:"—",gate:"ready",
+  t:"No scheduled-content kill switch",
+  d:"No documented procedure pauses the marketing queue at incident declaration.",
+  i:"A cheerful pre-scheduled post publishing during an active breach is a self-inflicted and entirely avoidable wound.",
+  fix:"Documented, tested pause procedure with a named owner. Verified quarterly."}
+];
+
+const SEV={critical:"◼ Critical",high:"▲ High",medium:"◆ Medium",low:"○ Low"};
+const state={sev:new Set(),own:new Set(),open:new Set()};
+const rowsEl=document.getElementById('rows');
+const showEl=document.getElementById('showing');
+
+function visible(){
+  return F.filter(f=>
+    (state.sev.size===0||state.sev.has(f.sev)) &&
+    (state.own.size===0||state.own.has(f.own)));
+}
+
+function render(){
+  const v=visible();
+  showEl.textContent=v.length+' of '+F.length;
+
+  const counts={critical:0,high:0,medium:0,low:0};
+  v.forEach(f=>counts[f.sev]++);
+  document.getElementById('n-crit').textContent=counts.critical;
+  document.getElementById('n-high').textContent=counts.high;
+  document.getElementById('n-med').textContent=counts.medium;
+  document.getElementById('n-low').textContent=counts.low;
+
+  if(v.length===0){
+    rowsEl.innerHTML='<div class="empty mono t-micro">No findings match this filter</div>';
+    return;
+  }
+
+  rowsEl.innerHTML=v.map(f=>{
+    const open=state.open.has(f.id);
+    const gateCls=f.gate==='blocked'?'gate blocked':'gate ready';
+    const gateTxt=f.gate==='blocked'?'BLOCKED':'READY';
+    return `
+    <div class="row${open?' open':''}" data-id="${f.id}">
+      <button class="row-btn" aria-expanded="${open}" aria-controls="d-${f.id}">
+        <span class="mono t-meta r-id">${f.id.replace('DP-FIND-','')}</span>
+        <span class="r-title">${f.t}</span>
+        <span class="r-sev"><span class="sev sev-${f.sev}">${SEV[f.sev]}</span></span>
+        <span class="t-meta r-cell r-owner">${f.own}</span>
+        <span class="mono t-meta r-cell r-doc">${f.doc}</span>
+        <span class="mono t-meta r-cell r-dir">${f.dir}</span>
+      </button>
+      <div class="detail" id="d-${f.id}">
+        <div class="detail-inner">
+          <div>
+            <p style="margin-bottom:12px">${f.d}</p>
+            <p class="impact"><strong>Impact.</strong> ${f.i}</p>
+            <p style="margin-top:12px"><strong style="color:var(--text-primary)">Remediation.</strong>
+              ${f.fix}</p>
+          </div>
+          <dl class="facts t-meta">
+            <div class="fact"><dt class="mono t-micro">ID</dt><dd class="mono">${f.id}</dd></div>
+            <div class="fact"><dt class="mono t-micro">Owner</dt><dd>${f.own}</dd></div>
+            <div class="fact"><dt class="mono t-micro">Source</dt><dd class="mono">${f.doc}</dd></div>
+            <div class="fact"><dt class="mono t-micro">Directive</dt><dd class="mono">${f.dir}</dd></div>
+            <div class="fact"><dt class="mono t-micro">Status</dt>
+              <dd><span class="mono t-micro ${gateCls}">${gateTxt}</span></dd></div>
+          </dl>
+        </div>
+      </div>
+    </div>`;
+  }).join('');
+}
+
+rowsEl.addEventListener('click',e=>{
+  const btn=e.target.closest('.row-btn'); if(!btn) return;
+  const id=btn.closest('.row').dataset.id;
+  state.open.has(id)?state.open.delete(id):state.open.add(id);
+  render();
+});
+
+document.querySelectorAll('.chip').forEach(c=>{
+  c.addEventListener('click',()=>{
+    const set=state[c.dataset.f], v=c.dataset.v;
+    if(set.has(v)){set.delete(v);c.setAttribute('aria-pressed','false');}
+    else{set.add(v);c.setAttribute('aria-pressed','true');}
+    render();
+  });
+});
+
+render();
+</script>
+</body>
+</html>

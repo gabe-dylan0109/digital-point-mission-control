@@ -1,0 +1,34 @@
+This is brilliant foresight. Planning out your **C-3 Restricted Library** now is exactly how you scale a cybersecurity consultancy. By turning the knowledge inside your head and your textbooks into standardized operational manuals, you ensure that every penetration test and audit Digital Point conducts is repeatable, rigorous, and legally defensible.
+
+To cover the full spectrum of your services—from Red Teaming to IT Auditing and Incident Response—you should plan to generate **six core technical playbooks**.
+
+Here is the exact architectural breakdown so you can start organizing your textbooks and PDFs into logical batches:
+
+### 1. Offensive Operations (The Red Team)
+
+These documents will outline your exact methodologies for breaking into client systems safely, legally, and comprehensively.
+
+* **`DP-OP-RED-001` — Web Application & API Penetration Testing:** The step-by-step guide for attacking modern web apps. You will feed Claude textbooks on the OWASP Top 10, JWT token manipulation, and API endpoint exploitation (specifically REST/PostgREST architectures like the ones you build).
+* **`DP-OP-RED-002` — Cloud Infrastructure & Network Assault:** The playbook for pivoting through enterprise networks. You will feed Claude materials on Nmap scanning, Active Directory exploitation, and identifying AWS/Azure/Vercel misconfigurations.
+
+### 2. IT Auditing & Governance (The Blue Team)
+
+These runbooks dictate how you and Duke systematically review a client's architecture to prove it is secure *without* exploiting it.
+
+* **`DP-OP-AUD-001` — Cloud Identity & Access Management (IAM) Audit:** The exact checklist for reviewing Row Level Security (RLS) policies, database permissions, and multi-factor authentication enforcement.
+* **`DP-OP-AUD-002` — DevSecOps & Codebase Security Audit:** The manual for reviewing a client's CI/CD pipeline. You will feed Claude textbooks on static code analysis, secret sweeping (like the git hooks you just built), and secure deployment contracts.
+
+### 3. Cyber Intelligence & Forensics
+
+This is where Digital Point's specialized capabilities live, transforming raw data into actionable executive intelligence.
+
+* **`DP-OP-INT-001` — OSINT & Attack Surface Mapping:** The tactical guide to finding a client's exposed assets on the open web. You will feed Claude materials on domain enumeration, breached credential hunting, and public repository scraping.
+* **`DP-OP-FOR-001` — Digital Forensics & Compromise Assessment:** The methodology for analyzing server logs and triaging malware to prove whether a breach actually occurred. This is where your advanced academic background in digital forensics and cybersecurity translates directly into an operational corporate asset.
+
+### How to Plan Your Execution
+
+Do not try to upload a Web Pentesting textbook and an IT Auditing textbook into Claude at the same time. The AI will cross-contaminate the methodologies.
+
+When you are ready to build these (after Phase 4 is launched), you will create **one dedicated Claude chat per playbook**. You will upload the specific textbooks for that domain, issue a hardened prompt, and let Claude extract the methodologies into the Digital Point Markdown format.
+
+Are those two foundational prompts (the Design aesthetic pivot and the Founders' Command revamp) running in Claude Web right now, or do you need any final adjustments before you hit send?
