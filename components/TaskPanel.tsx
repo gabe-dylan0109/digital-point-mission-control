@@ -372,25 +372,44 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
    * Deliberately waits for isLoadingProfiles to clear: during the fetch the
    * roster is legitimately empty, and clearing then would wipe a valid
    * assignee on every department change before the replacement list arrives.
+   *
+   * GHOST-ASSIGNEE FIX (assignee display/persistence defect). This effect
+   * used to run on EVERY assignableProfiles/isLoadingProfiles change,
+   * including the panel's very first load — not just an actual in-session
+   * department edit. For a Tier 2/3 viewer, fetchAssignableProfiles() is
+   * server-scoped to the task's own department (see below), so a task whose
+   * assignee sits in a different department (a Tier 1 cross-department
+   * assignment; nothing here requires the department to have been touched
+   * in THIS session) never appears in that roster. The unguarded effect
+   * read that absence as "stale, clear it" on mount and nulled a perfectly
+   * valid, freshly-persisted draftTask.assigneeId — which then got written
+   * back as an unassignment the moment the user saved ANY other field
+   * (status, description, priority…), since handleSave only omits
+   * assigneeId from the patch when it's unchanged from the original task.
+   * The `draftTask.department === task.department` guard below restores
+   * the original, narrower intent: only drop the assignee when the operator
+   * has actually changed the department in this editing session, which is
+   * the one case where "not in the new roster" genuinely means stale.
    */
   useEffect(() => {
     if (isLoadingProfiles) return;
+    if (draftTask.department === task.department) return;
     setDraftTask(prev => {
       if (!prev.assigneeId) return prev;
       return assignableProfiles.some(p => p.id === prev.assigneeId)
         ? prev
         : { ...prev, assigneeId: null };
     });
-  }, [assignableProfiles, isLoadingProfiles]);
+  }, [assignableProfiles, isLoadingProfiles, draftTask.department, task.department]);
 
-  // Known limitation: for a Tier 2/3 viewer, assignableProfiles is already
-  // server-filtered to the task's current department, so an assignee who
-  // was cross-department-reassigned by a Tier 1 executive earlier won't
-  // resolve here and will incorrectly render as "Unassigned" below rather
-  // than their real name. Narrow edge case (requires a prior Tier-1-only
-  // cross-department reassignment); not fixed here to avoid widening this
-  // Server Action's contract on a case that couldn't be confirmed against
-  // live data one way or the other.
+  // Known display limitation (unchanged by the fix above): for a Tier 2/3
+  // viewer, assignableProfiles is server-scoped to the task's own
+  // department, so a cross-department assignee still won't resolve to a
+  // `AssignableProfileRow` here. draftTask.assigneeId itself is no longer
+  // corrupted (see the effect above), so the value survives a save/refresh
+  // intact — but the read-only badge below cannot show that person's name
+  // from this scoped list alone, and is handled as an honest "Assigned"
+  // state rather than a false "Unassigned" one (see below).
   const assignee = assignableProfiles.find(p => p.id === draftTask.assigneeId);
 
   // Accountability Doctrine, reconciled with TimelineCalendar.tsx's drag-
@@ -736,9 +755,24 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
                     </>
                   ) : (
                     <div className={`w-full rounded-xl border px-3.5 py-2.5 text-sm ${input} flex items-center gap-3`}>
-                      <span className="font-semibold">{assignee ? assignee.full_name : 'Unassigned'}</span>
+                      {/* GHOST-ASSIGNEE FIX: draftTask.assigneeId is the single
+                          source of truth for WHETHER someone is assigned —
+                          checked directly, never inferred from whether that
+                          person happens to appear in this department-scoped
+                          roster. `assignee` (resolved name) can legitimately
+                          be unavailable here for a cross-department
+                          assignment (see the comment above); that is shown
+                          as "Assigned" rather than fabricating a name we
+                          don't have, and never as "Unassigned", which would
+                          assert a fact the data contradicts. */}
+                      <span className="font-semibold">
+                        {draftTask.assigneeId === null ? 'Unassigned' : (assignee ? assignee.full_name : 'Assigned')}
+                      </span>
                       {assignee && (
                         <span className="text-xs text-zinc-500">{assignee.department}</span>
+                      )}
+                      {draftTask.assigneeId !== null && !assignee && (
+                        <span className="text-xs text-zinc-500">outside your department</span>
                       )}
                     </div>
                   )}
