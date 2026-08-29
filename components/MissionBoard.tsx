@@ -326,16 +326,31 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
    * stale id selected that is no longer in the visible options: the <select>
    * showed a blank value while state still held the old operator, and
    * submitting wrote an assignee from the WRONG department — a real
-   * cross-department delegation, silently.
+   * cross-department delegation, silently. That protection is intentional
+   * and is NOT what the isLoadingProfiles guard below removes: it is still
+   * fully in effect once the roster has loaded — see the "recurrence" note.
    *
    * Reset to '' (not to currentUser.id) so the field is visibly unset and the
    * operator must make a deliberate choice. Guarded on `showNewTask` so this
    * cannot stomp a selection while the modal is closed.
+   *
+   * RECURRENCE FIX — premature reset during the roster's initial load.
+   * allProfiles starts empty while fetchAssignableProfiles() is still
+   * in flight (see DP-FIND-51 above), so draftDeptUsers is also empty for
+   * that whole window — including the instant this modal opens, before the
+   * operator has touched anything. Without this guard, that transient empty
+   * list looked identical to "the seeded default isn't in this department"
+   * and wiped draftAssignee (e.g. the seeded currentUser.id) to '' before
+   * the real roster ever arrived, which is what actually produced an
+   * unexpectedly-blank assignee field — not the department-change logic
+   * itself, which only runs correctly once isLoadingProfiles clears. Same
+   * fix already applied to TaskPanel.tsx's analogous effect.
    */
   useEffect(() => {
     if (!showNewTask) return;
+    if (isLoadingProfiles) return;
     setDraftAssignee(prev => (draftDeptUsers.some(p => p.id === prev) ? prev : ''));
-  }, [draftDepartment, draftDeptUsers, showNewTask]);
+  }, [draftDepartment, draftDeptUsers, showNewTask, isLoadingProfiles]);
 
   useEffect(() => {
     if (!showNewTask) {
