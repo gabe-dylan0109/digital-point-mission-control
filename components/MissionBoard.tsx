@@ -352,6 +352,32 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
     setDraftAssignee(prev => (draftDeptUsers.some(p => p.id === prev) ? prev : ''));
   }, [draftDepartment, draftDeptUsers, showNewTask, isLoadingProfiles]);
 
+  /**
+   * DP-BUG-TBD (UAT-009) — prepopulate the project field from the board's
+   * active project context on open.
+   *
+   * selectedProjectId ('' in All Projects, a valid id otherwise — the stale-
+   * project effect above self-clears it, so a non-empty value here is
+   * guaranteed to exist in `projects`) is deliberately read only at the
+   * moment the modal opens, not kept in sync afterward: once the operator is
+   * inside the form, their own choice in the <select> — including switching
+   * to a different project, or the inline "create project" flow's own
+   * setDraftProjectId(result.project.id) — must win. Re-syncing on every
+   * selectedProjectId change (e.g. a board filter change in another tab)
+   * would stomp that mid-draft choice, so selectedProjectId is intentionally
+   * excluded from the dependency array below.
+   *
+   * All Projects context falls through unchanged: selectedProjectId is '',
+   * so this sets draftProjectId to '' exactly as it already defaulted to,
+   * and the existing "Select a project" placeholder + submit guard still
+   * force an explicit choice.
+   */
+  useEffect(() => {
+    if (!showNewTask) return;
+    setDraftProjectId(selectedProjectId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- selectedProjectId is read once per open by design; see comment above.
+  }, [showNewTask]);
+
   useEffect(() => {
     if (!showNewTask) {
       setNewTaskEntered(false);
