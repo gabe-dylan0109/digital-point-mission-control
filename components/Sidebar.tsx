@@ -76,7 +76,7 @@ function RailTip({ children, dark }: { children: string; dark: boolean }) {
   return (
     <span
       role="tooltip"
-      className={`pointer-events-none absolute left-full top-1/2 z-50 ml-2 -translate-y-1/2 whitespace-nowrap rounded-md border px-2 py-1 text-xs font-medium opacity-0 shadow-lg transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100 ${
+      className={`pointer-events-none absolute left-full top-1/2 z-50 ml-2 -translate-y-1/2 whitespace-nowrap rounded-md border px-2 py-1 text-xs font-medium opacity-0 shadow-lg transition-opacity duration-150 motion-reduce:transition-none group-hover:opacity-100 group-focus-visible:opacity-100 ${
         dark ? 'border-zinc-700 bg-zinc-900 text-white' : 'border-zinc-300 bg-white text-zinc-900'
       }`}
     >
@@ -365,6 +365,13 @@ export default function Sidebar({
     profile: dark ? 'border-zinc-800' : 'border-zinc-400',
   };
 
+  const toggleLabel = collapsed ? 'Open sidebar' : 'Close sidebar';
+  // Icon-only motion: scale the glyph, never the row, so the active fill
+  // stays a stable hit-area. motion-reduce drops the transform; hover/focus
+  // still use t.hover / the focus ring / t.active.
+  const navIconMotion =
+    'inline-flex shrink-0 origin-center transition-transform duration-150 ease-out group-hover:scale-105 group-focus-visible:scale-105 motion-reduce:transform-none motion-reduce:transition-none';
+
   return (
     <>
     {/* Desktop: in-flow left rail. Expanded width steps on existing Tailwind
@@ -375,26 +382,28 @@ export default function Sidebar({
       className={`hidden md:flex md:flex-col relative z-20 h-full min-h-0 shrink-0 border-r pb-4 pt-4 ${
         collapsed
           ? 'w-16 overflow-visible px-2'
-          : 'w-52 lg:w-60 xl:w-[280px] overflow-hidden px-3 lg:px-4'
+          : 'w-52 lg:w-60 xl:w-[280px] overflow-visible px-3 lg:px-4'
       } ${t.bg}`}
     >
-      <div className={`shrink-0 ${collapsed ? 'mb-3 flex flex-col items-center gap-2' : 'mb-4 xl:mb-5 flex flex-col items-start px-2 lg:px-3'}`}>
-        <Logo dark={dark} size={collapsed ? 'h-8' : 'h-16 lg:h-20 xl:h-24'} />
+      <div className={`shrink-0 ${collapsed ? 'mb-3 flex justify-center' : 'mb-4 xl:mb-5 px-2 lg:px-3'}`}>
+        <div className={collapsed ? '' : 'flex items-start justify-between gap-2'}>
+          {!collapsed && <Logo dark={dark} size="h-16 lg:h-20 xl:h-24" />}
+          <button
+            type="button"
+            onClick={toggleCollapsed}
+            aria-expanded={!collapsed}
+            aria-label={toggleLabel}
+            className={`group relative shrink-0 rounded-lg p-1.5 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500/80 ${t.text} ${t.hover}`}
+          >
+            {collapsed ? <ChevronsRight size={16} /> : <ChevronsLeft size={16} />}
+            <RailTip dark={dark}>{toggleLabel}</RailTip>
+          </button>
+        </div>
         {!collapsed && (
           <p className={`mt-1.5 text-[10px] font-semibold uppercase tracking-widest ${t.sub}`}>
             Mission Control
           </p>
         )}
-        <button
-          type="button"
-          onClick={toggleCollapsed}
-          aria-expanded={!collapsed}
-          aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-          className={`group relative rounded-lg p-1.5 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500/80 ${t.text} ${t.hover} ${collapsed ? '' : 'mt-1 self-end'}`}
-        >
-          {collapsed ? <ChevronsRight size={16} /> : <ChevronsLeft size={16} />}
-          {collapsed && <RailTip dark={dark}>Expand sidebar</RailTip>}
-        </button>
       </div>
 
       <div className={`space-y-0.5 flex-1 min-h-0 ${collapsed ? 'overflow-visible' : 'overflow-y-auto'}`}>
@@ -412,7 +421,7 @@ export default function Sidebar({
                 collapsed ? 'justify-center px-2 py-2.5' : 'gap-3 px-3 py-2'
               } ${isActive ? t.active : `${t.text} ${t.hover}`}`}
             >
-              <span className="shrink-0"><item.icon size={16} /></span>
+              <span className={navIconMotion}><item.icon size={16} /></span>
               {collapsed ? (
                 <RailTip dark={dark}>{label}</RailTip>
               ) : (
@@ -575,11 +584,11 @@ export default function Sidebar({
             key={item.id}
             onClick={() => setCurrentView(item.id)}
             title={label}
-            className={`flex-1 min-w-[4.5rem] flex flex-col items-center justify-center gap-1 py-2.5 text-[10px] font-medium transition-colors ${
+            className={`group flex-1 min-w-[4.5rem] flex flex-col items-center justify-center gap-1 py-2.5 text-[10px] font-medium transition-colors ${
               currentView === item.id ? t.active : `${t.text} ${t.hover}`
             }`}
           >
-            <item.icon size={18} />
+            <span className={navIconMotion}><item.icon size={18} /></span>
             <span className="truncate max-w-full px-1">{label}</span>
           </button>
         );
