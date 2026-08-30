@@ -305,6 +305,8 @@ export interface DMThread {
    */
   name: string | null;
   messages: DMMessage[];
+  /** True when older pages exist beyond the loaded window. */
+  hasMoreHistory?: boolean;
   /** Derived per-viewer from dm_participants.last_read_at — not a column. */
   unread: number;
 }

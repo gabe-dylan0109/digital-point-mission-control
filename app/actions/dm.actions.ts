@@ -40,6 +40,18 @@ interface DMParticipantRow {
   last_read_at: string | null;
 }
 
+const MESSAGE_PAGE_SIZE = 50;
+
+function mapMessageRow(row: DMMessageRow): DMMessage {
+  return {
+    id: row.id,
+    threadId: row.thread_id,
+    authorId: row.sender_id,
+    body: row.content,
+    createdAt: row.created_at,
+  };
+}
+
 // NOTE: the snake_case -> camelCase row mapping is duplicated inline in
 // MessagesView.tsx for the Realtime path. It is deliberately NOT exported
 // from here: every export in a 'use server' file becomes a Server Action, so
@@ -48,7 +60,10 @@ interface DMParticipantRow {
 
 /**
  * Returns every thread the caller participates in, with participants and
- * full message history attached, newest-active thread first.
+ * the 50 most recent messages attached, newest-active thread first.
+ *
+ * Full history is loaded on demand via fetchOlderMessages as the operator
+ * scrolls up. Rendering an unbounded transcript freezes the tab.
  *
  * RLS does the access control: dm_participants/dm_threads/dm_messages are all
  * gated on is_thread_participant(), so no manual filtering is applied here
@@ -77,38 +92,34 @@ export async function fetchThreads(): Promise<DMThread[] | { error: string }> {
   const threadIds = myRows.map(r => r.thread_id);
   const lastReadByThread = new Map(myRows.map(r => [r.thread_id, r.last_read_at]));
 
-  const [participantsResult, messagesResult, threadsResult] = await Promise.all([
+  const [participantsResult, threadsResult, ...messageResults] = await Promise.all([
     supabase.from('dm_participants').select('thread_id, user_id, last_read_at')
       .in('thread_id', threadIds).returns<DMParticipantRow[]>(),
-    supabase.from('dm_messages').select('*')
-      .in('thread_id', threadIds).order('created_at', { ascending: true })
-      .returns<DMMessageRow[]>(),
     supabase.from('dm_threads').select('id, updated_at, name')
       .in('id', threadIds).order('updated_at', { ascending: false })
       .returns<{ id: string; updated_at: string; name: string | null }[]>(),
+    ...threadIds.map(id =>
+      supabase.from('dm_messages').select('*')
+        .eq('thread_id', id)
+        .order('created_at', { ascending: false })
+        .limit(MESSAGE_PAGE_SIZE)
+        .returns<DMMessageRow[]>()
+    ),
   ]);
 
-  // Checked individually, not collapsed into one predicate: TypeScript narrows
-  // `.data` to non-null only through a per-result guard, and a combined check
-  // leaves all three possibly-null downstream. Each is masked identically —
-  // an RLS refusal discloses table names and tells the operator nothing.
   if (participantsResult.error) {
     console.error('[dm] fetchThreads participants failed:', participantsResult.error);
-    return { error: 'Conversations could not be loaded.' };
-  }
-  if (messagesResult.error) {
-    console.error('[dm] fetchThreads messages failed:', messagesResult.error);
     return { error: 'Conversations could not be loaded.' };
   }
   if (threadsResult.error) {
     console.error('[dm] fetchThreads threads failed:', threadsResult.error);
     return { error: 'Conversations could not be loaded.' };
   }
+  if (messageResults.some(r => r.error)) {
+    console.error('[dm] fetchThreads messages failed:', messageResults.find(r => r.error)?.error);
+    return { error: 'Conversations could not be loaded.' };
+  }
 
-  // last_read_at is carried for EVERY participant, not just the caller.
-  // Previously only the caller's marker survived this mapping, which made
-  // read receipts unrenderable — the data existed in the row and was
-  // discarded here.
   const participantsByThread = new Map<string, DMThreadParticipant[]>();
   for (const row of participantsResult.data) {
     const list = participantsByThread.get(row.thread_id) ?? [];
@@ -116,23 +127,17 @@ export async function fetchThreads(): Promise<DMThread[] | { error: string }> {
     participantsByThread.set(row.thread_id, list);
   }
 
-  const messagesByThread = new Map<string, DMMessage[]>();
-  for (const row of messagesResult.data) {
-    const list = messagesByThread.get(row.thread_id) ?? [];
-    list.push({
-      id: row.id,
-      threadId: row.thread_id,
-      authorId: row.sender_id,
-      body: row.content,
-      createdAt: row.created_at,
+  const messagesByThread = new Map<string, { messages: DMMessage[]; hasMoreHistory: boolean }>();
+  threadIds.forEach((id, i) => {
+    const rows = messageResults[i].data ?? [];
+    messagesByThread.set(id, {
+      messages: [...rows].reverse().map(mapMessageRow),
+      hasMoreHistory: rows.length === MESSAGE_PAGE_SIZE,
     });
-    messagesByThread.set(row.thread_id, list);
-  }
+  });
 
-  // Ordered by dm_threads.updated_at (maintained by the touch trigger), so
-  // the most recently active conversation surfaces first.
   return threadsResult.data.map(t => {
-    const messages = messagesByThread.get(t.id) ?? [];
+    const packed = messagesByThread.get(t.id) ?? { messages: [], hasMoreHistory: false };
     const lastRead = lastReadByThread.get(t.id) ?? null;
     const participants = participantsByThread.get(t.id) ?? [];
     return {
@@ -141,10 +146,9 @@ export async function fetchThreads(): Promise<DMThread[] | { error: string }> {
       participantIds: participants.map(p => p.userId),
       isGroup: participants.length > 2,
       name: t.name ?? null,
-      messages,
-      // Unread = inbound messages newer than this viewer's read marker. Own
-      // messages never count. A null marker means nothing has been read yet.
-      unread: messages.filter(m =>
+      messages: packed.messages,
+      hasMoreHistory: packed.hasMoreHistory,
+      unread: packed.messages.filter(m =>
         m.authorId !== user.id && (!lastRead || m.createdAt > lastRead)
       ).length,
     };
@@ -152,6 +156,15 @@ export async function fetchThreads(): Promise<DMThread[] | { error: string }> {
 }
 
 export async function fetchMessages(threadId: string): Promise<DMMessage[] | { error: string }> {
+  const page = await fetchRecentMessages(threadId);
+  if ('error' in page) return page;
+  return page.messages;
+}
+
+export async function fetchRecentMessages(
+  threadId: string,
+  limit = MESSAGE_PAGE_SIZE
+): Promise<{ messages: DMMessage[]; hasMore: boolean } | { error: string }> {
   const supabase = getSupabaseServerClient();
 
   const { data: { user } } = await supabase.auth.getUser();
@@ -163,21 +176,56 @@ export async function fetchMessages(threadId: string): Promise<DMMessage[] | { e
     .from('dm_messages')
     .select('*')
     .eq('thread_id', threadId)
-    .order('created_at', { ascending: true })
+    .order('created_at', { ascending: false })
+    .limit(limit)
     .returns<DMMessageRow[]>();
 
   if (error) {
-    console.error('[dm] fetchMessages failed:', error);
+    console.error('[dm] fetchRecentMessages failed:', error);
     return { error: 'Messages could not be loaded.' };
   }
 
-  return data.map(row => ({
-    id: row.id,
-    threadId: row.thread_id,
-    authorId: row.sender_id,
-    body: row.content,
-    createdAt: row.created_at,
-  }));
+  return {
+    messages: [...data].reverse().map(mapMessageRow),
+    hasMore: data.length === limit,
+  };
+}
+
+/** Older than `beforeCreatedAt`, newest-of-the-old-batch first then reversed to chrono. */
+export async function fetchOlderMessages(
+  threadId: string,
+  beforeCreatedAt: string,
+  limit = MESSAGE_PAGE_SIZE
+): Promise<{ messages: DMMessage[]; hasMore: boolean } | { error: string }> {
+  const supabase = getSupabaseServerClient();
+
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) {
+    throw new Error('Unauthorized');
+  }
+
+  if (!threadId || !beforeCreatedAt) {
+    return { error: 'Messages could not be loaded.' };
+  }
+
+  const { data, error } = await supabase
+    .from('dm_messages')
+    .select('*')
+    .eq('thread_id', threadId)
+    .lt('created_at', beforeCreatedAt)
+    .order('created_at', { ascending: false })
+    .limit(limit)
+    .returns<DMMessageRow[]>();
+
+  if (error) {
+    console.error('[dm] fetchOlderMessages failed:', error);
+    return { error: 'Messages could not be loaded.' };
+  }
+
+  return {
+    messages: [...data].reverse().map(mapMessageRow),
+    hasMore: data.length === limit,
+  };
 }
 
 export async function sendDM(

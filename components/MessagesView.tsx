@@ -1,13 +1,13 @@
 'use client';
 
-import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback } from 'react';
 import type { User, DMThread, DMMessage, DMProfile, Task } from '../lib/types';
 import { isExecutive, selectVisibleTasks } from '../lib/data';
 import { createBrowserClient } from '@supabase/ssr';
 import type { RealtimeChannel } from '@supabase/supabase-js';
 import {
   fetchThreads, sendDM, markThreadRead, fetchMessageableProfiles, createGroupThread,
-  openOrCreateThread as openOrCreateThreadAction,
+  openOrCreateThread as openOrCreateThreadAction, fetchOlderMessages,
 } from '../app/actions/dm.actions';
 import { Search, Filter, Info, Plus, Smile, ArrowUp, MessageSquarePlus, X, Check, CheckCheck, Users } from 'lucide-react';
 
@@ -226,6 +226,12 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
   const [isComposing, setIsComposing]         = useState(false);
   const [searchQuery, setSearchQuery]         = useState('');
   const bottomRef = useRef<HTMLDivElement>(null);
+  const messagesContainerRef = useRef<HTMLDivElement>(null);
+  const topSentinelRef = useRef<HTMLDivElement>(null);
+  const scrollAnchorRef = useRef<{ height: number; top: number } | null>(null);
+  const loadingOlderRef = useRef(false);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const [historyTick, setHistoryTick] = useState(0);
   const activeThreadIdRef = useRef<string | null>(null);
   activeThreadIdRef.current = activeThreadId;
   const threadChannelRef = useRef<RealtimeChannel | null>(null);
@@ -308,26 +314,24 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
     return () => window.removeEventListener('dp:open-thread', handler);
   }, [markRead]);
 
-  // Scroll to bottom when the open thread's messages change (send, receive,
-  // or thread switch). Keyed on count + last id so a last_read_at patch
-  // does not yank the viewport.
-  const activeMessageCount = dmThreads.find(t => t.threadId === activeThreadId)?.messages.length ?? 0;
+  // Scroll to bottom on thread switch or a NEW last message (send / realtime).
+  // Do NOT key on count — prepending history would snap the viewport down.
   const activeLastMessageId = dmThreads.find(t => t.threadId === activeThreadId)?.messages.at(-1)?.id;
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [activeThreadId, activeMessageCount, activeLastMessageId]);
+  }, [activeThreadId, activeLastMessageId]);
 
   // Advance the read marker whenever a message lands in the OPEN thread —
   // not only on click. Without this, a message arriving over the WebSocket
   // while the recipient is already looking at the conversation would stay
   // "unread" forever, and the sender's receipt would never appear.
   //
-  // Depends on message COUNT, not the threads array: markRead writes local
-  // lastReadAt, which would retrigger an array-identity effect forever.
+  // Keyed on last message id, not count: prepending history must not
+  // retrigger a write, and lastReadAt patches must not loop.
   useEffect(() => {
-    if (!activeThreadId || activeMessageCount === 0) return;
+    if (!activeThreadId || !activeLastMessageId) return;
     void markRead(activeThreadId);
-  }, [activeThreadId, activeMessageCount, markRead]);
+  }, [activeThreadId, activeLastMessageId, markRead]);
 
   // ── Derived state ────────────────────────────────────────────────────────
 
@@ -381,6 +385,70 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
   }, [typingUserIds, profileById]);
 
   const otherIsOnline = !!(otherUser && onlineUserIds.has(otherUser.id));
+
+  const loadOlderMessages = useCallback(async () => {
+    if (!activeThreadId || loadingOlderRef.current) return;
+    const thread = dmThreads.find(t => t.threadId === activeThreadId);
+    if (!thread?.hasMoreHistory) return;
+    const oldest = thread.messages.find(m => !isOptimisticId(m.id));
+    if (!oldest) return;
+
+    const container = messagesContainerRef.current;
+    if (container) {
+      scrollAnchorRef.current = { height: container.scrollHeight, top: container.scrollTop };
+    }
+
+    loadingOlderRef.current = true;
+    setLoadingOlder(true);
+    const result = await fetchOlderMessages(activeThreadId, oldest.createdAt);
+    if ('error' in result) {
+      scrollAnchorRef.current = null;
+      loadingOlderRef.current = false;
+      setLoadingOlder(false);
+      return;
+    }
+
+    setDmThreads(prev => prev.map(t => {
+      if (t.threadId !== activeThreadId) return t;
+      const seen = new Set(t.messages.map(m => m.id));
+      const older = result.messages.filter(m => !seen.has(m.id));
+      if (older.length === 0) {
+        return { ...t, hasMoreHistory: result.hasMore };
+      }
+      return {
+        ...t,
+        messages: [...older, ...t.messages],
+        hasMoreHistory: result.hasMore,
+      };
+    }));
+    setHistoryTick(n => n + 1);
+    loadingOlderRef.current = false;
+    setLoadingOlder(false);
+  }, [activeThreadId, dmThreads]);
+
+  useLayoutEffect(() => {
+    const anchor = scrollAnchorRef.current;
+    const el = messagesContainerRef.current;
+    if (!anchor || !el) return;
+    el.scrollTop = anchor.top + (el.scrollHeight - anchor.height);
+    scrollAnchorRef.current = null;
+  }, [historyTick]);
+
+  useEffect(() => {
+    const root = messagesContainerRef.current;
+    const sentinel = topSentinelRef.current;
+    if (!root || !sentinel || !activeThreadId) return;
+    if (!activeThread?.hasMoreHistory) return;
+
+    const observer = new IntersectionObserver(
+      entries => {
+        if (entries[0]?.isIntersecting) void loadOlderMessages();
+      },
+      { root, rootMargin: '120px 0px 0px 0px', threshold: 0 }
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [activeThreadId, activeThread?.hasMoreHistory, loadOlderMessages]);
 
   // ── Actions ──────────────────────────────────────────────────────────────
 
@@ -949,10 +1017,14 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
             </div>
 
             {/* Message bubbles */}
-            <div className="flex-1 overflow-y-auto no-scrollbar p-6 flex flex-col gap-5">
-              <div className="flex justify-center mb-2">
-                <span className="text-[11px] font-mono text-zinc-500 bg-zinc-900/30 px-3 py-1 rounded-full">Today</span>
-              </div>
+            <div ref={messagesContainerRef} className="flex-1 overflow-y-auto no-scrollbar p-6 flex flex-col gap-5">
+              <div ref={topSentinelRef} className="h-px w-full shrink-0" aria-hidden="true" />
+              {loadingOlder && (
+                <p className="text-center text-[11px] font-mono text-zinc-500">Loading earlier messages…</p>
+              )}
+              {!activeThread.hasMoreHistory && activeThread.messages.length > 0 && (
+                <p className="text-center text-[11px] font-mono text-zinc-600">Beginning of conversation</p>
+              )}
 
               {activeThread.messages.length === 0 && (
                 <div className="flex-1 flex items-center justify-center text-zinc-500 text-sm">
