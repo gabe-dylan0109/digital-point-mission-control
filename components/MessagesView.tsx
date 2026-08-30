@@ -912,6 +912,17 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
     setShowAttachMenu(false);
   };
 
+  /** Alt+U / Option+U — composer-scoped only (bubbles from focused descendants). */
+  const onComposerKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (!e.altKey || e.ctrlKey || e.metaKey || e.repeat) return;
+    const isU = e.code === 'KeyU' || e.key === 'u' || e.key === 'U';
+    if (!isU) return;
+    e.preventDefault();
+    setShowAttachMenu(false);
+    setShowEmojiPicker(false);
+    fileInputRef.current?.click();
+  };
+
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
     const body = inputText.trim();
@@ -1405,7 +1416,10 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
             </div>
 
             {/* Send form */}
-            <div className={`p-5 pt-2 ${dark ? 'bg-bgMessages' : 'bg-white'} relative`}>
+            <div
+              className={`p-5 pt-2 ${dark ? 'bg-bgMessages' : 'bg-white'} relative`}
+              onKeyDown={onComposerKeyDown}
+            >
               {typingLabel && (
                 <p className="mb-1.5 px-1 text-[11px] text-zinc-500 italic">{typingLabel}</p>
               )}
@@ -1486,7 +1500,9 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
                         ? (dark ? 'bg-zinc-700/70 text-white border-zinc-600' : 'bg-zinc-200 text-zinc-900 border-zinc-300')
                         : (dark ? 'bg-zinc-800/50 hover:bg-zinc-700/50 border-zinc-700/50' : 'bg-zinc-100 hover:bg-zinc-200 border-zinc-200')
                     } rounded-full border`}
+                    title="Upload Attachment (Alt+U)"
                     aria-label="Attach file or media"
+                    aria-keyshortcuts="Alt+U"
                     aria-expanded={showAttachMenu}
                   >
                     <Plus size={16} className={`transition-transform duration-150 ${showAttachMenu ? 'rotate-45' : ''}`} />
@@ -1502,6 +1518,8 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
                       <button
                         id="attach-upload-file"
                         type="button"
+                        title="Upload Attachment (Alt+U)"
+                        aria-keyshortcuts="Alt+U"
                         onClick={() => { setShowAttachMenu(false); fileInputRef.current?.click(); }}
                         className="w-full flex items-center gap-3 px-4 py-3 hover:bg-zinc-900/80 transition-colors text-left"
                       >
