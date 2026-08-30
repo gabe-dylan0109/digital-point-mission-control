@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect, useMemo, useCallback, Suspense } from 'react';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { createBrowserClient } from '@supabase/ssr';
 import type { User, Task, ViewId } from '../lib/types';
 import { isExecutive, tierAsString, type AuditLogEntry } from '../lib/data';
@@ -17,6 +18,20 @@ import ProfileModal from './ProfileModal';
 import DepartmentOps from './DepartmentOps';
 import CommandPalette from './CommandPalette';
 import FinancialLedger from './FinancialLedger';
+
+const VIEW_IDS: readonly ViewId[] = ['board', 'armory', 'timeline', 'messages', 'vault', 'ops', 'finance'];
+
+function parseViewParam(raw: string | null): ViewId {
+  if (raw && (VIEW_IDS as readonly string[]).includes(raw)) return raw as ViewId;
+  return 'board';
+}
+
+/** Same L2 predicates as the previous currentView mount guard. */
+function isViewPermitted(view: ViewId, isTier1: boolean, isTier2: boolean): boolean {
+  if (view === 'vault' && !isTier1) return false;
+  if (view === 'finance' && !isTier1 && !isTier2) return false;
+  return true;
+}
 
 /**
  * ZOMBIE TASK FIX. All three delete call sites (Mission Board, Department
@@ -69,8 +84,11 @@ interface DashboardShellProps {
  * doesn't exist yet).
  */
 export default function DashboardShell({ currentUser: initialUser, tasks: initialTasks }: DashboardShellProps) {
+  const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+
   const [currentUser, setCurrentUser] = useState<User>(initialUser);
-  const [currentView, setCurrentView] = useState<ViewId>('board');
   const [tasks, setTasks] = useState<Task[]>(initialTasks);
   // dmThreads state removed entirely — MessagesView owns its own DB-backed,
   // Realtime-subscribed conversation state. Holding a copy here would have
@@ -140,14 +158,6 @@ export default function DashboardShell({ currentUser: initialUser, tasks: initia
     setTasks(initialTasks);
   }, [initialTasks]);
 
-  // Route-change dismount for the Profile modal. This app has no Next.js
-  // routing for its views (single-page, client-state views under the one
-  // real /  route) — currentView is the signal that actually changes on
-  // navigation, and showProfile/currentView are already colocated here.
-  useEffect(() => {
-    setShowProfile(false);
-  }, [currentView]);
-
   const handleLogout = async () => {
     // Real sign-out: clears the Supabase session cookie the middleware and
     // app/page.tsx both check. A full navigation (not just client state)
@@ -194,21 +204,6 @@ export default function DashboardShell({ currentUser: initialUser, tasks: initia
     await loadAuditLog();
   };
 
-  // DP-DIR-003 / DP-FIND-02 — L2 mount-time guard for the Executive Vault.
-  // Sidebar.tsx's nav button is L1 (UI exclusion only, verified present:
-  // 'vault' is execOnly, hidden from Tier 2/3) — insufficient on its own,
-  // since currentView is plain useState a Tier 2/3 user could still force
-  // to 'vault' via client-side state manipulation (e.g. devtools), bypassing
-  // the hidden nav button entirely without touching any server boundary.
-  // isExecutive()/tierAsString() is used here rather than a raw
-  // `currentUser.tier === 1` check — User.tier is number | string
-  // (lib/types.ts's own transitional-type doctrine: real DB profiles carry
-  // an integer, legacy mock users carry a descriptive string), and every
-  // other tier check in this codebase already goes through this same
-  // helper. Produces an identical result for the real currentUser (always
-  // sourced from a genuine profiles.tier integer), while staying consistent
-  // with the rest of the app instead of introducing a one-off comparison
-  // that only happens to work for the current data shape.
   const isTier1 = isExecutive(currentUser);
   /**
    * DP-FIND-91 — Tier 2 (Department Head). Uses tierAsString(), the canonical
@@ -217,33 +212,52 @@ export default function DashboardShell({ currentUser: initialUser, tasks: initia
    */
   const isTier2 = tierAsString(currentUser.tier).includes('Tier 2');
 
+  /**
+   * URL is the module source of truth (`?view=`). Invalid or unpermitted
+   * values render as Mission Board on this paint — the forbidden module is
+   * never mounted. A follow-up replace (below) strips the bad param so the
+   * address bar matches, without a history entry and without an error toast.
+   */
+  const requestedView = parseViewParam(searchParams.get('view'));
+  const currentView: ViewId = isViewPermitted(requestedView, isTier1, isTier2)
+    ? requestedView
+    : 'board';
+
+  const writeViewParam = useCallback((view: ViewId, mode: 'push' | 'replace') => {
+    const params = new URLSearchParams(searchParams.toString());
+    if (view === 'board') params.delete('view');
+    else params.set('view', view);
+    const qs = params.toString();
+    const href = qs ? `${pathname}?${qs}` : pathname;
+    if (mode === 'push') router.push(href, { scroll: false });
+    else router.replace(href, { scroll: false });
+  }, [searchParams, pathname, router]);
+
+  const navigateToView = useCallback((view: ViewId) => {
+    const next = isViewPermitted(view, isTier1, isTier2) ? view : 'board';
+    const raw = searchParams.get('view');
+    const alreadyThere =
+      next === currentView &&
+      ((next === 'board' && (raw === null || raw === 'board')) || raw === next);
+    if (alreadyThere) return;
+    writeViewParam(next, 'push');
+  }, [isTier1, isTier2, currentView, searchParams, writeViewParam]);
+
+  // Silent sanitization: forbidden/unknown `?view=` never stays in the bar.
   useEffect(() => {
-    // Both Tier 1 modules are gated here. 'finance' was previously absent
-    // from this guard even though its data is Tier 1-only at the database —
-    // so a forced currentView='finance' mounted the module and simply
-    // rendered empty tables, which reads as "no data" rather than "no
-    // access". Now it fails closed and logs, exactly like the Vault.
-    // DP-FIND-91 — 'finance' is no longer Tier 1 only. It moved to its own
-    // predicate below because the RLS policy behind it changed: Tier 2/3 now
-    // receive their own department's rows via financials_select_scoped.
-    // The Vault is unchanged and remains Tier 1 exclusively.
-    const TIER1_ONLY_VIEWS: ViewId[] = ['vault'];
-    const blocked =
-      (TIER1_ONLY_VIEWS.includes(currentView) && !isTier1) ||
-      // Tier 3 still has no ledger access at all — RLS would return their
-      // department's rows, but the product decision is that they see none.
-      (currentView === 'finance' && !isTier1 && !isTier2);
-    if (blocked) {
-      setCurrentView('board');
-      handleAddAuditEntry({
-        id: `log-rbac-${Date.now()}`,
-        type: 'ACCESS_DENIED',
-        message: `Blocked ${currentView === 'vault' ? 'Executive Vault' : 'Financial Ledger'} mount attempt by ${currentUser.name} (${currentUser.role})`,
-        timestamp: new Date().toISOString(),
-      });
+    const raw = searchParams.get('view');
+    if (currentView === 'board') {
+      if (raw === null) return;
+      writeViewParam('board', 'replace');
+      return;
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- handleAddAuditEntry is a stable setState wrapper redefined each render, not a value this effect should re-fire on; currentUser is read for the log message but isTier1 (derived from it) is already a listed dependency, so an identity change is still caught.
-  }, [currentView, isTier1, isTier2]);
+    if (raw === currentView) return;
+    writeViewParam(currentView, 'replace');
+  }, [currentView, searchParams, writeViewParam]);
+
+  useEffect(() => {
+    setShowProfile(false);
+  }, [currentView]);
 
   const shell = dark ? 'bg-bgApp text-zinc-300' : 'bg-zinc-50 text-zinc-700';
 
@@ -251,7 +265,7 @@ export default function DashboardShell({ currentUser: initialUser, tasks: initia
     <div className={`flex h-screen ${shell}`}>
       <Sidebar
         currentView={currentView}
-        setCurrentView={setCurrentView}
+        setCurrentView={navigateToView}
         currentUser={currentUser}
         dark={dark}
         onToggleTheme={() => setDark(d => !d)}
@@ -385,7 +399,7 @@ export default function DashboardShell({ currentUser: initialUser, tasks: initia
 
       {/* Global Command Palette (Cmd/Ctrl+K) — mounted once at the page
           root so it's reachable from any view. */}
-      <CommandPalette currentUser={currentUser} dark={dark} onNavigate={setCurrentView} />
+      <CommandPalette currentUser={currentUser} dark={dark} onNavigate={navigateToView} />
     </div>
   );
 }

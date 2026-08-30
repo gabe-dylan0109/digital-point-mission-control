@@ -13,6 +13,7 @@
 export const dynamic = 'force-dynamic';
 
 import { cookies } from 'next/headers';
+import { Suspense } from 'react';
 import { createServerClient } from '@supabase/ssr';
 import { redirect } from 'next/navigation';
 import type { User, Task } from '../lib/types';
@@ -252,5 +253,9 @@ export default async function Page() {
     ? tasksResult.map(mapTaskRowToTask)
     : [];
 
-  return <DashboardShell currentUser={currentUser} tasks={tasks} />;
+  return (
+    <Suspense fallback={null}>
+      <DashboardShell currentUser={currentUser} tasks={tasks} />
+    </Suspense>
+  );
 }
