@@ -1858,7 +1858,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
           above: structurally absent for lower tiers, never hidden with CSS. */}
       {showNewTask && exec && (
         <div className={`fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 transition-opacity duration-150 ${newTaskEntered ? 'opacity-100' : 'opacity-0'}`}>
-          <div className={`w-full max-w-md rounded-2xl border p-6 ${dark ? 'bg-bgPanel border-zinc-800' : 'bg-bgOffWhite border-zinc-400'}`}>
+          <div className={`w-full max-w-md max-h-[90vh] overflow-y-auto rounded-2xl border p-6 ${dark ? 'bg-bgPanel border-zinc-800' : 'bg-bgOffWhite border-zinc-400'}`}>
             <div className="mb-5">
               <h2 className={`text-xl font-bold ${t.text}`}>Draft New Task</h2>
             </div>
