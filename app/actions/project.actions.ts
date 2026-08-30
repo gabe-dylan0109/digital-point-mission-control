@@ -32,13 +32,13 @@ export interface ProjectRow {
   display_key: string;
   title: string;
   department: string;
-  owner_id: string | null;
+  owner_id?: string | null;
   /** NULL = no budget agreed. Distinct from 0, which is a real zero allocation. */
   total_budget: number | null;
   status: ProjectStatus;
   due_date: string | null;
-  created_at: string;
-  updated_at: string;
+  created_at?: string;
+  updated_at?: string;
 }
 
 export interface CreateProjectInput {
@@ -88,7 +88,7 @@ export async function fetchProjects(): Promise<ProjectRow[] | { error: string }>
 
   const { data, error } = await supabase
     .from('projects')
-    .select('*')
+    .select('id, display_key, title, department, total_budget, status, due_date')
     .order('created_at', { ascending: true })
     .returns<ProjectRow[]>();
 

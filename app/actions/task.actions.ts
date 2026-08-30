@@ -118,13 +118,11 @@ export interface TaskRow {
   priority: string;
   status: string;
   created_by: string;
-  created_at: string;
   /**
    * BUG FIX (due_date lifecycle): omitting this from the row type was the
-   * READ-side half of the disappearing-date bug. fetchTasks() does
-   * `.select('*')`, so the column was always present in the raw response —
-   * it was this interface (and mapTaskRowToTask's hardcoded `undefined`)
-   * that discarded it before it could reach the UI.
+   * READ-side half of the disappearing-date bug. The column is selected
+   * explicitly by fetchTasks(); it was this interface (and mapTaskRowToTask's
+   * hardcoded `undefined`) that discarded it before it could reach the UI.
    */
   due_date: string | null;
   assignee_id: string | null;
@@ -142,6 +140,12 @@ export interface TaskRow {
    * of due_date/parent_task_id once did.
    */
   classification: 'standard' | 'executive';
+  /**
+   * public.tasks.project_id — required for swimlane grouping. Previously
+   * arrived only because fetchTasks used select('*'); it was missing from
+   * this interface even though mapTaskRowToTask reads it.
+   */
+  project_id: string;
   /** Local override until 20260830053747 is applied remotely. */
   attachment_urls?: string[] | null;
 }
@@ -1209,7 +1213,7 @@ export async function fetchTasks(): Promise<TaskRow[] | { error: string }> {
   // misconfigured policy instead of surfacing it).
   const { data, error } = await supabase
     .from('tasks')
-    .select('*')
+    .select('id, display_id, title, description, department, status, priority, parent_task_id, due_date, created_by, assignee_id, classification, project_id, attachment_urls')
     .order('created_at', { ascending: false })
     .returns<TaskRow[]>();
 

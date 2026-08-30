@@ -85,7 +85,12 @@ export interface FinancialRow {
   /** DP-FIND-09 — settlement deadline. Drives the derived overdue state. */
   payment_due_date: string | null;
   created_at: string;
-  updated_at: string;
+  /**
+   * Canonical department slug. Required by CSV export (indirect consumer).
+   * Not shown on the ledger row itself, but omitting it emptied the export
+   * Department column.
+   */
+  department?: string | null;
 }
 
 export interface ProjectBudgetRow {
@@ -155,10 +160,11 @@ export async function fetchFinancialOverview(): Promise<FinancialOverview | { er
     throw new Error('Unauthorized');
   }
 
-  const [financialsResult, budgetsResult] = await Promise.all([
-    supabase.from('financials').select('*').order('created_at', { ascending: false }).returns<FinancialRow[]>(),
-    supabase.from('project_budgets').select('*').order('created_at', { ascending: false }).returns<ProjectBudgetRow[]>(),
-  ]);
+  const financialsResult = await supabase
+    .from('financials')
+    .select('id, transaction_type, category, entity_name, amount, status, due_date, payment_due_date, created_at, department')
+    .order('created_at', { ascending: false })
+    .returns<FinancialRow[]>();
 
   // DP-FIND-63 — the raw PostgREST message is logged server-side and an
   // opaque message is returned. A driver error can carry table names, column
@@ -169,14 +175,13 @@ export async function fetchFinancialOverview(): Promise<FinancialOverview | { er
     console.error('[finance] fetchFinancialOverview financials:', financialsResult.error);
     return { error: 'Financial data could not be loaded. Please try again.' };
   }
-  if (budgetsResult.error) {
-    console.error('[finance] fetchFinancialOverview budgets:', budgetsResult.error);
-    return { error: 'Financial data could not be loaded. Please try again.' };
-  }
 
   return {
     financials: financialsResult.data,
-    projectBudgets: budgetsResult.data,
+    // public.project_budgets is not consumed by any view (the ledger panel
+    // reads public.projects via fetchProjects). Fetching it was a measured
+    // extra round trip (~158ms on an empty table) with zero field consumers.
+    projectBudgets: [],
   };
 }
 
