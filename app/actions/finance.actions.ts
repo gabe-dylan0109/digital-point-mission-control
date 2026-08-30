@@ -236,6 +236,64 @@ export async function updateFinancialStatus(
   return { success: true };
 }
 
+/**
+ * UAT-020 — corrects ONLY the descriptive text (`category`) on a ledger
+ * entry. This is the invoice Description / expense Item shown as the row
+ * title. It is the sole DESCRIPTIVE column on public.financials.
+ *
+ * ACCOUNTING-SENSITIVE columns are not accepted and cannot ride along:
+ *   amount, transaction_type, entity_name, status, due_date,
+ *   payment_due_date, department, id, created_at.
+ *
+ * `updated_at` is advanced by the existing BEFORE UPDATE trigger
+ * `financials_set_updated_at`; this action never writes that column.
+ *
+ * assertFinanceAuthorized() is reused verbatim — the same Tier-1 gate
+ * createFinancialEntry and updateFinancialStatus already use. RLS
+ * `financials_write_tier1` already permits UPDATE for that tier; this
+ * path does not widen it.
+ */
+export async function updateFinancialDescription(
+  entryId: string,
+  description: string
+): Promise<{ success: true } | { error: string }> {
+  const supabase = getSupabaseServerClient();
+
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) {
+    throw new Error('Unauthorized');
+  }
+
+  await assertFinanceAuthorized(supabase, user.id);
+
+  if (!UUID_RE.test(entryId)) {
+    return { error: 'Invalid entry reference.' };
+  }
+
+  // Safely extract ONLY the approved descriptive string. A non-string
+  // (or extra properties smuggled on a boxed String) is ignored — this
+  // action never spreads, never Object.assigns, and never forwards an
+  // arbitrary payload to PostgREST.
+  const category = typeof description === 'string' ? description.trim() : '';
+  if (!category) {
+    return { error: 'Description is required.' };
+  }
+
+  const DESCRIPTIVE_PATCH: { category: string } = { category };
+  const { error } = await supabase
+    .from('financials')
+    .update(DESCRIPTIVE_PATCH)
+    .eq('id', entryId);
+
+  if (error) {
+    console.error('[finance] updateFinancialDescription failed:', error);
+    return { error: 'The server rejected this request.' };
+  }
+
+  revalidatePath('/', 'layout');
+  return { success: true };
+}
+
 export async function createFinancialEntry(
   data: CreateFinancialEntryInput
 ): Promise<{ success: true } | { error: string }> {

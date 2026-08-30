@@ -7,6 +7,7 @@ import {
   fetchFinancialOverview,
   createFinancialEntry,
   updateFinancialStatus,
+  updateFinancialDescription,
   type FinancialOverview,
   type FinancialRow,
 } from '../app/actions/finance.actions';
@@ -16,7 +17,7 @@ import {
 import { TRANSACTION_TYPE, isEntryOverdue } from '../lib/finance.constants';
 import { exportFinancialsToCsv } from '../lib/export';
 import { fetchProjects, type ProjectRow } from '../app/actions/project.actions';
-import { Plus, X, BarChart3, PieChart, Loader2, AlertTriangle, Download, Search } from 'lucide-react';
+import { Plus, X, BarChart3, PieChart, Loader2, AlertTriangle, Download, Search, Pencil, Check } from 'lucide-react';
 
 interface FinancialLedgerProps {
   dark: boolean;
@@ -56,6 +57,131 @@ function StatusPill({ status }: { status: DisplayStatus }) {
     <span className={`inline-flex items-center rounded-full border px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide ${STATUS_STYLES[status]}`}>
       {status}
     </span>
+  );
+}
+
+/**
+ * UAT-020 — the sole correction affordance on a ledger row. Edits `category`
+ * (invoice Description / expense Item) and nothing else. Amount, dates,
+ * counterparty and status stay read-only on this cell.
+ */
+function CorrectableDescription({
+  row,
+  subtitle,
+  authorized,
+  text,
+  sub,
+  input,
+  onSaved,
+}: {
+  row: FinancialRow;
+  subtitle: string;
+  authorized: boolean;
+  text: string;
+  sub: string;
+  input: string;
+  onSaved: () => Promise<void>;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(row.category ?? '');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const start = () => {
+    setDraft(row.category ?? '');
+    setError(null);
+    setEditing(true);
+  };
+
+  const cancel = () => {
+    setEditing(false);
+    setError(null);
+    setDraft(row.category ?? '');
+  };
+
+  const save = async (e: FormEvent) => {
+    e.preventDefault();
+    const next = draft.trim();
+    if (!next) {
+      setError('Description is required.');
+      return;
+    }
+    if (next === (row.category ?? '').trim()) {
+      setEditing(false);
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const result = await updateFinancialDescription(row.id, next);
+      if ('error' in result) {
+        setError(result.error);
+      } else {
+        setEditing(false);
+        await onSaved();
+      }
+    } catch (err: unknown) {
+      console.error('[FinancialLedger] updateFinancialDescription threw:', err instanceof Error ? err.message : String(err));
+      setError('The description could not be updated.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="min-w-0">
+      {editing ? (
+        <form onSubmit={save} className="space-y-1">
+          <div className="flex items-center gap-1">
+            <input
+              value={draft}
+              onChange={e => { setError(null); setDraft(e.target.value); }}
+              onKeyDown={e => { if (e.key === 'Escape') cancel(); }}
+              disabled={busy}
+              autoFocus
+              aria-label="Correct description"
+              className={`min-w-0 flex-1 rounded-lg border px-2 py-1 text-sm outline-none focus:border-cyan-400/60 ${input}`}
+            />
+            <button
+              type="submit"
+              disabled={busy}
+              aria-label="Save description"
+              title="Save"
+              className="shrink-0 rounded-md p-1 text-emerald-400 transition-opacity hover:opacity-80 disabled:opacity-40"
+            >
+              {busy ? <Loader2 size={13} className="animate-spin" /> : <Check size={13} />}
+            </button>
+            <button
+              type="button"
+              onClick={cancel}
+              disabled={busy}
+              aria-label="Cancel description correction"
+              title="Cancel"
+              className={`shrink-0 rounded-md p-1 transition-colors disabled:opacity-40 ${sub} hover:text-rose-400`}
+            >
+              <X size={13} />
+            </button>
+          </div>
+          {error && <p className="text-[11px] font-medium text-rose-400">{error}</p>}
+        </form>
+      ) : (
+        <div className="flex items-center gap-1.5 min-w-0">
+          <p className={`text-sm font-semibold truncate ${text}`}>{row.category || 'Uncategorised'}</p>
+          {authorized && (
+            <button
+              type="button"
+              onClick={start}
+              aria-label="Correct description"
+              title="Correct description"
+              className={`shrink-0 rounded-md p-0.5 transition-colors ${sub} hover:text-cyan-400`}
+            >
+              <Pencil size={12} />
+            </button>
+          )}
+        </div>
+      )}
+      <p className={`text-xs truncate ${sub}`}>{subtitle}</p>
+    </div>
   );
 }
 
@@ -697,10 +823,15 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
                   </div>
                   {invoices.map(inv => (
                     <div key={inv.id} className={`grid grid-cols-[2fr_1fr_1fr] gap-3 items-center py-3 border-b last:border-0 ${rowBorder}`}>
-                      <div className="min-w-0">
-                        <p className={`text-sm font-semibold truncate ${text}`}>{inv.category || 'Uncategorised'}</p>
-                        <p className={`text-xs truncate ${sub}`}>{inv.entity_name} · Due {formatDate(inv.due_date)}</p>
-                      </div>
+                      <CorrectableDescription
+                        row={inv}
+                        subtitle={`${inv.entity_name} · Due ${formatDate(inv.due_date)}`}
+                        authorized={isFinanceAuthorized}
+                        text={text}
+                        sub={sub}
+                        input={input}
+                        onSaved={loadOverview}
+                      />
                       <span className={`text-sm font-bold text-right truncate tabular-nums ${text}`} title={ghs(Number(inv.amount))}>{ghs(Number(inv.amount))}</span>
                       <div className="flex justify-end">
                         {/* Tier 1 only. Non-executives keep the read-only pill —
@@ -746,10 +877,15 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
                   </div>
                   {expenses.map(exp => (
                     <div key={exp.id} className={`grid grid-cols-[2fr_1fr_1fr] gap-3 items-center py-3 border-b last:border-0 ${rowBorder}`}>
-                      <div className="min-w-0">
-                        <p className={`text-sm font-semibold truncate ${text}`}>{exp.category || 'Uncategorised'}</p>
-                        <p className={`text-xs truncate ${sub}`}>{exp.entity_name} · {formatDate(exp.due_date)}</p>
-                      </div>
+                      <CorrectableDescription
+                        row={exp}
+                        subtitle={`${exp.entity_name} · ${formatDate(exp.due_date)}`}
+                        authorized={isFinanceAuthorized}
+                        text={text}
+                        sub={sub}
+                        input={input}
+                        onSaved={loadOverview}
+                      />
                       <span className={`text-sm font-bold text-right truncate tabular-nums ${text}`} title={ghs(Number(exp.amount))}>{ghs(Number(exp.amount))}</span>
                       <div className="flex justify-end">
                         {/* Tier 1 only. Non-executives keep the read-only pill —
