@@ -101,6 +101,25 @@ export default function Sidebar({
 
   useEffect(() => { loadLive(); }, [loadLive]);
 
+  // Viewing a DM thread clears matching tray rows on this paint (the
+  // conversation owner dispatches dp:thread-read after optimistic unread:0).
+  // Realtime UPDATE on the notifications channel confirms other tabs.
+  useEffect(() => {
+    const handler = (event: Event) => {
+      const threadId = (event as CustomEvent<{ threadId?: string }>).detail?.threadId;
+      if (!threadId) return;
+      const stamp = new Date().toISOString();
+      setLive(prev => prev.map(n => {
+        if (n.read_at || n.kind !== 'dm_message' || !n.url) return n;
+        const chatId = new URLSearchParams(n.url.split('?')[1] ?? '').get('chatId');
+        if (chatId !== threadId) return n;
+        return { ...n, read_at: stamp };
+      }));
+    };
+    window.addEventListener('dp:thread-read', handler);
+    return () => window.removeEventListener('dp:thread-read', handler);
+  }, []);
+
   // ── REALTIME SUBSCRIPTION ───────────────────────────────────────────────
   useEffect(() => {
     // No user id, no subscription. Subscribing with an undefined filter would
@@ -132,6 +151,19 @@ export default function Sidebar({
             if (prev.some(n => n.id === row.id)) return prev;
             return [row, ...prev];
           });
+        }
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: 'UPDATE',
+          schema: 'public',
+          table: 'notifications',
+          filter: `user_id=eq.${currentUser.id}`,
+        },
+        payload => {
+          const row = payload.new as NotificationRow;
+          setLive(prev => prev.map(n => (n.id === row.id ? row : n)));
         }
       )
       .subscribe();

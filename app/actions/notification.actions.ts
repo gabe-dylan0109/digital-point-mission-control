@@ -184,6 +184,7 @@ export async function markNotificationRead(id: string): Promise<{ success: true 
     .from('notifications')
     .update({ read_at: new Date().toISOString() })
     .eq('id', id)
+    .eq('user_id', user.id)
     // Idempotent: re-marking an already-read row would otherwise overwrite the
     // original timestamp with a later one, losing when it was actually read.
     .is('read_at', null);
@@ -209,6 +210,7 @@ export async function markAllNotificationsRead(): Promise<{ success: true } | { 
   const { error } = await supabase
     .from('notifications')
     .update({ read_at: new Date().toISOString() })
+    .eq('user_id', user.id)
     .is('read_at', null);
 
   if (error) {

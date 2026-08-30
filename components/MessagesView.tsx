@@ -203,6 +203,30 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
   const [searchQuery, setSearchQuery]         = useState('');
   const bottomRef = useRef<HTMLDivElement>(null);
 
+  const markRead = useCallback(async (threadId: string) => {
+    if (!threadId) return;
+    const now = new Date().toISOString();
+    // Optimistic: badge and self-receipt update on this paint, before the
+    // write round-trip. Failure re-syncs from fetchThreads rather than
+    // leaving a cleared indicator that the database never accepted.
+    setDmThreads(prev => prev.map(t => {
+      if (t.threadId !== threadId) return t;
+      return {
+        ...t,
+        unread: 0,
+        participants: t.participants.map(p =>
+          p.userId === user.id ? { ...p, lastReadAt: now } : p
+        ),
+      };
+    }));
+    window.dispatchEvent(new CustomEvent('dp:thread-read', { detail: { threadId } }));
+    const result = await markThreadRead(threadId);
+    if (result && 'error' in result) {
+      console.error('[MessagesView] markThreadRead failed:', result.error);
+      await loadThreads();
+    }
+  }, [user.id, loadThreads]);
+
   // Sprint 10 state
   const [showIdentityPopover, setShowIdentityPopover] = useState(false);
   const [showThreadDrawer, setShowThreadDrawer]       = useState(false);
@@ -243,13 +267,14 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
       if (detail?.threadId) {
         setIsComposing(false);
         setActiveThreadId(detail.threadId);
+        void markRead(detail.threadId);
       }
     };
     window.addEventListener('dp:open-thread', handler);
     // Cleanup is required for the same reason as the Realtime channel: without
     // it every remount stacks another listener and one click opens N threads.
     return () => window.removeEventListener('dp:open-thread', handler);
-  }, []);
+  }, [markRead]);
 
   // Scroll to bottom when active thread messages change
   useEffect(() => {
@@ -260,12 +285,14 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
   // not only on click. Without this, a message arriving over the WebSocket
   // while the recipient is already looking at the conversation would stay
   // "unread" forever, and the sender's receipt would never appear.
+  //
+  // Depends on message COUNT, not the threads array: markRead writes local
+  // lastReadAt, which would retrigger an array-identity effect forever.
+  const activeMessageCount = dmThreads.find(t => t.threadId === activeThreadId)?.messages.length ?? 0;
   useEffect(() => {
-    if (!activeThreadId) return;
-    const thread = dmThreads.find(t => t.threadId === activeThreadId);
-    if (!thread || thread.messages.length === 0) return;
-    markThreadRead(activeThreadId).catch(() => { /* receipts are best-effort */ });
-  }, [activeThreadId, dmThreads]);
+    if (!activeThreadId || activeMessageCount === 0) return;
+    void markRead(activeThreadId);
+  }, [activeThreadId, activeMessageCount, markRead]);
 
   // ── Derived state ────────────────────────────────────────────────────────
 
@@ -377,9 +404,9 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
             return {
               ...t,
               messages: [...t.messages, incoming],
-              // The open thread is being read right now, and an echo of the
-              // viewer's own message is never unread.
-              unread: incoming.authorId === user.id ? t.unread : t.unread,
+              // This channel is filtered to the OPEN thread. Incoming mail
+              // is being read on this paint — never increment unread here.
+              unread: 0,
             };
           }));
         }
@@ -406,13 +433,6 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
     await loadThreads();
     setActiveThreadId(result.threadId);
     setIsComposing(false);
-  };
-
-  const markRead = async (threadId: string) => {
-    // Clear locally first so the badge responds instantly, then persist the
-    // read marker to dm_participants.last_read_at.
-    setDmThreads(prev => prev.map(t => t.threadId === threadId ? { ...t, unread: 0 } : t));
-    await markThreadRead(threadId);
   };
 
   const handleSend = async (e: React.FormEvent) => {

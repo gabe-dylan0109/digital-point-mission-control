@@ -578,9 +578,18 @@ export async function markThreadRead(
     throw new Error('Unauthorized');
   }
 
+  if (!threadId) {
+    return { error: 'No conversation selected.' };
+  }
+
+  const readAt = new Date().toISOString();
+
+  // Scoped to the caller's participant row. RLS dm_participants_update_own
+  // also requires user_id = auth.uid(); the filter is belt-and-braces so a
+  // missing policy cannot stamp every participant's last_read_at.
   const { error } = await supabase
     .from('dm_participants')
-    .update({ last_read_at: new Date().toISOString() })
+    .update({ last_read_at: readAt })
     .eq('thread_id', threadId)
     .eq('user_id', user.id);
 
@@ -588,5 +597,21 @@ export async function markThreadRead(
     console.error('[dm] markThreadRead failed:', error);
     return { error: 'The read marker could not be updated.' };
   }
+
+  // Viewing the thread must also clear THIS user's unread dm_message
+  // tray rows for that chat. notifications_update_own + user_id filter
+  // keep the write off every other operator's rows.
+  const { error: notifyError } = await supabase
+    .from('notifications')
+    .update({ read_at: readAt })
+    .eq('user_id', user.id)
+    .eq('kind', 'dm_message')
+    .is('read_at', null)
+    .like('url', `%chatId=${threadId}%`);
+
+  if (notifyError) {
+    console.error('[dm] markThreadRead notification clear failed:', notifyError);
+  }
+
   return { success: true };
 }
