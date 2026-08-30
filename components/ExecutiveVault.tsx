@@ -663,8 +663,7 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
       setComplianceError(result.error);
     }
     // Always re-sync: on failure to discard a value the database rejected,
-    // on success to pick up the server's canonical parse of `amount` (the
-    // user may have typed '6,120' — the stored value is 6120).
+    // on success to pick up the server's canonical two-decimal amount.
     await loadComplianceRecords();
   };
 
@@ -677,10 +676,9 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
     setComplianceBusy(false);
   };
 
-  // `amount` is a number in state but the cell is a free-text input, so a
-  // partially-typed value ('6,1') has no valid numeric representation while
-  // the user is mid-keystroke. Drafts hold the raw string per row until
-  // blur, at which point the Server Action parses it.
+  // `amount` is a canonical decimal string in state ('1250.50') but the cell
+  // is a free-text input, so a partially-typed value ('6,1') is held in a
+  // per-row draft until blur, at which point the Server Action parses it.
   const [amountDrafts, setAmountDrafts] = useState<Record<string, string>>({});
 
   // ── CRM handlers — all network-backed ────────────────────────────────
@@ -1035,7 +1033,7 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
             <span>Obligation</span>
             <span>Authority</span>
             <span>Due</span>
-            <span>Amount</span>
+            <span>Amount (GH₵)</span>
             <span>Status</span>
           </div>
           {complianceRecords.length === 0 && (
@@ -1081,25 +1079,30 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
                 className={`dp-date w-full rounded-xl border px-3.5 py-2 text-sm outline-none ${t.input}`}
               />
 
-              {/* Amount is numeric in state but free-text in the cell, so the
-                  draft holds the raw string while typing and the Server
-                  Action parses it on blur. */}
+              {/* Amount is a canonical two-decimal string in state. The
+                  draft holds the raw keystrokes while typing; blur sends
+                  that string to the Server Action, which persists it as
+                  text into numeric(12,2) — never as a JS float.
+                  type="text" + inputMode="decimal" (not type="number"):
+                  native step="0.01" validation is itself binary-float and
+                  rejects legal values such as 0.07 / 1.29. Scale is
+                  enforced in parseAmount. */}
               <input
-                // type="number" is what actually blocks alphabetical entry —
-                // the browser refuses non-numeric keystrokes rather than the
-                // component filtering them after the fact.
-                //
-                // step="0.01" matches numeric(12,2) exactly: without it the
-                // implicit step of 1 makes the spinners jump in whole cedis
-                // and marks '1250.50' as invalid on a native validity check.
-                // min="0" — a statutory obligation cannot be negative.
-                type="number"
+                type="text"
+                inputMode="decimal"
                 step="0.01"
                 min="0"
-                // Surfaces the decimal keypad on mobile. `decimal` not
-                // `numeric`: the latter offers no decimal separator.
-                inputMode="decimal"
-                value={amountDrafts[record.id] ?? String(record.amount)}
+                autoComplete="off"
+                aria-label="Amount in Ghanaian cedis"
+                title={ghs(Number(record.amount))}
+                value={amountDrafts[record.id] ?? ghs(Number(record.amount))}
+                onFocus={() => {
+                  setAmountDrafts(prev => (
+                    prev[record.id] !== undefined
+                      ? prev
+                      : { ...prev, [record.id]: record.amount }
+                  ));
+                }}
                 onChange={e => setAmountDrafts(prev => ({ ...prev, [record.id]: e.target.value }))}
                 onBlur={async e => {
                   const raw = e.target.value;
@@ -1110,8 +1113,8 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
                   });
                   await persistCompliance(record.id, { amount: raw });
                 }}
-                className={`w-full rounded-xl border px-3.5 py-2 text-sm outline-none ${t.input}`}
-                placeholder="Amount"
+                className={`w-full rounded-xl border px-3.5 py-2 text-sm font-mono tabular-nums outline-none ${t.input}`}
+                placeholder="0.00"
               />
               <div className="flex items-center gap-2">
                 <select

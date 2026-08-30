@@ -40,43 +40,75 @@ export interface ComplianceRecordRow {
   updated_at: string;
 }
 
+type ParseAmountResult =
+  | { ok: true; canonical: string }
+  | { ok: false; error: string };
+
 /**
- * Parses the UI's free-text amount into a real number for a NUMERIC column.
+ * Parses the UI's amount into a canonical numeric(12,2) DECIMAL STRING.
  *
- * This is the single most drop-prone hop in this feature. The input is a
- * plain text field whose historical values carried a currency symbol and
- * thousands separators ('₵6,120'), and `Number('₵6,120')` is NaN — which
- * PostgREST would reject outright, failing the whole update. Everything
- * that is not a digit, minus sign or decimal point is stripped first.
+ * Must never run through a JS Number: binary float is what dropped `.10` /
+ * `.00` and is what the financial-integrity doctrine forbids. Historical
+ * values carried a currency symbol and thousands separators ('₵6,120' /
+ * 'GH₵1,250.50'); those are stripped, but the fractional digits are kept
+ * as text and padded to exactly two places.
  *
- * Returns null (rather than 0) when the result is not a finite number, so
- * the caller can distinguish "unparseable, reject it" from "legitimately
- * zero" instead of silently persisting a wrong figure on a financial record.
+ * More than two decimal places is REJECTED, not rounded — rounding would
+ * hide a precision problem. Negatives are rejected: a statutory obligation
+ * cannot be a credit.
  */
-function parseAmount(raw: string | number): number | null {
-  if (typeof raw === 'number') return Number.isFinite(raw) ? raw : null;
-  const cleaned = raw.replace(/[^0-9.-]/g, '');
-  if (!cleaned) return null;
-  const parsed = Number(cleaned);
-  return Number.isFinite(parsed) ? parsed : null;
+function parseAmount(raw: string | number): ParseAmountResult {
+  const text = typeof raw === 'string'
+    ? raw
+    : (typeof raw === 'number' && Number.isFinite(raw) ? String(raw) : '');
+  const stripped = text
+    .trim()
+    .replace(/,/g, '')
+    .replace(/GH₵/gi, '')
+    .replace(/₵/g, '')
+    .replace(/[^0-9.-]/g, '');
+  if (!stripped || stripped === '.' || stripped === '-') {
+    return { ok: false, error: 'Amount must be a valid number.' };
+  }
+  if (stripped.includes('-')) {
+    return { ok: false, error: 'Amount cannot be negative.' };
+  }
+  if ((stripped.match(/\./g) ?? []).length > 1) {
+    return { ok: false, error: 'Amount must be a valid number.' };
+  }
+  const [wholeRaw, fracRaw] = stripped.split('.');
+  if (fracRaw !== undefined && fracRaw.length > 2) {
+    return { ok: false, error: 'Amount must have at most two decimal places.' };
+  }
+  if (!/^\d*$/.test(wholeRaw) || (fracRaw !== undefined && !/^\d{0,2}$/.test(fracRaw))) {
+    return { ok: false, error: 'Amount must be a valid number.' };
+  }
+  const whole = (wholeRaw.replace(/^0+(?=\d)/, '') || '0');
+  // numeric(12,2) → 10 digits left of the decimal.
+  if (whole.length > 10) {
+    return { ok: false, error: 'Amount is too large.' };
+  }
+  const frac = (fracRaw ?? '').padEnd(2, '0');
+  return { ok: true, canonical: `${whole}.${frac}` };
 }
 
 /**
  * Read-path mapper. Every field comes from the row — no static fallbacks are
  * injected over live data.
  *
- * `amount` is coerced with Number() because PostgREST serialises NUMERIC as
- * a STRING in JSON (to preserve arbitrary precision). Without this the UI
- * would receive '6120.00' where it expects a number, and arithmetic on it
- * would silently concatenate rather than add.
+ * PostgREST serialises NUMERIC as a STRING. That string is the source of
+ * truth: it is canonicalised to two decimal places as text. Coercing with
+ * `Number(row.amount) || 0` was the UAT-023 defect — it turned '0.10' into
+ * 0.1 and '0.00' into 0, then `String(amount)` displayed those lost digits.
  */
 function mapRowToComplianceRecord(row: ComplianceRecordRow): ComplianceRecord {
+  const parsed = parseAmount(row.amount);
   return {
     id: row.id,
     obligation: row.obligation ?? '',
     authority: row.authority ?? '',
     due: row.due ?? '',
-    amount: Number(row.amount) || 0,
+    amount: parsed.ok ? parsed.canonical : '0.00',
     status: row.status,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -164,10 +196,12 @@ export async function updateComplianceRecord(
 
   if ('amount' in patch && patch.amount !== undefined) {
     const parsed = parseAmount(patch.amount);
-    if (parsed === null) {
-      return { error: 'Amount must be a valid number.' };
+    if (!parsed.ok) {
+      return { error: parsed.error };
     }
-    payload.amount = parsed;
+    // Persist the canonical decimal STRING. PostgREST accepts it for
+    // numeric(12,2); a JS number would reintroduce binary float.
+    payload.amount = parsed.canonical;
   }
 
   // PostgREST rejects an UPDATE with an empty body; return early rather than

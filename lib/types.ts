@@ -381,8 +381,8 @@ export type ComplianceStatus = 'UPCOMING' | 'DUE SOON' | 'COMPLIANT' | 'OVERDUE'
  * 20260806222134_add_compliance_records.sql). Moved here from lib/data.ts,
  * where it sat beside the mock seed array it described.
  *
- * `amount` is a NUMBER, not the string it used to be. The old shape stored
- * display text like '₵6,120' — unsummable, unsortable, and uncomparable.
+ * `amount` is a canonical numeric(12,2) DECIMAL STRING ('1250.50'), never a
+ * JS number (binary float corrupts scale) and never display text ('₵6,120').
  * Parsing happens once in the Server Action; formatting is applied on the
  * way out via ghs().
  */
@@ -391,7 +391,8 @@ export interface ComplianceRecord {
   obligation: string;
   authority: string;
   due: string;
-  amount: number;
+  /** Canonical two-decimal string matching numeric(12,2), e.g. '1250.50'. */
+  amount: string;
   status: ComplianceStatus;
   createdAt: string;
   updatedAt: string;
