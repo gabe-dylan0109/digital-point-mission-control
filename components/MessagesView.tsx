@@ -4,7 +4,6 @@ import { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback } fr
 import type { User, DMThread, DMMessage, DMProfile, Task } from '../lib/types';
 import { isExecutive, selectVisibleTasks } from '../lib/data';
 import { createBrowserClient } from '@supabase/ssr';
-import type { RealtimeChannel } from '@supabase/supabase-js';
 import {
   fetchThreads, sendDM, markThreadRead, fetchMessageableProfiles, createGroupThread,
   openOrCreateThread as openOrCreateThreadAction, fetchOlderMessages,
@@ -47,9 +46,17 @@ function isOptimisticId(id: string): boolean {
 const TYPING_DEBOUNCE_MS = 400;
 const TYPING_IDLE_MS = 2000;
 
-interface ThreadPresence {
-  userId: string;
-  typing: boolean;
+function TypingBubble({ dark }: { dark: boolean }) {
+  return (
+    <span
+      className={`dp-typing-bubble ${dark ? 'dp-typing-bubble--dark' : ''}`}
+      aria-label="Typing"
+    >
+      <span className="dp-typing-dot" />
+      <span className="dp-typing-dot" />
+      <span className="dp-typing-dot" />
+    </span>
+  );
 }
 
 function fmtTime(iso: string): string {
@@ -287,12 +294,10 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
   const [historyTick, setHistoryTick] = useState(0);
   const activeThreadIdRef = useRef<string | null>(null);
   activeThreadIdRef.current = activeThreadId;
-  const threadChannelRef = useRef<RealtimeChannel | null>(null);
   const typingBroadcastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const typingIdleTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const typingSentRef = useRef(false);
-  const { onlineUserIds } = usePresence();
-  const [typingUserIds, setTypingUserIds] = useState<Set<string>>(new Set());
+  const { onlineUserIds, typingByUser, setTyping } = usePresence();
 
   const markRead = useCallback(async (threadId: string) => {
     if (!threadId) return;
@@ -432,7 +437,10 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
   );
 
   const typingLabel = useMemo(() => {
-    const ids = Array.from(typingUserIds);
+    if (!activeThreadId) return null;
+    const ids = Array.from(typingByUser.entries())
+      .filter(([, threadId]) => threadId === activeThreadId)
+      .map(([id]) => id);
     if (ids.length === 0) return null;
     const names = ids
       .map(id => profileById.get(id)?.name)
@@ -441,7 +449,7 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
     if (names.length === 1) return `${names[0]} is typing…`;
     if (names.length === 2) return `${names[0]} and ${names[1]} are typing…`;
     return 'Several people are typing…';
-  }, [typingUserIds, profileById]);
+  }, [typingByUser, activeThreadId, profileById]);
 
   const otherIsOnline = !!(otherUser && onlineUserIds.has(otherUser.id));
 
@@ -592,7 +600,7 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
     };
   }, [supabase, user.id]);
 
-  // Thread-local typing only. Online/offline is owned by PresenceProvider.
+  // Typing rides on global-presence via PresenceProvider.setTyping.
   const stopTyping = useCallback(() => {
     if (typingBroadcastTimer.current) {
       clearTimeout(typingBroadcastTimer.current);
@@ -603,47 +611,40 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
       typingIdleTimer.current = null;
     }
     typingSentRef.current = false;
-    void threadChannelRef.current?.track({ userId: user.id, typing: false });
-  }, [user.id]);
+    setTyping(null);
+  }, [setTyping]);
 
   const onComposerChange = (value: string) => {
     setInputText(value);
-    const channel = threadChannelRef.current;
-    if (!channel) return;
+    if (!activeThreadId) return;
+    if (!value.trim()) {
+      stopTyping();
+      return;
+    }
     if (typingIdleTimer.current) clearTimeout(typingIdleTimer.current);
     if (!typingSentRef.current) {
       if (typingBroadcastTimer.current) clearTimeout(typingBroadcastTimer.current);
       typingBroadcastTimer.current = setTimeout(() => {
         typingSentRef.current = true;
-        void channel.track({ userId: user.id, typing: true });
+        setTyping(activeThreadId);
       }, TYPING_DEBOUNCE_MS);
     }
     typingIdleTimer.current = setTimeout(() => {
       typingSentRef.current = false;
-      void channel.track({ userId: user.id, typing: false });
+      setTyping(null);
     }, TYPING_IDLE_MS);
   };
 
   useEffect(() => {
+    return () => stopTyping();
+  }, [activeThreadId, stopTyping]);
+
+  useEffect(() => {
     if (!activeThreadId || !user.id) return;
 
-    const channel = supabase.channel(`dm-thread-${activeThreadId}`, {
-      config: { presence: { key: user.id } },
-    });
-    threadChannelRef.current = channel;
-
-    const applyTyping = () => {
-      const state = channel.presenceState<ThreadPresence>();
-      const others = Object.values(state)
-        .flat()
-        .filter(m => m.userId && m.userId !== user.id);
-      setTypingUserIds(new Set(others.filter(m => m.typing).map(m => m.userId)));
-    };
+    const channel = supabase.channel(`dm-thread-${activeThreadId}`);
 
     channel
-      .on('presence', { event: 'sync' }, applyTyping)
-      .on('presence', { event: 'join' }, applyTyping)
-      .on('presence', { event: 'leave' }, applyTyping)
       .on(
         'postgres_changes',
         {
@@ -670,20 +671,10 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
           }));
         }
       )
-      .subscribe(status => {
-        if (status === 'SUBSCRIBED') {
-          void channel.track({ userId: user.id, typing: false });
-        }
-      });
+      .subscribe();
 
     return () => {
-      if (typingBroadcastTimer.current) clearTimeout(typingBroadcastTimer.current);
-      if (typingIdleTimer.current) clearTimeout(typingIdleTimer.current);
-      typingSentRef.current = false;
-      threadChannelRef.current = null;
-      void channel.untrack();
       supabase.removeChannel(channel);
-      setTypingUserIds(new Set());
     };
   }, [supabase, activeThreadId, user.id]);
 
@@ -1013,6 +1004,7 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
                   const lastMsg   = thread.messages[thread.messages.length - 1] as DMMessage | undefined;
                   const snippet   = lastMsg ? lastMsg.body : 'New Conversation';
                   const lastTime  = lastMsg ? fmtTime(lastMsg.createdAt) : '';
+                  const isPeerTyping = Array.from(typingByUser.values()).includes(thread.threadId);
 
                   return (
                     <div
@@ -1050,9 +1042,13 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
                           </p>
                         </div>
                         <div className="flex justify-between items-center gap-2">
-                          <p className={`text-sm truncate ${thread.unread > 0 ? t.textStrong : 'text-zinc-500'}`}>
-                            {snippet}
-                          </p>
+                          {isPeerTyping ? (
+                            <TypingBubble dark={dark} />
+                          ) : (
+                            <p className={`text-sm truncate ${thread.unread > 0 ? t.textStrong : 'text-zinc-500'}`}>
+                              {snippet}
+                            </p>
+                          )}
                           {thread.unread > 0 && (
                             <div className="w-2 h-2 rounded-full bg-blue-500 shrink-0" />
                           )}

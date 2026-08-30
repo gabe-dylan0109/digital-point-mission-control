@@ -2,21 +2,29 @@
 
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
 import { createBrowserClient } from '@supabase/ssr';
+import type { RealtimeChannel } from '@supabase/supabase-js';
 
 interface GlobalPresence {
   user_id?: string;
   userId?: string;
+  typingInThreadId?: string | null;
 }
 
 interface PresenceContextValue {
   onlineUserIds: Set<string>;
+  /** Other users currently typing, keyed by user id → thread id. */
+  typingByUser: Map<string, string>;
+  /** Broadcast this client's typing thread. Pass null to clear. Always additive to online track. */
+  setTyping: (threadId: string | null) => void;
 }
 
 const PresenceContext = createContext<PresenceContextValue | null>(null);
@@ -29,20 +37,24 @@ export function usePresence(): PresenceContextValue {
   return ctx;
 }
 
+function presenceUserId(meta: GlobalPresence): string | undefined {
+  return meta.user_id ?? meta.userId;
+}
+
 /**
  * Singleton owner of the `global-presence` Realtime channel.
  *
- * Sidebar and MessagesView previously each called supabase.channel('global-presence')
- * on the shared browser client. The second caller received the already-subscribed
- * topic and then attached `.on('presence')`, which throws:
- *   cannot add 'presence' callbacks ... after 'subscribe()'
- *
- * All `.on(...)` handlers are bound before `.subscribe()`. Track runs only after
- * SUBSCRIBED. Login / unauthenticated routes skip the channel entirely.
+ * Online status and per-thread typing share one track payload so a typing
+ * update cannot drop the user from the online set. All `.on(...)` handlers
+ * are bound before `.subscribe()`.
  */
 export default function PresenceProvider({ children }: { children: ReactNode }) {
   const [onlineUserIds, setOnlineUserIds] = useState<Set<string>>(new Set());
+  const [typingByUser, setTypingByUser] = useState<Map<string, string>>(new Map());
   const [userId, setUserId] = useState<string | null>(null);
+  const channelRef = useRef<RealtimeChannel | null>(null);
+  const userIdRef = useRef<string | null>(null);
+  userIdRef.current = userId;
 
   const supabase = useMemo(
     () => createBrowserClient(
@@ -51,6 +63,16 @@ export default function PresenceProvider({ children }: { children: ReactNode }) 
     ),
     []
   );
+
+  const setTyping = useCallback((threadId: string | null) => {
+    const channel = channelRef.current;
+    const id = userIdRef.current;
+    if (!channel || !id) return;
+    void channel.track({
+      user_id: id,
+      typingInThreadId: threadId,
+    });
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -68,7 +90,9 @@ export default function PresenceProvider({ children }: { children: ReactNode }) 
 
   useEffect(() => {
     if (!userId) {
+      channelRef.current = null;
       setOnlineUserIds(new Set());
+      setTypingByUser(new Map());
       return;
     }
 
@@ -81,34 +105,47 @@ export default function PresenceProvider({ children }: { children: ReactNode }) 
     const channel = supabase.channel('global-presence', {
       config: { presence: { key: userId } },
     });
+    channelRef.current = channel;
 
-    const applyOnline = () => {
+    const applyPresence = () => {
       const state = channel.presenceState<GlobalPresence>();
-      const ids = Object.values(state)
-        .flat()
-        .map(m => m.user_id ?? m.userId)
-        .filter((id): id is string => Boolean(id) && id !== userId);
-      setOnlineUserIds(new Set(ids));
+      const online = new Set<string>();
+      const typing = new Map<string, string>();
+      for (const metas of Object.values(state)) {
+        for (const meta of metas) {
+          const id = presenceUserId(meta);
+          if (!id || id === userId) continue;
+          online.add(id);
+          if (meta.typingInThreadId) typing.set(id, meta.typingInThreadId);
+        }
+      }
+      setOnlineUserIds(online);
+      setTypingByUser(typing);
     };
 
     channel
-      .on('presence', { event: 'sync' }, applyOnline)
-      .on('presence', { event: 'join' }, applyOnline)
-      .on('presence', { event: 'leave' }, applyOnline)
+      .on('presence', { event: 'sync' }, applyPresence)
+      .on('presence', { event: 'join' }, applyPresence)
+      .on('presence', { event: 'leave' }, applyPresence)
       .subscribe(status => {
         if (status === 'SUBSCRIBED') {
-          void channel.track({ user_id: userId });
+          void channel.track({ user_id: userId, typingInThreadId: null });
         }
       });
 
     return () => {
+      channelRef.current = null;
       void channel.untrack();
       supabase.removeChannel(channel);
       setOnlineUserIds(new Set());
+      setTypingByUser(new Map());
     };
   }, [supabase, userId]);
 
-  const value = useMemo(() => ({ onlineUserIds }), [onlineUserIds]);
+  const value = useMemo(
+    () => ({ onlineUserIds, typingByUser, setTyping }),
+    [onlineUserIds, typingByUser, setTyping]
+  );
 
   return (
     <PresenceContext.Provider value={value}>

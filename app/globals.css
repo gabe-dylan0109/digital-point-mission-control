@@ -175,3 +175,61 @@ input:-webkit-autofill:active {
   box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.45);
   border-color: rgb(99, 102, 241);
 }
+
+/* Humanist typing bubble — inbox snippet replacement while a peer is composing.
+   Warm paper/amber, tactile inset highlight + drop shadow, organic bounce. */
+@keyframes dp-typing-bounce {
+  0%, 60%, 100% {
+    transform: translateY(0);
+    opacity: 0.4;
+  }
+  30% {
+    transform: translateY(-3.5px);
+    opacity: 1;
+  }
+}
+
+.dp-typing-bubble {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 10px 6px;
+  border-radius: 13px 13px 13px 4px;
+  background: linear-gradient(180deg, #fff8ee 0%, #f4d4a8 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.75),
+    0 1px 2px rgba(146, 90, 32, 0.16),
+    0 4px 10px rgba(146, 90, 32, 0.12);
+}
+
+.dp-typing-bubble--dark {
+  background: linear-gradient(180deg, #3d2e20 0%, #2a1f16 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 214, 170, 0.14),
+    0 1px 2px rgba(0, 0, 0, 0.35),
+    0 6px 14px rgba(0, 0, 0, 0.28);
+}
+
+.dp-typing-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #c47a3a;
+  box-shadow: 0 1px 1px rgba(146, 90, 32, 0.25);
+  animation: dp-typing-bounce 1.15s cubic-bezier(0.45, 0.05, 0.22, 1) infinite;
+}
+
+.dp-typing-bubble--dark .dp-typing-dot {
+  background: #e8b87a;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+}
+
+.dp-typing-dot:nth-child(2) { animation-delay: 0.14s; }
+.dp-typing-dot:nth-child(3) { animation-delay: 0.28s; }
+
+@media (prefers-reduced-motion: reduce) {
+  .dp-typing-dot {
+    animation: none;
+    opacity: 0.85;
+  }
+}
