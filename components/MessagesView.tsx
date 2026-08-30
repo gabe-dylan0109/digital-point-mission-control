@@ -33,6 +33,10 @@ const DEPT_COLORS: Record<string, string> = {
 // the absence of a claim. STATUS_DOT went with it — its only purpose was
 // colouring these dots, so it was orphaned by the removal.
 
+function isOptimisticId(id: string): boolean {
+  return id.startsWith('temp-');
+}
+
 function fmtTime(iso: string): string {
   try {
     return new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -287,10 +291,14 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
     return () => window.removeEventListener('dp:open-thread', handler);
   }, [markRead]);
 
-  // Scroll to bottom when active thread messages change
+  // Scroll to bottom when the open thread's messages change (send, receive,
+  // or thread switch). Keyed on count + last id so a last_read_at patch
+  // does not yank the viewport.
+  const activeMessageCount = dmThreads.find(t => t.threadId === activeThreadId)?.messages.length ?? 0;
+  const activeLastMessageId = dmThreads.find(t => t.threadId === activeThreadId)?.messages.at(-1)?.id;
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [activeThreadId, dmThreads]);
+  }, [activeThreadId, activeMessageCount, activeLastMessageId]);
 
   // Advance the read marker whenever a message lands in the OPEN thread —
   // not only on click. Without this, a message arriving over the WebSocket
@@ -299,7 +307,6 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
   //
   // Depends on message COUNT, not the threads array: markRead writes local
   // lastReadAt, which would retrigger an array-identity effect forever.
-  const activeMessageCount = dmThreads.find(t => t.threadId === activeThreadId)?.messages.length ?? 0;
   useEffect(() => {
     if (!activeThreadId || activeMessageCount === 0) return;
     void markRead(activeThreadId);
@@ -386,9 +393,14 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
             // sender receives their own INSERT too — appending blind would
             // show doubled messages.
             if (t.messages.some(m => m.id === incoming.id)) return t;
+            // Drop the matching optimistic bubble so the echo replaces it
+            // rather than stacking a second copy.
+            const withoutOptimistic = t.messages.filter(m =>
+              !(isOptimisticId(m.id) && m.authorId === incoming.authorId && m.body === incoming.body)
+            );
             return {
               ...t,
-              messages: [...t.messages, incoming],
+              messages: [...withoutOptimistic, incoming],
               // This channel is filtered to the OPEN thread. Incoming mail
               // is being read on this paint — never increment unread here.
               unread: 0,
@@ -451,17 +463,47 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
     const body = inputText.trim();
     if (!body || !activeThreadId || isSending) return;
 
+    const threadId = activeThreadId;
+    const tempId = `temp-${crypto.randomUUID()}`;
+    const optimistic: DMMessage = {
+      id: tempId,
+      threadId,
+      authorId: user.id,
+      body,
+      createdAt: new Date().toISOString(),
+    };
+
     setIsSending(true);
     setThreadsError(null);
-    // Input cleared optimistically — the sender's own message arrives back
-    // through the same Realtime INSERT event every other participant
-    // receives, so there is no separate local append to reconcile.
     setInputText('');
-    const result = await sendDM(activeThreadId, body);
+    setDmThreads(prev => prev.map(t =>
+      t.threadId === threadId
+        ? { ...t, messages: [...t.messages, optimistic] }
+        : t
+    ));
+
+    const result = await sendDM(threadId, body);
     if ('error' in result) {
       setThreadsError(result.error);
-      // Restore the text so a failed send doesn't silently discard it.
       setInputText(body);
+      setDmThreads(prev => prev.map(t =>
+        t.threadId === threadId
+          ? { ...t, messages: t.messages.filter(m => m.id !== tempId) }
+          : t
+      ));
+    } else if (result.message) {
+      const confirmed = result.message;
+      setDmThreads(prev => prev.map(t => {
+        if (t.threadId !== threadId) return t;
+        // Realtime may already have inserted the authoritative row.
+        if (t.messages.some(m => m.id === confirmed.id)) {
+          return { ...t, messages: t.messages.filter(m => m.id !== tempId) };
+        }
+        return {
+          ...t,
+          messages: t.messages.map(m => (m.id === tempId ? confirmed : m)),
+        };
+      }));
     }
     setIsSending(false);
   };

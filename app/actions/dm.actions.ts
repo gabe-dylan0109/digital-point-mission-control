@@ -183,7 +183,7 @@ export async function fetchMessages(threadId: string): Promise<DMMessage[] | { e
 export async function sendDM(
   threadId: string,
   content: string
-): Promise<{ success: true } | { error: string }> {
+): Promise<{ success: true; message?: DMMessage } | { error: string }> {
   const supabase = getSupabaseServerClient();
 
   const { data: { user } } = await supabase.auth.getUser();
@@ -197,11 +197,18 @@ export async function sendDM(
 
   // sender_id is server-resolved, never taken from the client — and the RLS
   // policy independently re-asserts sender_id = auth.uid().
-  const { error } = await supabase.from('dm_messages').insert({
-    thread_id: threadId,
-    sender_id: user.id,
-    content: body,
-  });
+  // .select() returns the inserted row so the sender can reconcile the
+  // optimistic bubble without waiting on Realtime (which the sender may
+  // not receive for their own INSERT).
+  const { data, error } = await supabase
+    .from('dm_messages')
+    .insert({
+      thread_id: threadId,
+      sender_id: user.id,
+      content: body,
+    })
+    .select('id, thread_id, sender_id, content, created_at')
+    .maybeSingle<DMMessageRow>();
 
   if (error) {
     // RLS refusal here reads `new row violates row-level security policy for
@@ -219,7 +226,18 @@ export async function sendDM(
   await notifyThreadParticipants(supabase, threadId, user.id, body);
 
   revalidatePath('/', 'layout');
-  return { success: true };
+  return {
+    success: true,
+    message: data
+      ? {
+          id: data.id,
+          threadId: data.thread_id,
+          authorId: data.sender_id,
+          body: data.content,
+          createdAt: data.created_at,
+        }
+      : undefined,
+  };
 }
 
 /**
