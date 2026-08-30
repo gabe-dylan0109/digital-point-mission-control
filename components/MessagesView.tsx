@@ -46,6 +46,11 @@ interface ThreadPresence {
   typing: boolean;
 }
 
+interface GlobalPresence {
+  user_id?: string;
+  userId?: string;
+}
+
 function fmtTime(iso: string): string {
   try {
     return new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -513,7 +518,36 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
     };
   }, [supabase, user.id]);
 
-  // Read-receipt UPDATEs + Presence (online / typing) for the open thread.
+  // Global online/offline — independent of which thread (if any) is open.
+  useEffect(() => {
+    if (!user.id) return;
+
+    const channel = supabase.channel('global-presence', {
+      config: { presence: { key: user.id } },
+    });
+
+    const applyOnline = () => {
+      const state = channel.presenceState<GlobalPresence>();
+      const ids = Object.values(state)
+        .flat()
+        .map(m => m.user_id ?? m.userId)
+        .filter((id): id is string => Boolean(id) && id !== user.id);
+      setOnlineUserIds(new Set(ids));
+    };
+
+    channel
+      .on('presence', { event: 'sync' }, applyOnline)
+      .on('presence', { event: 'join' }, applyOnline)
+      .on('presence', { event: 'leave' }, applyOnline)
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+      setOnlineUserIds(new Set());
+    };
+  }, [supabase, user.id]);
+
+  // Thread-local typing only. Online/offline is owned by global-presence.
   const stopTyping = useCallback(() => {
     if (typingBroadcastTimer.current) {
       clearTimeout(typingBroadcastTimer.current);
@@ -553,19 +587,18 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
     });
     threadChannelRef.current = channel;
 
-    const applyPresence = () => {
+    const applyTyping = () => {
       const state = channel.presenceState<ThreadPresence>();
       const others = Object.values(state)
         .flat()
         .filter(m => m.userId && m.userId !== user.id);
-      setOnlineUserIds(new Set(others.map(m => m.userId)));
       setTypingUserIds(new Set(others.filter(m => m.typing).map(m => m.userId)));
     };
 
     channel
-      .on('presence', { event: 'sync' }, applyPresence)
-      .on('presence', { event: 'join' }, applyPresence)
-      .on('presence', { event: 'leave' }, applyPresence)
+      .on('presence', { event: 'sync' }, applyTyping)
+      .on('presence', { event: 'join' }, applyTyping)
+      .on('presence', { event: 'leave' }, applyTyping)
       .on(
         'postgres_changes',
         {
@@ -605,7 +638,6 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
       threadChannelRef.current = null;
       void channel.untrack();
       supabase.removeChannel(channel);
-      setOnlineUserIds(new Set());
       setTypingUserIds(new Set());
     };
   }, [supabase, activeThreadId, user.id]);

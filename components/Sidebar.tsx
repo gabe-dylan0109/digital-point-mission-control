@@ -218,6 +218,26 @@ export default function Sidebar({
     };
   }, [supabase, currentUser.id]);
 
+  // Global online/offline. Tracked here so presence survives leaving Messages.
+  useEffect(() => {
+    if (!currentUser.id) return;
+
+    const channel = supabase.channel('global-presence', {
+      config: { presence: { key: currentUser.id } },
+    });
+
+    channel.subscribe(status => {
+      if (status === 'SUBSCRIBED') {
+        void channel.track({ user_id: currentUser.id });
+      }
+    });
+
+    return () => {
+      void channel.untrack();
+      supabase.removeChannel(channel);
+    };
+  }, [supabase, currentUser.id]);
+
   const liveUnread = useMemo(() => live.filter(n => !n.read_at).length, [live]);
 
   const handleMarkLiveRead = useCallback(async (id: string) => {
