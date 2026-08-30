@@ -379,15 +379,18 @@ export default function Sidebar({
         rail so the main pane never overlaps it (UX-09). */}
     <nav
       aria-label="Primary"
-      className={`hidden md:flex md:flex-col relative z-20 h-full min-h-0 shrink-0 border-r pb-4 pt-4 ${
+      className={`hidden md:flex md:flex-col relative z-20 h-full min-h-0 shrink-0 border-r pb-4 pt-4 transition-[width] duration-200 ease-out motion-reduce:transition-none ${
         collapsed
           ? 'w-16 overflow-visible px-2'
           : 'w-52 lg:w-60 xl:w-[280px] overflow-visible px-3 lg:px-4'
       } ${t.bg}`}
     >
-      <div className={`shrink-0 ${collapsed ? 'mb-3 flex justify-center' : 'mb-4 xl:mb-5 px-2 lg:px-3'}`}>
-        <div className={collapsed ? '' : 'flex items-start justify-between gap-2'}>
-          {!collapsed && <Logo dark={dark} size="h-16 lg:h-20 xl:h-24" />}
+      {/* min-h matches expanded logo + subtitle so the nav stack does not
+          jump up when the rail collapses. Toggle stays in the header:
+          beside the lockup when expanded, stacked under the mark when collapsed. */}
+      <div className="mb-4 xl:mb-5 flex min-h-[5.25rem] shrink-0 flex-col lg:min-h-[6.25rem] xl:min-h-[7.25rem]">
+        <div className={`flex ${collapsed ? 'flex-col items-center gap-1' : 'items-start justify-between gap-2 px-2 lg:px-3'}`}>
+          <Logo dark={dark} size="h-16 lg:h-20 xl:h-24" markOnly={collapsed} />
           <button
             type="button"
             onClick={toggleCollapsed}
@@ -399,11 +402,13 @@ export default function Sidebar({
             <RailTip dark={dark}>{toggleLabel}</RailTip>
           </button>
         </div>
-        {!collapsed && (
-          <p className={`mt-1.5 text-[10px] font-semibold uppercase tracking-widest ${t.sub}`}>
-            Mission Control
-          </p>
-        )}
+        <p
+          className={`px-2 lg:px-3 text-[10px] font-semibold uppercase tracking-widest transition-[max-height,opacity,margin] duration-200 ease-out motion-reduce:transition-none ${
+            collapsed ? 'mt-0 max-h-0 overflow-hidden opacity-0' : 'mt-1.5 max-h-6 opacity-100'
+          } ${t.sub}`}
+        >
+          Mission Control
+        </p>
       </div>
 
       <div className={`space-y-0.5 flex-1 min-h-0 ${collapsed ? 'overflow-visible' : 'overflow-y-auto'}`}>

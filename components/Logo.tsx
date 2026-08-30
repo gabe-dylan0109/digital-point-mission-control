@@ -18,12 +18,37 @@ import logoForLightMode from '../public/logos/logo2-01.png';
 interface LogoProps {
   dark?: boolean;
   size?: string;
+  /**
+   * The wordmark is baked into the square PNG (not a separate DOM node).
+   * When true, clip to the left graphical mark and hide "DIGITAL POINT".
+   */
+  markOnly?: boolean;
 }
 
-export default function Logo({ dark = false, size = 'h-40' }: LogoProps) {
+export default function Logo({ dark = false, size = 'h-40', markOnly = false }: LogoProps) {
+  const src = dark ? logoForDarkMode : logoForLightMode;
+
+  if (markOnly) {
+    // Clip window is 40×40 so it fits the 64px collapsed rail (w-16, px-2).
+    // object-[30%_50%] + origin-[30%_50%] + scale-[2.8] pin the viewport on
+    // the D-mark (left of the lockup). overflow-hidden crops the wordmark
+    // that sits to the right. Scale here is a crop, not decoration — do not
+    // strip it with motion-reduce:transform-none or the text would return.
+    return (
+      <div className="relative h-10 w-10 shrink-0 overflow-hidden">
+        <Image
+          src={src}
+          alt="Digital Point"
+          priority
+          className="h-10 w-auto max-w-none origin-[30%_50%] scale-[2.8] object-cover object-[30%_50%]"
+        />
+      </div>
+    );
+  }
+
   return (
     <Image
-      src={dark ? logoForDarkMode : logoForLightMode}
+      src={src}
       alt="Digital Point"
       priority
       // transition-transform (not `transition-all`) so ONLY the scale is
