@@ -1979,7 +1979,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
                   }}
                   className={`dp-select w-full rounded-2xl border px-4 py-3 text-sm outline-none ${t.input}`}
                 >
-                  {DEPARTMENTS.map(dept => (
+                  {SWITCHABLE_DEPARTMENTS.map(dept => (
                     <option key={dept} value={dept}>{dept}</option>
                   ))}
                 </select>
