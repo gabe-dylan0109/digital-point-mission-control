@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback } from 'react';
+import { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback, type ElementType } from 'react';
 import type { User, DMThread, DMMessage, DMProfile, Task } from '../lib/types';
 import { isExecutive, selectVisibleTasks } from '../lib/data';
 import { createBrowserClient } from '@supabase/ssr';
@@ -9,7 +9,7 @@ import {
   openOrCreateThread as openOrCreateThreadAction, fetchOlderMessages,
 } from '../app/actions/dm.actions';
 import { getSignedStorageUrls } from '../app/actions/armory.actions';
-import { Search, Filter, Info, Plus, Smile, ArrowUp, MessageSquarePlus, X, Check, CheckCheck, AlertCircle, Users, Paperclip, Download } from 'lucide-react';
+import { Search, Filter, Info, Plus, Smile, ArrowUp, MessageSquarePlus, X, Check, CheckCheck, AlertCircle, Users, Paperclip, Download, FileText, FileSpreadsheet, Archive, File } from 'lucide-react';
 import { usePresence } from './providers/PresenceProvider';
 import {
   ATTACHMENT_ACCEPT, ATTACHMENT_IMAGE_ACCEPT, validateAttachmentFile,
@@ -117,49 +117,133 @@ function AvatarOrImg({
   );
 }
 
+function fileKindFromName(name: string): {
+  ext: string;
+  format: string;
+  Icon: ElementType;
+  badge: string;
+} {
+  const raw = (name.split('.').pop() ?? '').toLowerCase();
+  const ext = raw ? `.${raw}` : 'file';
+  switch (raw) {
+    case 'pdf':
+      return { ext, format: 'PDF document', Icon: FileText, badge: 'bg-rose-500/15 text-rose-400' };
+    case 'doc':
+    case 'docx':
+      return { ext, format: 'Word document', Icon: FileText, badge: 'bg-blue-500/15 text-blue-400' };
+    case 'xls':
+    case 'xlsx':
+    case 'csv':
+      return { ext, format: raw === 'csv' ? 'CSV spreadsheet' : 'Excel spreadsheet', Icon: FileSpreadsheet, badge: 'bg-emerald-500/15 text-emerald-400' };
+    case 'ppt':
+    case 'pptx':
+      return { ext, format: 'PowerPoint', Icon: FileText, badge: 'bg-orange-500/15 text-orange-400' };
+    case 'zip':
+      return { ext, format: 'ZIP archive', Icon: Archive, badge: 'bg-amber-500/15 text-amber-400' };
+    case 'txt':
+      return { ext, format: 'Plain text', Icon: FileText, badge: 'bg-zinc-500/20 text-zinc-400' };
+    default:
+      return { ext, format: raw ? `${raw.toUpperCase()} file` : 'File', Icon: File, badge: 'bg-zinc-500/20 text-zinc-400' };
+  }
+}
+
+function downloadHref(url: string): string {
+  return url + (url.includes('?') ? '&' : '?') + 'download=';
+}
+
 function AttachmentBlock({
   path,
   url,
   isMe,
+  dark = true,
 }: {
   path?: string | null;
   url?: string | null;
   isMe: boolean;
+  dark?: boolean;
 }) {
   if (!path && !url) return null;
   const name = filenameFromStoragePath(path || 'file');
   const href = url || undefined;
   const image = isImageAttachment(path || url || '');
-  const linkClass = isMe
-    ? 'text-blue-100 hover:text-white underline decoration-blue-300/60'
-    : 'text-cyan-400 hover:text-cyan-300 underline decoration-cyan-700/60';
 
-  if (image && href) {
-    return (
-      <a href={href} target="_blank" rel="noopener noreferrer" className="block mb-2 -mx-1">
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img
-          src={href}
-          alt={name}
-          className="max-h-48 max-w-full rounded-xl object-cover"
-        />
-      </a>
-    );
+  // ── Inline visual media — unchanged preview path ────────────────────────
+  if (image) {
+    if (href) {
+      return (
+        <a href={href} target="_blank" rel="noopener noreferrer" className="block mb-2 -mx-1">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src={href}
+            alt={name}
+            className="max-h-48 max-w-full rounded-xl object-cover"
+          />
+        </a>
+      );
+    }
+    return <p className="text-xs opacity-70 mb-1">{name}</p>;
   }
 
+  // ── Documents — Rich File Card (Humanist Depth) ─────────────────────────
+  const { ext, format, Icon, badge } = fileKindFromName(name);
+  const ready = Boolean(href);
+
+  const card = (
+    <div
+      className={`flex items-center gap-3 w-[min(100%,17.5rem)] rounded-2xl border px-3 py-2.5 transition-all duration-150 ${
+        isMe
+          ? 'bg-white border-white/40 text-zinc-900 shadow-[0_10px_28px_-14px_rgba(0,0,0,0.55)]'
+          : dark
+            ? 'bg-zinc-900/90 border-zinc-700/70 text-zinc-100 shadow-[0_10px_28px_-14px_rgba(0,0,0,0.65)]'
+            : 'bg-white border-zinc-200 text-zinc-900 shadow-[0_8px_24px_-12px_rgba(24,24,27,0.28)]'
+      } ${ready ? 'hover:-translate-y-px' : 'opacity-70'}`}
+    >
+      <div
+        className={`h-10 w-10 rounded-xl grid place-items-center shrink-0 ${
+          isMe ? 'bg-zinc-100 text-zinc-600' : dark ? 'bg-zinc-800 text-zinc-300' : 'bg-zinc-100 text-zinc-600'
+        }`}
+      >
+        <Icon size={18} strokeWidth={1.75} />
+      </div>
+      <div className="min-w-0 flex-1">
+        <p className="text-[13px] font-semibold leading-snug truncate">{name}</p>
+        <div className="mt-1 flex items-center gap-1.5 min-w-0">
+          <span className={`shrink-0 rounded-md px-1.5 py-px text-[9px] font-bold uppercase tracking-wider ${badge}`}>
+            {ext}
+          </span>
+          <span className={`truncate text-[11px] ${isMe ? 'text-zinc-500' : dark ? 'text-zinc-500' : 'text-zinc-500'}`}>
+            {ready ? format : 'Preparing link…'}
+          </span>
+        </div>
+      </div>
+      <span
+        className={`h-8 w-8 rounded-xl grid place-items-center shrink-0 ${
+          isMe
+            ? 'bg-zinc-900 text-white'
+            : dark
+              ? 'bg-zinc-100 text-zinc-900'
+              : 'bg-zinc-900 text-white'
+        }`}
+        aria-hidden="true"
+      >
+        <Download size={14} strokeWidth={2.25} />
+      </span>
+    </div>
+  );
+
   if (!href) {
-    return <p className="text-xs opacity-70 mb-1">{name}</p>;
+    return <div className="mb-2">{card}</div>;
   }
 
   return (
     <a
-      href={href + (href.includes('?') ? '&' : '?') + 'download='}
+      href={downloadHref(href)}
       target="_blank"
       rel="noopener noreferrer"
-      className={`inline-flex items-center gap-1.5 text-xs font-medium mb-1 ${linkClass}`}
+      className="block mb-2 no-underline outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60 rounded-2xl"
+      aria-label={`Download ${name}`}
     >
-      <Download size={12} className="shrink-0" />
-      <span className="truncate max-w-[220px]">{name}</span>
+      {card}
     </a>
   );
 }
@@ -1225,7 +1309,7 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
                             ? 'bg-blue-600 text-white rounded-tr-sm shadow-md shadow-blue-900/20'
                             : `${t.bubbleThem} rounded-tl-sm`
                       }`}>
-                        <AttachmentBlock path={msg.attachmentPath} url={msg.attachmentUrl} isMe={isMe} />
+                        <AttachmentBlock path={msg.attachmentPath} url={msg.attachmentUrl} isMe={isMe} dark={dark} />
                         {msg.body ? <span className="whitespace-pre-wrap mb-1">{msg.body}</span> : null}
                         <div className={`flex items-center gap-1.5 self-end font-mono text-[10px] ${isError ? 'text-red-200' : isMe ? 'text-blue-200' : 'text-zinc-500'}`}>
                           {fmtTime(msg.createdAt)}
@@ -1502,6 +1586,7 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
                             path={m.attachmentPath}
                             url={m.attachmentUrl}
                             isMe={false}
+                            dark={dark}
                           />
                         ))}
                       </div>
