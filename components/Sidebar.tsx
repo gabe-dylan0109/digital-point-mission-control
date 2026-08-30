@@ -9,7 +9,8 @@ import {
 import type { User, ViewId, Task } from '../lib/types';
 import { isExecutive, selectNotifications, tierAsString, type AuditLogEntry } from '../lib/data';
 import {
-  LayoutGrid, Package, Calendar, MessageSquare, Lock, Sun, Moon, LogOut, Layers, Bell, DollarSign
+  LayoutGrid, Package, Calendar, MessageSquare, Lock, Sun, Moon, LogOut, Layers, Bell, DollarSign,
+  ChevronsLeft, ChevronsRight,
 } from 'lucide-react';
 import Logo from './Logo';
 import NotificationsPanel from './NotificationsPanel';
@@ -62,6 +63,28 @@ const NAV_ITEMS: {
   { id: 'vault', label: 'Executive Vault', icon: Lock, execOnly: true },
 ];
 
+/** Mirrors MissionBoard's project-filter key: client preference only. */
+const SIDEBAR_COLLAPSED_KEY = 'dp_sidebar_collapsed';
+
+/**
+ * Sighted keyboard tooltip. Native `title` does not appear on focus, so
+ * collapsed icon-only items would be unnamed to Tab users. Shown on both
+ * group-hover and group-focus-visible. Screen readers use aria-label on
+ * the control itself, not this span.
+ */
+function RailTip({ children, dark }: { children: string; dark: boolean }) {
+  return (
+    <span
+      role="tooltip"
+      className={`pointer-events-none absolute left-full top-1/2 z-50 ml-2 -translate-y-1/2 whitespace-nowrap rounded-md border px-2 py-1 text-xs font-medium opacity-0 shadow-lg transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100 ${
+        dark ? 'border-zinc-700 bg-zinc-900 text-white' : 'border-zinc-300 bg-white text-zinc-900'
+      }`}
+    >
+      {children}
+    </span>
+  );
+}
+
 export default function Sidebar({
   currentView, setCurrentView, currentUser, dark, onToggleTheme, onLogout, onProfileClick, tasks, auditLog
 }: SidebarProps) {
@@ -71,6 +94,29 @@ export default function Sidebar({
   // Notification states
   const [showNotifications, setShowNotifications] = useState(false);
   const [readIds, setReadIds] = useState<string[]>([]);
+  // Default expanded so SSR/first paint matches the labeled rail. Hydrated
+  // from localStorage in an effect — a render-time read would mismatch.
+  const [collapsed, setCollapsed] = useState(false);
+
+  useEffect(() => {
+    try {
+      setCollapsed(window.localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === '1');
+    } catch {
+      // Persistence is a convenience; an in-memory toggle still works.
+    }
+  }, []);
+
+  const toggleCollapsed = useCallback(() => {
+    setCollapsed(prev => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(SIDEBAR_COLLAPSED_KEY, next ? '1' : '0');
+      } catch {
+        // Same Safari-private / quota posture as MissionBoard's filter key.
+      }
+      return next;
+    });
+  }, []);
 
   const notifications = useMemo(
     () => selectNotifications(currentUser, auditLog, tasks),
@@ -321,58 +367,57 @@ export default function Sidebar({
 
   return (
     <>
-    {/* Desktop: in-flow left rail. Width steps on existing Tailwind
-        breakpoints (md 768 / lg 1024 / xl 1280) so a 280px lockup no longer
-        starves the main pane at 1280–1366 laptop widths. */}
-    <nav className={`hidden md:flex md:flex-col h-full min-h-0 w-52 lg:w-60 xl:w-[280px] shrink-0 overflow-hidden border-r px-3 lg:px-4 pb-4 pt-4 ${t.bg}`}>
-      {/* ── BRAND BLOCK ────────────────────────────────────────────────────
-          Left-aligned and compact, replacing a centred h-24 mark.
-
-          px-3 is not arbitrary: the nav buttons below carry px-3 on their own
-          className, so the brand's left edge now sits on the SAME optical axis
-          as every nav label. It was previously px-6, which put the logo 12px
-          further in than the items beneath it — the misalignment that made the
-          header read as floating rather than as part of the rail.
-
-          items-start replaces justify-center. The wrapper is a flex COLUMN, so
-          items-* controls the cross (horizontal) axis — this is what actually
-          left-aligns the mark; text-left would not, since the child is an
-          <Image>, not text.
-
-          SIZING — the asset is SQUARE (8334x8334, measured), not a wide
-          wordmark. Height therefore sets width too, and "DIGITAL POINT" is
-          text rendered INSIDE that square, so it scales with the tile rather
-          than filling it. h-12 put the whole lockup in a 48px box and the
-          wordmark became unreadable — it read as a favicon.
-          
-          Scale follows the rail: h-16 at md (w-52), h-20 at lg (w-60), h-24
-          at xl (280px) — the known-legible size when the rail is full width.
-          A square mark at h-24 on a 208px rail overflowed the padding and
-          clipped the wordmark at 1280–1366 laptop widths.
-          
-          Render size only. The asset is untouched — Logo resolves the same two
-          PNGs, and no replacement was created. */}
-      <div className="mb-4 xl:mb-5 flex flex-col items-start px-2 lg:px-3 shrink-0">
-        <Logo dark={dark} size="h-16 lg:h-20 xl:h-24" />
-        <p className={`mt-1.5 text-[10px] font-semibold uppercase tracking-widest ${t.sub}`}>
-          Mission Control
-        </p>
+    {/* Desktop: in-flow left rail. Expanded width steps on existing Tailwind
+        breakpoints (md 768 / lg 1024 / xl 1280). Collapsed is a 64px icon
+        rail so the main pane never overlaps it (UX-09). */}
+    <nav
+      aria-label="Primary"
+      className={`hidden md:flex md:flex-col relative z-20 h-full min-h-0 shrink-0 border-r pb-4 pt-4 ${
+        collapsed
+          ? 'w-16 overflow-visible px-2'
+          : 'w-52 lg:w-60 xl:w-[280px] overflow-hidden px-3 lg:px-4'
+      } ${t.bg}`}
+    >
+      <div className={`shrink-0 ${collapsed ? 'mb-3 flex flex-col items-center gap-2' : 'mb-4 xl:mb-5 flex flex-col items-start px-2 lg:px-3'}`}>
+        <Logo dark={dark} size={collapsed ? 'h-8' : 'h-16 lg:h-20 xl:h-24'} />
+        {!collapsed && (
+          <p className={`mt-1.5 text-[10px] font-semibold uppercase tracking-widest ${t.sub}`}>
+            Mission Control
+          </p>
+        )}
+        <button
+          type="button"
+          onClick={toggleCollapsed}
+          aria-expanded={!collapsed}
+          aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+          className={`group relative rounded-lg p-1.5 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500/80 ${t.text} ${t.hover} ${collapsed ? '' : 'mt-1 self-end'}`}
+        >
+          {collapsed ? <ChevronsRight size={16} /> : <ChevronsLeft size={16} />}
+          {collapsed && <RailTip dark={dark}>Expand sidebar</RailTip>}
+        </button>
       </div>
 
-      <div className="space-y-0.5 flex-1 min-h-0 overflow-y-auto">
+      <div className={`space-y-0.5 flex-1 min-h-0 ${collapsed ? 'overflow-visible' : 'overflow-y-auto'}`}>
         {visibleNavItems.map(item => {
           const label = (item.id === 'board' && isTier3) ? 'My Desk' : item.label;
+          const isActive = currentView === item.id;
           return (
             <button
               key={item.id}
+              type="button"
               onClick={() => setCurrentView(item.id)}
-              title={label}
-              className={`flex items-center gap-3 w-full min-w-0 px-3 py-2 rounded-lg text-sm transition-colors ${
-                currentView === item.id ? t.active : `${t.text} ${t.hover}`
-              }`}
+              aria-label={label}
+              aria-current={isActive ? 'page' : undefined}
+              className={`group relative flex items-center w-full min-w-0 rounded-lg text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500/80 ${
+                collapsed ? 'justify-center px-2 py-2.5' : 'gap-3 px-3 py-2'
+              } ${isActive ? t.active : `${t.text} ${t.hover}`}`}
             >
               <span className="shrink-0"><item.icon size={16} /></span>
-              <span className="truncate">{label}</span>
+              {collapsed ? (
+                <RailTip dark={dark}>{label}</RailTip>
+              ) : (
+                <span className="truncate" title={label}>{label}</span>
+              )}
             </button>
           );
         })}
@@ -381,29 +426,32 @@ export default function Sidebar({
       <div className={`mt-auto shrink-0 pt-3 border-t space-y-2 ${t.profile}`}>
         <div className="relative">
           <button
+            type="button"
             onClick={() => setShowNotifications(prev => !prev)}
-            className={`flex items-center justify-between w-full px-3 py-2 rounded-lg text-sm ${t.text} ${t.hover} transition-colors`}
+            aria-label={unreadCount > 0 ? `Notifications, ${unreadCount} unread` : 'Notifications'}
+            className={`group relative flex items-center w-full rounded-lg text-sm ${t.text} ${t.hover} transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500/80 ${
+              collapsed ? 'justify-center px-2 py-2.5' : 'justify-between px-3 py-2'
+            }`}
           >
-            <div className="flex items-center gap-3">
-              <Bell size={16} />
-              <span>Notifications</span>
+            <div className={`flex items-center ${collapsed ? '' : 'gap-3'}`}>
+              <span className="relative shrink-0">
+                <Bell size={16} />
+                {collapsed && unreadCount > 0 && (
+                  <span className="absolute -right-1 -top-1 h-2 w-2 rounded-full bg-blue-600" />
+                )}
+              </span>
+              {!collapsed && <span>Notifications</span>}
             </div>
-            {unreadCount > 0 && (
+            {!collapsed && unreadCount > 0 && (
               <span className="font-mono text-[10px] bg-blue-600 text-white px-2 py-0.5 rounded-full font-bold">
                 {unreadCount}
               </span>
             )}
+            {collapsed && <RailTip dark={dark}>{unreadCount > 0 ? `Notifications (${unreadCount})` : 'Notifications'}</RailTip>}
           </button>
           
           {showNotifications && (
             <>
-              {/* Click-outside governor: an invisible full-viewport
-                  backdrop behind the panel. NotificationsPanel itself is
-                  z-50 (see its own className), above this z-40 layer, so
-                  clicks on the panel are caught by the panel and never
-                  reach this backdrop — only clicks on the rest of the
-                  app do. Same pattern this app already uses for its other
-                  overlays (TaskPanel, ProfileModal, etc). */}
               <div className="fixed inset-0 z-40" onClick={() => setShowNotifications(false)} />
               <NotificationsPanel
                 notifications={notifications}
@@ -421,41 +469,66 @@ export default function Sidebar({
           )}
         </div>
 
-        {/* Theme switch. Previously a static <Sun /> + the literal text
-            "Light mode" in BOTH states, so it named neither the current theme
-            nor the one it would switch to. Icon and label now derive from
-            `dark`, and the track animates so the control reads as a switch
-            rather than a link.
-            role="switch" + aria-checked so assistive tech reports state; the
-            visual track alone conveys nothing to a screen reader. */}
         <button
           type="button"
           onClick={onToggleTheme}
           role="switch"
           aria-checked={!dark}
           aria-label={dark ? 'Switch to light mode' : 'Switch to dark mode'}
-          className={`flex items-center justify-between gap-3 w-full px-3 py-2 rounded-lg text-sm ${t.text} ${t.hover} transition-colors`}
+          className={`group relative flex items-center w-full rounded-lg text-sm ${t.text} ${t.hover} transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500/80 ${
+            collapsed ? 'justify-center px-2 py-2.5' : 'justify-between gap-3 px-3 py-2'
+          }`}
         >
-          <span className="flex items-center gap-3">
+          <span className={`flex items-center ${collapsed ? '' : 'gap-3'}`}>
             {dark ? <Moon size={16} /> : <Sun size={16} />}
-            {dark ? 'Dark mode' : 'Light mode'}
+            {!collapsed && (dark ? 'Dark mode' : 'Light mode')}
           </span>
-
-          {/* Track + knob. `dark` is the app's default, so the switch reads as
-              OFF in dark and ON in light — matching aria-checked={!dark}. */}
-          <span
-            className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors duration-200 ${
-              dark ? 'bg-zinc-700' : 'bg-amber-400'
-            }`}
-          >
+          {!collapsed && (
             <span
-              className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-sm transition-transform duration-200 ${
-                dark ? 'translate-x-1' : 'translate-x-[1.125rem]'
+              className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors duration-200 ${
+                dark ? 'bg-zinc-700' : 'bg-amber-400'
               }`}
-            />
-          </span>
+            >
+              <span
+                className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-sm transition-transform duration-200 ${
+                  dark ? 'translate-x-1' : 'translate-x-[1.125rem]'
+                }`}
+              />
+            </span>
+          )}
+          {collapsed && <RailTip dark={dark}>{dark ? 'Dark mode' : 'Light mode'}</RailTip>}
         </button>
 
+        {collapsed ? (
+          <div className="flex flex-col items-center gap-1">
+            <button
+              type="button"
+              onClick={onProfileClick}
+              aria-label={`Profile, ${currentUser.name}`}
+              className={`group relative flex items-center justify-center rounded-lg p-1 ${t.hover} transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500/80`}
+            >
+              <img
+                src={currentUser.avatarUrl ?? `/headshots/${currentUser.name}.png`}
+                alt=""
+                className="w-9 h-9 rounded-full object-cover shrink-0"
+                onError={(e) => {
+                  e.currentTarget.onerror = null;
+                  e.currentTarget.src = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+                }}
+              />
+              <RailTip dark={dark}>{currentUser.name}</RailTip>
+            </button>
+            <button
+              type="button"
+              onClick={onLogout}
+              aria-label="Logout"
+              className={`group relative rounded-lg p-1.5 ${t.sub} hover:text-red-400 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500/80`}
+            >
+              <LogOut size={14} />
+              <RailTip dark={dark}>Logout</RailTip>
+            </button>
+          </div>
+        ) : (
         <div
           onClick={onProfileClick}
           className={`flex items-center gap-3 p-2 rounded-lg cursor-pointer ${t.hover} transition-colors`}
@@ -465,7 +538,6 @@ export default function Sidebar({
             alt={currentUser.name}
             className="w-9 h-9 rounded-full object-cover shrink-0"
             onError={(e) => {
-              // Stop the loop — replace broken src with a transparent pixel.
               e.currentTarget.onerror = null;
               e.currentTarget.src = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
             }}
@@ -477,18 +549,10 @@ export default function Sidebar({
                 <span className="text-cyan-400 text-[10px] ml-1">— DEPT HEAD</span>
               )}
             </div>
-            {/* Department only. `currentUser.role` is built in app/page.tsx as
-                'Tier N · Department', and rendering the rank beside every
-                operator's name turns the nav rail into a standing hierarchy
-                notice. The department is the operationally useful half.
-
-                currentUser.role is left INTACT rather than reshaped at source:
-                DashboardShell's audit entry for a blocked view mount records it
-                verbatim, and tier is exactly what a security log should carry.
-                This is a presentation change in one widget, not a data change. */}
             <div className={`text-[10px] truncate ${t.sub}`}>{currentUser.department || 'Unassigned'}</div>
           </div>
           <button
+            type="button"
             onClick={(e) => { e.stopPropagation(); onLogout(); }}
             className={`p-1 ${t.sub} hover:text-red-400 transition-colors`}
             aria-label="Logout"
@@ -496,6 +560,7 @@ export default function Sidebar({
             <LogOut size={14} />
           </button>
         </div>
+        )}
       </div>
     </nav>
 
