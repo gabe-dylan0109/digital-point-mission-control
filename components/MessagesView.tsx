@@ -9,7 +9,7 @@ import {
   fetchThreads, sendDM, markThreadRead, fetchMessageableProfiles, createGroupThread,
   openOrCreateThread as openOrCreateThreadAction, fetchOlderMessages,
 } from '../app/actions/dm.actions';
-import { Search, Filter, Info, Plus, Smile, ArrowUp, MessageSquarePlus, X, Check, CheckCheck, Users } from 'lucide-react';
+import { Search, Filter, Info, Plus, Smile, ArrowUp, MessageSquarePlus, X, Check, CheckCheck, AlertCircle, Users } from 'lucide-react';
 
 // ─── Display helpers ──────────────────────────────────────────────────────────
 
@@ -490,7 +490,7 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
 
             const isActive = incoming.threadId === activeThreadIdRef.current;
             const withoutOptimistic = existing.messages.filter(m =>
-              !(isOptimisticId(m.id) && m.authorId === incoming.authorId && m.body === incoming.body)
+              !(isOptimisticId(m.id) && m.status !== 'error' && m.authorId === incoming.authorId && m.body === incoming.body)
             );
             const unread = isActive
               ? 0
@@ -625,6 +625,65 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
     setIsComposing(false);
   };
 
+  const reconcileDelivered = useCallback((threadId: string, tempId: string, confirmed?: DMMessage) => {
+    setDmThreads(prev => prev.map(t => {
+      if (t.threadId !== threadId) return t;
+      if (confirmed && t.messages.some(m => m.id === confirmed.id)) {
+        return { ...t, messages: t.messages.filter(m => m.id !== tempId) };
+      }
+      if (confirmed) {
+        return {
+          ...t,
+          messages: t.messages.map(m => (m.id === tempId ? { ...confirmed, status: 'sent' as const } : m)),
+        };
+      }
+      return {
+        ...t,
+        messages: t.messages.map(m => (m.id === tempId ? { ...m, status: 'sent' as const } : m)),
+      };
+    }));
+  }, []);
+
+  const markOptimisticError = useCallback((threadId: string, tempId: string) => {
+    setDmThreads(prev => prev.map(t => {
+      if (t.threadId !== threadId) return t;
+      return {
+        ...t,
+        messages: t.messages.map(m => (m.id === tempId ? { ...m, status: 'error' as const } : m)),
+      };
+    }));
+  }, []);
+
+  const deliverOptimistic = useCallback(async (threadId: string, tempId: string, body: string) => {
+    try {
+      const result = await sendDM(threadId, body);
+      if ('error' in result) {
+        markOptimisticError(threadId, tempId);
+        return;
+      }
+      reconcileDelivered(threadId, tempId, result.message);
+    } catch (err) {
+      console.error('[MessagesView] sendDM threw:', err);
+      markOptimisticError(threadId, tempId);
+    }
+  }, [markOptimisticError, reconcileDelivered]);
+
+  const retryMessage = useCallback(async (tempId: string) => {
+    if (!activeThreadId) return;
+    const thread = dmThreads.find(t => t.threadId === activeThreadId);
+    const failed = thread?.messages.find(m => m.id === tempId && m.status === 'error');
+    if (!failed) return;
+
+    setDmThreads(prev => prev.map(t => {
+      if (t.threadId !== activeThreadId) return t;
+      return {
+        ...t,
+        messages: t.messages.map(m => (m.id === tempId ? { ...m, status: 'sending' as const } : m)),
+      };
+    }));
+    await deliverOptimistic(activeThreadId, tempId, failed.body);
+  }, [activeThreadId, dmThreads, deliverOptimistic]);
+
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
     const body = inputText.trim();
@@ -638,6 +697,7 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
       authorId: user.id,
       body,
       createdAt: new Date().toISOString(),
+      status: 'sending',
     };
 
     setIsSending(true);
@@ -650,29 +710,7 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
         : t
     ));
 
-    const result = await sendDM(threadId, body);
-    if ('error' in result) {
-      setThreadsError(result.error);
-      setInputText(body);
-      setDmThreads(prev => prev.map(t =>
-        t.threadId === threadId
-          ? { ...t, messages: t.messages.filter(m => m.id !== tempId) }
-          : t
-      ));
-    } else if (result.message) {
-      const confirmed = result.message;
-      setDmThreads(prev => prev.map(t => {
-        if (t.threadId !== threadId) return t;
-        // Realtime may already have inserted the authoritative row.
-        if (t.messages.some(m => m.id === confirmed.id)) {
-          return { ...t, messages: t.messages.filter(m => m.id !== tempId) };
-        }
-        return {
-          ...t,
-          messages: t.messages.map(m => (m.id === tempId ? confirmed : m)),
-        };
-      }));
-    }
+    await deliverOptimistic(threadId, tempId, body);
     setIsSending(false);
   };
 
@@ -1034,6 +1072,7 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
 
               {activeThread.messages.map((msg, i) => {
                 const isMe       = msg.authorId === user.id;
+                const isError    = isMe && msg.status === 'error';
                 const showLabel  = !isMe && (i === 0 || activeThread.messages[i - 1].authorId !== msg.authorId);
                 // Resolved from the SIGNED roster (fetchMessageableProfiles
                 // mints the URL server-side), so this is the real photo, not a
@@ -1062,18 +1101,32 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
                         </div>
                       )}
                       <div className={`relative px-4 py-3 rounded-2xl text-[14px] leading-relaxed flex flex-col ${
-                        isMe
-                          ? 'bg-blue-600 text-white rounded-tr-sm shadow-md shadow-blue-900/20'
-                          : `${t.bubbleThem} rounded-tl-sm`
+                        isError
+                          ? 'bg-blue-600/80 text-white rounded-tr-sm ring-1 ring-red-400/90'
+                          : isMe
+                            ? 'bg-blue-600 text-white rounded-tr-sm shadow-md shadow-blue-900/20'
+                            : `${t.bubbleThem} rounded-tl-sm`
                       }`}>
                         <span className="whitespace-pre-wrap mb-1">{msg.body}</span>
-                        <div className={`flex items-center gap-1.5 self-end font-mono text-[10px] ${isMe ? 'text-blue-200' : 'text-zinc-500'}`}>
+                        <div className={`flex items-center gap-1.5 self-end font-mono text-[10px] ${isError ? 'text-red-200' : isMe ? 'text-blue-200' : 'text-zinc-500'}`}>
                           {fmtTime(msg.createdAt)}
-                          {isMe && (
+                          {isMe && isError && (
+                            <button
+                              type="button"
+                              onClick={() => void retryMessage(msg.id)}
+                              className="inline-flex items-center gap-1 text-red-300 hover:text-red-100"
+                              title="Retry send"
+                              aria-label="Retry send"
+                            >
+                              <AlertCircle size={12} strokeWidth={2.5} className="shrink-0" />
+                              <span>Retry</span>
+                            </button>
+                          )}
+                          {isMe && !isError && (
                             isReadByRecipient(msg.createdAt, activeThread.participants, user.id) ? (
                               <CheckCheck size={12} strokeWidth={2.5} aria-label="Read" className="shrink-0" />
                             ) : (
-                              <Check size={12} strokeWidth={2.5} aria-label="Sent" className="shrink-0" />
+                              <Check size={12} strokeWidth={2.5} aria-label={msg.status === 'sending' ? 'Sending' : 'Sent'} className="shrink-0 opacity-80" />
                             )
                           )}
                         </div>

@@ -247,6 +247,8 @@ export interface DMMessage {
   authorId: string;
   body: string;
   createdAt: string;
+  /** Client-only delivery flag for optimistic sends. Absent on rows from Postgres. */
+  status?: 'sending' | 'sent' | 'error';
 }
 
 /** One row of public.dm_participants. */
