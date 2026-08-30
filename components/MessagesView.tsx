@@ -383,11 +383,14 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
   const [filter, setFilter]                   = useState<'All' | 'Unread' | 'Mentions'>('All');
   const [isComposing, setIsComposing]         = useState(false);
   const [searchQuery, setSearchQuery]         = useState('');
-  const bottomRef = useRef<HTMLDivElement>(null);
+  const messagesEndRef = useRef<HTMLDivElement>(null);
   const messagesContainerRef = useRef<HTMLDivElement>(null);
   const topSentinelRef = useRef<HTMLDivElement>(null);
   const scrollAnchorRef = useRef<{ height: number; top: number } | null>(null);
   const loadingOlderRef = useRef(false);
+  const prevScrollThreadIdRef = useRef<string | null>(null);
+  const prevScrollLastIdRef = useRef<string | undefined>(undefined);
+  const historyEnabledRef = useRef(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [historyTick, setHistoryTick] = useState(0);
   const activeThreadIdRef = useRef<string | null>(null);
@@ -476,12 +479,57 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
     return () => window.removeEventListener('dp:open-thread', handler);
   }, [markRead]);
 
-  // Scroll to bottom on thread switch or a NEW last message (send / realtime).
-  // Do NOT key on count — prepending history would snap the viewport down.
+  // Scroll to the latest message. Do NOT key on count — prepending history
+  // would snap the viewport down. Thread switches pin instantly (auto) in
+  // useLayoutEffect so the first paint is already at the bottom; new sends
+  // and realtime arrivals follow with smooth. historyEnabledRef stays false
+  // until that pin, so the top sentinel cannot load older pages while the
+  // viewport is still at "Beginning of conversation".
   const activeLastMessageId = dmThreads.find(t => t.threadId === activeThreadId)?.messages.at(-1)?.id;
+  const threadBatchReady = dmThreads.some(t => t.threadId === activeThreadId);
+  const activePeerId = dmThreads
+    .find(t => t.threadId === activeThreadId)
+    ?.participantIds.find(id => id !== user.id);
+  // The chat column only mounts when the peer profile exists (`otherUser`).
+  // Wait for that so we pin after the list is in the DOM, not on an empty tree.
+  const paneCanMount = Boolean(activePeerId && profiles.some(p => p.id === activePeerId));
+
+  const pinMessagesToEnd = useCallback((behavior: ScrollBehavior) => {
+    const container = messagesContainerRef.current;
+    const end = messagesEndRef.current;
+    if (behavior === 'auto' && container) {
+      container.scrollTop = container.scrollHeight;
+    }
+    end?.scrollIntoView({ behavior, block: 'end', inline: 'nearest' });
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!activeThreadId) {
+      prevScrollThreadIdRef.current = null;
+      historyEnabledRef.current = false;
+      return;
+    }
+    if (loadingOlderRef.current) return;
+    // Wait until fetchThreads has this thread AND the message list is mounted.
+    // Pinning earlier would mark the thread as done while the viewport is still
+    // empty, then skip the real pin when the batch renders.
+    if (!threadBatchReady || !paneCanMount) return;
+    if (!messagesContainerRef.current && !messagesEndRef.current) return;
+    if (prevScrollThreadIdRef.current === activeThreadId) return;
+    prevScrollThreadIdRef.current = activeThreadId;
+    prevScrollLastIdRef.current = activeLastMessageId;
+    pinMessagesToEnd('auto');
+    historyEnabledRef.current = true;
+  }, [activeThreadId, activeLastMessageId, threadBatchReady, paneCanMount, pinMessagesToEnd]);
+
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [activeThreadId, activeLastMessageId]);
+    if (!activeThreadId || loadingOlderRef.current) return;
+    if (prevScrollThreadIdRef.current !== activeThreadId) return;
+    if (prevScrollLastIdRef.current === activeLastMessageId) return;
+    prevScrollLastIdRef.current = activeLastMessageId;
+    if (!activeLastMessageId) return;
+    pinMessagesToEnd('smooth');
+  }, [activeThreadId, activeLastMessageId, pinMessagesToEnd]);
 
   // Advance the read marker whenever a message lands in the OPEN thread —
   // not only on click. Without this, a message arriving over the WebSocket
@@ -607,6 +655,7 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
 
     const observer = new IntersectionObserver(
       entries => {
+        if (!historyEnabledRef.current) return;
         if (entries[0]?.isIntersecting) void loadOlderMessages();
       },
       { root, rootMargin: '120px 0px 0px 0px', threshold: 0 }
@@ -1271,7 +1320,7 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
             </div>
 
             {/* Message bubbles */}
-            <div ref={messagesContainerRef} className="flex-1 overflow-y-auto no-scrollbar p-6 flex flex-col gap-5">
+            <div ref={messagesContainerRef} className="flex-1 min-h-0 overflow-y-auto no-scrollbar p-6 flex flex-col gap-5">
               <div ref={topSentinelRef} className="h-px w-full shrink-0" aria-hidden="true" />
               {loadingOlder && (
                 <p className="text-center text-[11px] font-mono text-zinc-500">Loading earlier messages…</p>
@@ -1352,7 +1401,7 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
                   </div>
                 );
               })}
-              <div ref={bottomRef} />
+              <div ref={messagesEndRef} />
             </div>
 
             {/* Send form */}
