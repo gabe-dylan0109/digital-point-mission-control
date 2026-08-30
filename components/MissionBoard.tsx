@@ -860,12 +860,26 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
     }
 
     const lanes: { project: ProjectRow | null; tasks: Task[] }[] = projects
-      .filter(p => byProject.has(p.id))
+      // A selected project with zero tasks must still produce a lane: the
+      // backlog "+ New Task" control lives on the lane, so omitting empty
+      // projects hid task creation after the Command Filter narrowed the
+      // board (UAT-015). All Projects is unchanged — empty projects stay
+      // out of the stack until they have work, or until one is selected.
+      .filter(p => byProject.has(p.id) || p.id === selectedProjectId)
       .map(p => ({ project: p as ProjectRow | null, tasks: byProject.get(p.id) ?? [] }));
 
     if (unscoped.length > 0) lanes.push({ project: null, tasks: unscoped });
     return lanes;
-  }, [filtered, projects, projectById]);
+  }, [filtered, projects, projectById, selectedProjectId]);
+
+  /** Swimlanes actually on screen after the Command Filter. Empty-state
+   *  "+ New Task" must key off THIS, not the unfiltered stack: other
+   *  projects having tasks used to suppress the empty state while the
+   *  filter simultaneously hid every lane. */
+  const visibleSwimlanes = useMemo(
+    () => swimlanes.filter(({ project }) => !selectedProjectId || project?.id === selectedProjectId),
+    [swimlanes, selectedProjectId]
+  );
 
   /** Status of the card currently in flight, for drop-target affordances. */
   const draggedStatus = draggedTaskId
@@ -1523,7 +1537,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
             `status`, never `project_id`, so a card cannot leave its lane by
             being dragged. Cross-project moves are deliberately not a drag
             gesture — that is a scope change, not a workflow step. */}
-        {swimlanes.length === 0 && (
+        {visibleSwimlanes.length === 0 && (
           <div className={`rounded-xl border border-dashed py-12 text-center ${dark ? 'border-zinc-800' : 'border-zinc-300'}`}>
             <p className={`text-sm font-medium ${t.sub}`}>No tasks match the current filters.</p>
 
@@ -1558,14 +1572,13 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
           </div>
         )}
 
-        {swimlanes
+        {visibleSwimlanes
           // Purely presentational: this narrows which lanes RENDER and never
           // widens them. The RBAC-scoped corpus behind `swimlanes` is
           // unchanged, so the filter cannot surface a project the operator
           // could not already see. The Unscoped lane (project === null) hides
           // whenever a specific project is selected, which is correct — it is
           // by definition not that project.
-          .filter(({ project }) => !selectedProjectId || project?.id === selectedProjectId)
           .map(({ project, tasks: laneTasks }) => (
           <section key={project?.id ?? '__unscoped'} className="flex flex-col">
             {/* Lane header — typographic hierarchy only. The rounded-xl border
@@ -1656,7 +1669,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
                   dropped: uppercase + tracking-wider already reads as a
                   section marker, and the glyph was decoration competing with
                   the project title directly above it. */}
-              <header className="flex items-center justify-between mb-3 px-1">
+              <header className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 mb-3 px-1">
                 <div className="flex items-baseline gap-2">
                   <h3 className={`text-xs font-semibold uppercase tracking-wider ${dark ? 'text-zinc-400' : 'text-zinc-600'}`}>
                     {tierAsString(currentUser.tier).includes('Tier 3') && col.tier3Label ? col.tier3Label : col.label}
@@ -1666,7 +1679,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
                 {col.key === 'backlog' && exec && (
                   <button
                     onClick={openNewTask}
-                    className={`text-xs font-medium ${t.sub} hover:text-slate-900 dark:hover:text-white transition-colors duration-150`}
+                    className={`shrink-0 text-xs font-medium ${t.sub} hover:text-slate-900 dark:hover:text-white transition-colors duration-150`}
                   >
                     + New Task
                   </button>
