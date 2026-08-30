@@ -124,18 +124,67 @@ export function isExecutive(user: User): boolean {
   return tierAsString(user.tier).includes('Tier 1');
 }
 
+const CALENDAR_DAY_RE = /^(\d{4})-(\d{2})-(\d{2})/;
+
 /**
- * Safe date formatter. Previously this passed straight to `new Date(d)` with
- * no guard: an empty string, null, or malformed value produced an Invalid
- * Date, and toLocaleDateString() renders that as the literal text
- * "Invalid Date" in the UI rather than throwing — a silent failure that
- * looks like real content. Now returns an em-dash placeholder instead.
+ * Strip a stored date (Postgres `date`, HTML date input, or ISO timestamp)
+ * down to a timezone-free YYYY-MM-DD. Date-only strings such as
+ * "2026-10-15" are parsed as UTC midnight by `new Date()`, which then
+ * shifts a day backward in US timezones — this helper never constructs a
+ * local Date from a date-only value.
+ */
+export function toCalendarDay(value: string | null | undefined): string | null {
+  if (!value) return null;
+  const match = CALENDAR_DAY_RE.exec(value.trim());
+  if (!match) return null;
+  const y = Number(match[1]);
+  const m = Number(match[2]);
+  const d = Number(match[3]);
+  const check = new Date(Date.UTC(y, m - 1, d));
+  if (
+    check.getUTCFullYear() !== y ||
+    check.getUTCMonth() !== m - 1 ||
+    check.getUTCDate() !== d
+  ) {
+    return null;
+  }
+  return `${match[1]}-${match[2]}-${match[3]}`;
+}
+
+/**
+ * Local-wall calendar day as YYYY-MM-DD. Built from getFullYear/getMonth/
+ * getDate so it never goes through `toISOString()` (UTC), which would
+ * shift the cell key for operators west of UTC.
+ */
+export function localCalendarDay(date: Date = new Date()): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function addCalendarDays(yyyyMmDd: string, days: number): string {
+  const [y, m, d] = yyyyMmDd.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + days));
+  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(dt.getUTCDate()).padStart(2, '0')}`;
+}
+
+/**
+ * Safe calendar-day formatter. Date-only values are formatted in UTC so
+ * SSR HTML and every browser timezone render the same day (e.g. 15 Oct 2026)
+ * instead of shifting via local `toLocaleDateString`.
  */
 export function fmtDate(d: string | null | undefined): string {
-  if (!d) return '—';
-  const parsed = new Date(d);
-  if (Number.isNaN(parsed.getTime())) return '—';
-  return parsed.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+  const day = toCalendarDay(d);
+  if (!day) return '—';
+  const [y, m, dd] = day.split('-').map(Number);
+  const parsed = new Date(Date.UTC(y, m - 1, dd));
+  return parsed.toLocaleDateString('en-GB', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    timeZone: 'UTC',
+  });
 }
 
 /**
@@ -236,7 +285,7 @@ export function mapTaskRowToTask(row: { id: string; display_id: string; title: s
     // modal. Now passed through. `null` (column set but empty) is
     // normalised to `undefined` because Task.dueDate is `string | undefined`,
     // and every consumer already tests it with a truthy check.
-    dueDate: row.due_date ?? undefined,
+    dueDate: toCalendarDay(row.due_date) ?? undefined,
     // AUDIT FIX (silent omission): public.tasks.description exists and
     // TaskPanel has always rendered an editable textarea for it, but the
     // mapper never read the column — so a saved description was invisible
@@ -547,8 +596,7 @@ export interface ExecutiveMetrics {
  * tier-based filtering of its own.
  */
 export function deriveExecutiveMetrics(visibleTasks: Task[]): ExecutiveMetrics {
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
+  const today = localCalendarDay();
 
   let totalActive = 0;
   let totalCompleted = 0;
@@ -561,10 +609,8 @@ export function deriveExecutiveMetrics(visibleTasks: Task[]): ExecutiveMetrics {
       totalCompleted += 1;
     } else {
       totalActive += 1;
-      if (task.dueDate) {
-        const due = new Date(task.dueDate);
-        if (due < today) overdueCount += 1;
-      }
+      const due = toCalendarDay(task.dueDate);
+      if (due && due < today) overdueCount += 1;
     }
 
     const label = DEPARTMENT_LABELS[toDepartmentSlug(task.department)];
@@ -664,10 +710,8 @@ export interface DepartmentMetrics {
  * no stored counters are used.
  */
 export function deriveDepartmentMetrics(visibleTasks: Task[]): DepartmentMetrics {
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const sevenDaysOut = new Date(today);
-  sevenDaysOut.setDate(today.getDate() + 7);
+  const today = localCalendarDay();
+  const sevenDaysOut = addCalendarDays(today, 7);
 
   let active = 0;
   let backlog = 0;
@@ -685,10 +729,10 @@ export function deriveDepartmentMetrics(visibleTasks: Task[]): DepartmentMetrics
     }
 
     if (task.status !== 'deployed' && task.dueDate) {
-      const due = new Date(task.dueDate);
-      if (due < today) {
+      const due = toCalendarDay(task.dueDate);
+      if (due && due < today) {
         overdueCount++;
-      } else if (due <= sevenDaysOut) {
+      } else if (due && due <= sevenDaysOut) {
         upcomingDeadlines.push(task);
       }
     }
@@ -696,7 +740,7 @@ export function deriveDepartmentMetrics(visibleTasks: Task[]): DepartmentMetrics
 
   // Sort upcoming deadlines soonest-first
   upcomingDeadlines.sort((a, b) =>
-    new Date(a.dueDate!).getTime() - new Date(b.dueDate!).getTime()
+    (toCalendarDay(a.dueDate) ?? '').localeCompare(toCalendarDay(b.dueDate) ?? '')
   );
 
   return { active, backlog, review, deployed, upcomingDeadlines, overdueCount };

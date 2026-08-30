@@ -3,7 +3,7 @@
 import { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import type { Task, User } from '../lib/types';
-import { selectVisibleTasks, tierAsString, canEditTaskFields } from '../lib/data';
+import { selectVisibleTasks, tierAsString, canEditTaskFields, toCalendarDay, localCalendarDay } from '../lib/data';
 import { fetchAssignableProfiles, updateTaskDetails, type AssignableProfileRow } from '../app/actions/task.actions';
 import { useOptimisticAction } from '../hooks/useOptimisticAction';
 import TaskPanel from './TaskPanel';
@@ -285,16 +285,16 @@ export default function TimelineCalendar({ currentUser, tasks, setTasks, dark }:
     for (let i = firstDay - 1; i >= 0; i--) {
       const d = prevDays - i;
       const fd = new Date(year, m - 1, d);
-      cells.push({ date: d, current: false, fullDate: fd.toISOString().split('T')[0] });
+      cells.push({ date: d, current: false, fullDate: localCalendarDay(fd) });
     }
     for (let d = 1; d <= daysInMonth; d++) {
       const fd = new Date(year, m, d);
-      cells.push({ date: d, current: true, fullDate: fd.toISOString().split('T')[0] });
+      cells.push({ date: d, current: true, fullDate: localCalendarDay(fd) });
     }
     const remaining = 42 - cells.length;
     for (let d = 1; d <= remaining; d++) {
       const fd = new Date(year, m + 1, d);
-      cells.push({ date: d, current: false, fullDate: fd.toISOString().split('T')[0] });
+      cells.push({ date: d, current: false, fullDate: localCalendarDay(fd) });
     }
     return cells;
   }, [month]);
@@ -309,9 +309,10 @@ export default function TimelineCalendar({ currentUser, tasks, setTasks, dark }:
       list = list.filter(tk => tk.assigneeId === currentUser.id && tk.parentTaskId !== null);
     }
     list.forEach(tk => {
-      if (!tk.dueDate) return;
-      if (!map[tk.dueDate]) map[tk.dueDate] = [];
-      map[tk.dueDate].push(tk);
+      const day = toCalendarDay(tk.dueDate);
+      if (!day) return;
+      if (!map[day]) map[day] = [];
+      map[day].push(tk);
     });
     return map;
   }, [tasks, currentUser]);

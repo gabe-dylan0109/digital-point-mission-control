@@ -5,6 +5,7 @@ import { cookies } from 'next/headers';
 import { revalidatePath } from 'next/cache';
 import { emitNotification } from './notification.actions';
 import type { TaskStatus } from '../../lib/types';
+import { toCalendarDay } from '../../lib/data';
 
 // Not exported — a 'use server' file may only export async functions, and
 // this is just shared setup, not an action of its own. Mirrors the exact
@@ -270,11 +271,12 @@ export async function createTask(
   // ISO-shape checked, not just non-empty: `<input type="date">` yields
   // YYYY-MM-DD, and anything else reaching a `date` column raises Postgres
   // 22007 as an opaque driver error rather than an actionable message.
-  const dueDate = data.dueDate?.trim();
-  if (!dueDate) {
+  const rawDue = data.dueDate?.trim();
+  const dueDate = toCalendarDay(rawDue);
+  if (!rawDue) {
     return { error: 'A due date is required.' };
   }
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(dueDate)) {
+  if (!dueDate) {
     return { error: 'Due date must be a valid calendar date (YYYY-MM-DD).' };
   }
 
@@ -395,7 +397,7 @@ export async function createTask(
       // Lexicographic comparison is exact for YYYY-MM-DD and avoids Date
       // construction, which would drag timezone offsets into a calendar-day
       // question and make a same-day deadline fail near midnight.
-      const parentDay = parent.due_date.slice(0, 10);
+      const parentDay = toCalendarDay(parent.due_date) ?? parent.due_date.slice(0, 10);
       if (dueDate > parentDay) {
         return {
           error: `A sub-task cannot be due after its parent (${parent.display_id}, due ${parentDay}).`,
@@ -702,11 +704,12 @@ export async function updateTaskDetails(
   // present when the field actually changed, so this rejects an attempt to
   // blank it rather than forcing every unrelated patch to carry one.
   if ('dueDate' in patch) {
-    const nextDue = patch.dueDate?.trim();
-    if (!nextDue) {
+    const rawDue = patch.dueDate?.trim();
+    if (!rawDue) {
       return { error: 'A due date is required and cannot be removed.' };
     }
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(nextDue)) {
+    const nextDue = toCalendarDay(rawDue);
+    if (!nextDue) {
       return { error: 'Due date must be a valid calendar date (YYYY-MM-DD).' };
     }
     payload.due_date = nextDue;
@@ -1135,7 +1138,8 @@ export async function fetchReviewBottleneck(): Promise<ReviewBottleneck | { erro
     const dept = row.department ?? 'Unassigned';
     byDept.set(dept, (byDept.get(dept) ?? 0) + 1);
     // Strictly BEFORE today — a task due today is not yet late.
-    if (row.due_date && row.due_date < today) overdue += 1;
+    const due = toCalendarDay(row.due_date);
+    if (due && due < today) overdue += 1;
   }
 
   return {

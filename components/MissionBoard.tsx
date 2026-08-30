@@ -10,7 +10,7 @@ import type { Task, TaskStatus, TaskPriority, User } from '../lib/types';
 const TASK_PRIORITIES: TaskPriority[] = ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'];
 import {
   DEPARTMENTS, fmtDate, isExecutive, selectVisibleTasks, deriveExecutiveMetrics, toDepartmentSlug,
-  applyFilters, searchVisibleTasks, EMPTY_TASK_FILTERS, tierAsString, findDuplicateTaskTitle,
+  applyFilters, searchVisibleTasks, EMPTY_TASK_FILTERS, tierAsString, findDuplicateTaskTitle, toCalendarDay,
   type AuditLogEntry, type TaskFilterState,
 } from '../lib/data';
 import TaskPanel from './TaskPanel';
@@ -535,9 +535,11 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
   }, [exec, visibleTasks]);
 
   const overdueCount = useMemo(() => {
-    const today = new Date('2026-07-19T02:11:04Z'); // Current simulated environment date
-    today.setHours(0, 0, 0, 0);
-    return tasks.filter(tk => tk.status !== 'deployed' && tk.dueDate && new Date(tk.dueDate) < today).length;
+    const todayDay = toCalendarDay('2026-07-19T02:11:04Z') ?? '2026-07-19';
+    return tasks.filter(tk => {
+      const due = toCalendarDay(tk.dueDate);
+      return tk.status !== 'deployed' && !!due && due < todayDay;
+    }).length;
   }, [tasks]);
 
   const unassignedCount = useMemo(() => {

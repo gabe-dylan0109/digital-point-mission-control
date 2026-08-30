@@ -8,6 +8,7 @@ import {
   deriveDepartmentMetrics,
   tierAsString,
   findDuplicateTaskTitle,
+  fmtDate,
 } from '../lib/data';
 import { createTask, fetchAssignableProfiles, type AssignableProfileRow } from '../app/actions/task.actions';
 import {
@@ -92,9 +93,6 @@ function InteractiveStatusSelect({
     </select>
   );
 }
-
-const fmtDate = (d: string) =>
-  new Date(d).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
 
 // ─── Props ────────────────────────────────────────────────────────────────────
 

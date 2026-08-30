@@ -9,7 +9,7 @@ import { Bloom, EffectComposer } from '@react-three/postprocessing';
 import { KernelSize } from 'postprocessing';
 import * as THREE from 'three';
 import type { Task, User } from '../lib/types';
-import { selectVisibleTasks, toDepartmentSlug, isExecutive, DEPARTMENT_LABELS } from '../lib/data';
+import { selectVisibleTasks, toDepartmentSlug, isExecutive, DEPARTMENT_LABELS, toCalendarDay } from '../lib/data';
 
 /**
  * WORKLOAD TERRAIN — DP-3D-ENCODING-05.
@@ -318,7 +318,8 @@ export function buildTerritories(tasks: Task[], currentUser: User): DepartmentTe
     const entry = byDept.get(slug) ?? { open: [], overdue: 0, people: new Set<string>() };
     entry.open.push(task);
     // Strictly BEFORE today — a task due today is not yet late.
-    if (task.dueDate && task.dueDate < today) entry.overdue += 1;
+    const due = toCalendarDay(task.dueDate);
+    if (due && due < today) entry.overdue += 1;
     if (task.assigneeId) entry.people.add(task.assigneeId);
     byDept.set(slug, entry);
   }
