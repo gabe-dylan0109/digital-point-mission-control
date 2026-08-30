@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import Logo from './Logo';
 import NotificationsPanel from './NotificationsPanel';
+import { usePresence } from './providers/PresenceProvider';
 
 interface SidebarProps {
   currentView: ViewId;
@@ -65,6 +66,7 @@ export default function Sidebar({
   currentView, setCurrentView, currentUser, dark, onToggleTheme, onLogout, onProfileClick, tasks, auditLog
 }: SidebarProps) {
   const exec = isExecutive(currentUser);
+  usePresence();
 
   // Notification states
   const [showNotifications, setShowNotifications] = useState(false);
@@ -214,26 +216,6 @@ export default function Sidebar({
     // listener, so one INSERT fires N handlers and the tray fills with
     // duplicates while the old channels leak.
     return () => {
-      supabase.removeChannel(channel);
-    };
-  }, [supabase, currentUser.id]);
-
-  // Global online/offline. Tracked here so presence survives leaving Messages.
-  useEffect(() => {
-    if (!currentUser.id) return;
-
-    const channel = supabase.channel('global-presence', {
-      config: { presence: { key: currentUser.id } },
-    });
-
-    channel.subscribe(status => {
-      if (status === 'SUBSCRIBED') {
-        void channel.track({ user_id: currentUser.id });
-      }
-    });
-
-    return () => {
-      void channel.untrack();
       supabase.removeChannel(channel);
     };
   }, [supabase, currentUser.id]);

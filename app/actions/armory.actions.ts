@@ -296,6 +296,62 @@ const ARMORY_BUCKET = 'armory_assets';
 const ARMORY_SIGNED_URL_TTL_SECONDS = 3600;
 
 /**
+ * Must match allowed_mime_types on the armory_assets bucket
+ * (migration 20260808120000_hardening_wave_1.sql). Application-layer check
+ * so a stripped/empty Content-Type after the Server Action hop cannot slip
+ * through as application/octet-stream (which the bucket would reject
+ * opaquely) or omit a type entirely (which would bypass the allow-list).
+ */
+const ARMORY_ALLOWED_MIME: readonly string[] = [
+  'image/png', 'image/jpeg', 'image/webp', 'image/gif',
+  'application/pdf',
+  'application/msword',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/vnd.ms-excel',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'application/vnd.ms-powerpoint',
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  'text/plain', 'text/csv',
+  'application/zip', 'application/x-zip-compressed',
+];
+
+/** Extension fallback when File.type is empty after FormData serialization. */
+const ARMORY_EXT_TO_MIME: Record<string, string> = {
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  webp: 'image/webp',
+  gif: 'image/gif',
+  pdf: 'application/pdf',
+  doc: 'application/msword',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  xls: 'application/vnd.ms-excel',
+  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  ppt: 'application/vnd.ms-powerpoint',
+  pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  txt: 'text/plain',
+  csv: 'text/csv',
+  zip: 'application/zip',
+};
+
+const ARMORY_MIME_REJECT =
+  'That file type is not allowed. Upload a PDF, Office document, CSV, ZIP, or common image (PNG, JPEG, WebP, GIF).';
+
+function resolveArmoryContentType(file: File, declaredMime: string): string | { error: string } {
+  const fromFile = file.type.trim().toLowerCase();
+  const fromClient = declaredMime.trim().toLowerCase();
+  let mime = fromFile || fromClient;
+  if (!mime) {
+    const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
+    mime = ARMORY_EXT_TO_MIME[ext] ?? '';
+  }
+  if (!mime || !ARMORY_ALLOWED_MIME.includes(mime)) {
+    return { error: ARMORY_MIME_REJECT };
+  }
+  return mime;
+}
+
+/**
  * createArmoryAsset — accepts FormData so a binary file can cross the Server
  * Action boundary. Next.js serializes File/Blob inside FormData natively; a
  * plain object argument cannot carry one.
@@ -304,11 +360,12 @@ const ARMORY_SIGNED_URL_TTL_SECONDS = 3600;
  *   title      string   required, the asset label
  *   subtitle   string   free-text metadata
  *   file       File     the binary to upload; omit for a link-only asset
+ *   fileMime   string   browser MIME, used when File.type is stripped in transit
  *   url        string   used ONLY when no file is supplied
  *   department string
  *
  * TWO MODES, deliberately both retained:
- *   (a) file supplied  -> upload to Storage, store the public URL
+ *   (a) file supplied  -> upload to Storage, store the storage PATH
  *   (b) no file        -> store the typed `url` as-is
  * Dropping mode (b) would remove the ability to register an asset that lives
  * in Figma or Notion and was never a file we host.
@@ -360,9 +417,14 @@ export async function createArmoryAsset(
       return { error: 'File exceeds the 25 MB limit.' };
     }
 
-    // Path is namespaced per user and made unique per upload. Uniqueness
-    // matters: a stable path plus upsert:true would let one operator
-    // overwrite another's asset by uploading a file of the same name.
+    const declaredMime = (formData.get('fileMime') as string | null) ?? '';
+    const mimeResult = resolveArmoryContentType(file, declaredMime);
+    if (typeof mimeResult !== 'string') return mimeResult;
+
+    // Path is namespaced per user and made unique per upload. The leading
+    // folder is auth.uid() so Storage RLS can bind the object to the caller
+    // (see proposed folder-scoped policies — the application layer already
+    // constructs this prefix from the session, never from client input).
     // Original filename is sanitized — Storage keys are URL path segments,
     // so spaces and separators in a name like "Q3 report/final.pdf" would
     // otherwise create stray folders or an unreachable key.
@@ -372,9 +434,19 @@ export async function createArmoryAsset(
       .slice(-120) || 'asset';
     const path = `${user.id}/${Date.now()}-${safeName}`;
 
+    // Bytes, not the File object: Next.js Server Action FormData can yield a
+    // File whose streaming body is already consumed or whose type is empty.
+    // A Uint8Array plus an explicit Content-Type is what Storage RLS and the
+    // bucket MIME allow-list actually evaluate.
+    const bytes = new Uint8Array(await file.arrayBuffer());
+
+    // upsert:false — paths are unique, and upsert:true is an UPDATE against
+    // storage.objects. Combined with the current bucket-only (not folder-
+    // scoped) UPDATE policy, upsert would let a colliding key overwrite
+    // another operator's object. INSERT-only keeps isolation at this layer.
     const { data: uploaded, error: uploadError } = await supabase.storage
       .from(ARMORY_BUCKET)
-      .upload(path, file, { upsert: true, contentType: file.type || undefined });
+      .upload(path, bytes, { upsert: false, contentType: mimeResult });
 
     if (uploadError) return { error: `Upload failed: ${uploadError.message}` };
 
@@ -386,7 +458,11 @@ export async function createArmoryAsset(
     //
     // A path is also the durable representation: signed URLs expire, so
     // persisting one would rot after an hour. The path never does.
-    url = uploaded.path;
+    const storedPath = uploaded?.path;
+    if (!storedPath || !storedPath.startsWith(`${user.id}/`) || storedPath.includes('..')) {
+      return { error: 'Upload failed: storage path was rejected.' };
+    }
+    url = storedPath;
 
     // A hosted file is a link out of the app, so it carries the 'external'
     // icon unless the caller explicitly chose another. NOTE: the file's MIME

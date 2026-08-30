@@ -1,5 +1,16 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  // Next.js 14 defaults Server Action bodies to 1 MB. Armory uploads travel
+  // as FormData through createArmoryAsset (25 MiB bucket ceiling), so the
+  // default rejected every real document with an opaque body-size error
+  // before Storage RLS or MIME checks ever ran. 28 MB covers 25 MiB plus
+  // multipart overhead. The bucket file_size_limit remains the enforcement
+  // point; this only lets the bytes reach it.
+  experimental: {
+    serverActions: {
+      bodySizeLimit: '28mb',
+    },
+  },
   images: {
     // next/image refuses any remote host not listed here, failing at runtime
     // with "Invalid src prop … hostname is not configured under images in

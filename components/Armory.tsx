@@ -26,6 +26,49 @@ interface ArmoryProps {
 
 type ArmoryTab = 'assets' | 'vault';
 
+/** Mirrors ARMORY_MAX_FILE_BYTES in armory.actions.ts and file_size_limit on the bucket. */
+const MAX_FILE_BYTES = 26214400; // 25 MiB
+
+/**
+ * Must match allowed_mime_types on armory_assets
+ * (migration 20260808120000_hardening_wave_1.sql) and ARMORY_ALLOWED_MIME
+ * in armory.actions.ts. Client-side only — the server and bucket re-check.
+ */
+const ALLOWED_MIME = new Set([
+  'image/png', 'image/jpeg', 'image/webp', 'image/gif',
+  'application/pdf',
+  'application/msword',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/vnd.ms-excel',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'application/vnd.ms-powerpoint',
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  'text/plain', 'text/csv',
+  'application/zip', 'application/x-zip-compressed',
+]);
+
+const EXT_TO_MIME: Record<string, string> = {
+  png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif',
+  pdf: 'application/pdf',
+  doc: 'application/msword',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  xls: 'application/vnd.ms-excel',
+  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  ppt: 'application/vnd.ms-powerpoint',
+  pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  txt: 'text/plain', csv: 'text/csv', zip: 'application/zip',
+};
+
+const MIME_REJECT =
+  'That file type is not allowed. Upload a PDF, Office document, CSV, ZIP, or common image (PNG, JPEG, WebP, GIF).';
+
+function resolveClientMime(file: File): string {
+  const fromType = file.type.trim().toLowerCase();
+  if (fromType) return fromType;
+  const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
+  return EXT_TO_MIME[ext] ?? '';
+}
+
 const ICON_MAP = {
   pin: Pin,
   key: Key,
@@ -124,10 +167,6 @@ export default function Armory({ dark }: ArmoryProps) {
   const [assetUrl, setAssetUrl] = useState('');
 
   // ── Drag-and-drop upload state ────────────────────────────────────────────
-  // Mirrors ARMORY_MAX_FILE_BYTES in armory.actions.ts and file_size_limit on
-  // the bucket. Checked here purely for fast feedback; the server and the
-  // bucket both re-check, so this is convenience, never the enforcement point.
-  const MAX_FILE_BYTES = 26214400; // 25 MiB
   const [assetFile, setAssetFile] = useState<File | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -136,6 +175,10 @@ export default function Armory({ dark }: ArmoryProps) {
     if (!file) return;
     if (file.size > MAX_FILE_BYTES) {
       setAssetError('File exceeds the 25 MB limit.');
+      return;
+    }
+    if (!ALLOWED_MIME.has(resolveClientMime(file))) {
+      setAssetError(MIME_REJECT);
       return;
     }
     setAssetError(null);
@@ -176,25 +219,43 @@ export default function Armory({ dark }: ArmoryProps) {
     payload.set('title', assetLabel);
     payload.set('subtitle', assetMetadata);
     // Both modes stay open. With a file, the server uploads it and stores the
-    // resulting public URL; without one, the typed url is stored as-is, so an
+    // resulting storage path; without one, the typed url is stored as-is, so an
     // asset that lives in Figma or Notion can still be registered.
-    if (assetFile) payload.set('file', assetFile);
-    else payload.set('url', assetUrl);
-
-    const result = await createArmoryAsset(payload);
-    if ('error' in result) {
-      setAssetError(result.error);
+    if (assetFile) {
+      payload.set('file', assetFile);
+      // File.type is often empty after the Server Action hop on Windows /
+      // some browsers. Send the MIME the picker already knew so the server
+      // can set Content-Type for the bucket allow-list.
+      payload.set('fileMime', resolveClientMime(assetFile));
     } else {
-      // Form cleared only on confirmed success — a failed save keeps the
-      // user's input so they can retry rather than silently losing it.
-      setShowNewAsset(false);
-      setAssetLabel('');
-      setAssetMetadata('');
-      setAssetUrl('');
-      setAssetFile(null);
-      await loadAssets();
+      payload.set('url', assetUrl);
     }
-    setAssetBusy(false);
+
+    try {
+      const result = await createArmoryAsset(payload);
+      if ('error' in result) {
+        setAssetError(result.error);
+      } else {
+        // Form cleared only on confirmed success — a failed save keeps the
+        // user's input so they can retry rather than silently losing it.
+        setShowNewAsset(false);
+        setAssetLabel('');
+        setAssetMetadata('');
+        setAssetUrl('');
+        setAssetFile(null);
+        await loadAssets();
+      }
+    } catch (err) {
+      console.error('[Armory] createArmoryAsset threw:', err);
+      const message = err instanceof Error ? err.message : '';
+      setAssetError(
+        /body exceeded|too large|413/i.test(message)
+          ? 'File is too large to upload. Maximum is 25 MB.'
+          : 'The asset could not be saved. Please try again.'
+      );
+    } finally {
+      setAssetBusy(false);
+    }
   };
 
   const handleDeleteAsset = async (id: string) => {
@@ -414,6 +475,7 @@ export default function Armory({ dark }: ArmoryProps) {
                   <input
                     ref={fileInputRef}
                     type="file"
+                    accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.zip,.png,.jpg,.jpeg,.webp,.gif,application/pdf,image/png,image/jpeg,image/webp,image/gif,text/plain,text/csv,application/zip"
                     onChange={e => acceptFile(e.target.files?.[0])}
                     disabled={assetBusy}
                     className="hidden"

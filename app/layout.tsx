@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import PresenceProvider from "../components/providers/PresenceProvider";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -13,7 +14,9 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en" className="dark">
-      <body className="antialiased">{children}</body>
+      <body className="antialiased">
+        <PresenceProvider>{children}</PresenceProvider>
+      </body>
     </html>
   );
 }

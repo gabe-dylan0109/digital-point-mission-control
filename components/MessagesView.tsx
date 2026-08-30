@@ -10,6 +10,7 @@ import {
   openOrCreateThread as openOrCreateThreadAction, fetchOlderMessages,
 } from '../app/actions/dm.actions';
 import { Search, Filter, Info, Plus, Smile, ArrowUp, MessageSquarePlus, X, Check, CheckCheck, AlertCircle, Users } from 'lucide-react';
+import { usePresence } from './providers/PresenceProvider';
 
 // ─── Display helpers ──────────────────────────────────────────────────────────
 
@@ -44,11 +45,6 @@ const TYPING_IDLE_MS = 2000;
 interface ThreadPresence {
   userId: string;
   typing: boolean;
-}
-
-interface GlobalPresence {
-  user_id?: string;
-  userId?: string;
 }
 
 function fmtTime(iso: string): string {
@@ -243,7 +239,7 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
   const typingBroadcastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const typingIdleTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const typingSentRef = useRef(false);
-  const [onlineUserIds, setOnlineUserIds] = useState<Set<string>>(new Set());
+  const { onlineUserIds } = usePresence();
   const [typingUserIds, setTypingUserIds] = useState<Set<string>>(new Set());
 
   const markRead = useCallback(async (threadId: string) => {
@@ -518,36 +514,7 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
     };
   }, [supabase, user.id]);
 
-  // Global online/offline — independent of which thread (if any) is open.
-  useEffect(() => {
-    if (!user.id) return;
-
-    const channel = supabase.channel('global-presence', {
-      config: { presence: { key: user.id } },
-    });
-
-    const applyOnline = () => {
-      const state = channel.presenceState<GlobalPresence>();
-      const ids = Object.values(state)
-        .flat()
-        .map(m => m.user_id ?? m.userId)
-        .filter((id): id is string => Boolean(id) && id !== user.id);
-      setOnlineUserIds(new Set(ids));
-    };
-
-    channel
-      .on('presence', { event: 'sync' }, applyOnline)
-      .on('presence', { event: 'join' }, applyOnline)
-      .on('presence', { event: 'leave' }, applyOnline)
-      .subscribe();
-
-    return () => {
-      supabase.removeChannel(channel);
-      setOnlineUserIds(new Set());
-    };
-  }, [supabase, user.id]);
-
-  // Thread-local typing only. Online/offline is owned by global-presence.
+  // Thread-local typing only. Online/offline is owned by PresenceProvider.
   const stopTyping = useCallback(() => {
     if (typingBroadcastTimer.current) {
       clearTimeout(typingBroadcastTimer.current);
