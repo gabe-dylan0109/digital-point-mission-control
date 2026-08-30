@@ -46,10 +46,10 @@ function isOptimisticId(id: string): boolean {
 const TYPING_DEBOUNCE_MS = 400;
 const TYPING_IDLE_MS = 2000;
 
-function TypingBubble({ dark }: { dark: boolean }) {
+function TypingBubble() {
   return (
     <span
-      className={`dp-typing-bubble ${dark ? 'dp-typing-bubble--dark' : ''}`}
+      className="inline-flex items-center gap-1 rounded-full border bg-blue-500/10 text-blue-400 border-blue-500/20 px-2.5 py-[5px]"
       aria-label="Typing"
     >
       <span className="dp-typing-dot" />
@@ -57,6 +57,20 @@ function TypingBubble({ dark }: { dark: boolean }) {
       <span className="dp-typing-dot" />
     </span>
   );
+}
+
+function threadSnippet(msg: DMMessage | undefined): string {
+  if (!msg) return 'New Conversation';
+  const body = msg.body.trim();
+  const path = msg.attachmentPath;
+  if (path) {
+    if (isImageAttachment(path)) {
+      return '📷 Photo';
+    }
+    const name = filenameFromStoragePath(path);
+    return name ? `📎 ${name}` : '📄 Document';
+  }
+  return body || 'New Conversation';
 }
 
 function fmtTime(iso: string): string {
@@ -1086,7 +1100,7 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
 
                   const isActive  = activeThreadId === thread.threadId;
                   const lastMsg   = thread.messages[thread.messages.length - 1] as DMMessage | undefined;
-                  const snippet   = lastMsg ? lastMsg.body : 'New Conversation';
+                  const snippet   = threadSnippet(lastMsg);
                   const lastTime  = lastMsg ? fmtTime(lastMsg.createdAt) : '';
                   const isPeerTyping = Array.from(typingByUser.values()).includes(thread.threadId);
 
@@ -1127,7 +1141,7 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
                         </div>
                         <div className="flex justify-between items-center gap-2">
                           {isPeerTyping ? (
-                            <TypingBubble dark={dark} />
+                            <TypingBubble />
                           ) : (
                             <p className={`text-sm truncate ${thread.unread > 0 ? t.textStrong : 'text-zinc-500'}`}>
                               {snippet}
