@@ -149,7 +149,13 @@ export default function Sidebar({
             // the initial fetch already returned, and React StrictMode mounts
             // effects twice in development.
             if (prev.some(n => n.id === row.id)) return prev;
-            return [row, ...prev];
+            const chatId = row.url
+              ? new URLSearchParams(row.url.split('?')[1] ?? '').get('chatId')
+              : null;
+            const withoutPending = chatId
+              ? prev.filter(n => n.id !== `pending-dm:${chatId}`)
+              : prev;
+            return [row, ...withoutPending];
           });
         }
       )
@@ -164,6 +170,41 @@ export default function Sidebar({
         payload => {
           const row = payload.new as NotificationRow;
           setLive(prev => prev.map(n => (n.id === row.id ? row : n)));
+        }
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: 'INSERT',
+          schema: 'public',
+          table: 'dm_messages',
+        },
+        payload => {
+          // MessagesView unmounts off the Messages module, so the inbox
+          // channel is gone. This listener keeps the bell live on every
+          // other view. RLS still scopes rows to threads the caller is in.
+          const row = payload.new as {
+            id: string; thread_id: string; sender_id: string; content: string; created_at: string;
+          };
+          if (!row.thread_id || row.sender_id === currentUser.id) return;
+          setLive(prev => {
+            if (prev.some(n =>
+              n.id === `pending-dm:${row.thread_id}`
+              || (n.kind === 'dm_message' && !n.read_at && (n.url ?? '').includes(row.thread_id))
+            )) return prev;
+            const pending: NotificationRow = {
+              id: `pending-dm:${row.thread_id}`,
+              user_id: currentUser.id,
+              actor_id: row.sender_id,
+              kind: 'dm_message',
+              title: 'New message',
+              body: row.content,
+              url: `/?chatId=${row.thread_id}`,
+              read_at: null,
+              created_at: row.created_at,
+            };
+            return [pending, ...prev];
+          });
         }
       )
       .subscribe();

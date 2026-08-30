@@ -4,6 +4,7 @@ import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import type { User, DMThread, DMMessage, DMProfile, Task } from '../lib/types';
 import { isExecutive, selectVisibleTasks } from '../lib/data';
 import { createBrowserClient } from '@supabase/ssr';
+import type { RealtimeChannel } from '@supabase/supabase-js';
 import {
   fetchThreads, sendDM, markThreadRead, fetchMessageableProfiles, createGroupThread,
   openOrCreateThread as openOrCreateThreadAction,
@@ -35,6 +36,14 @@ const DEPT_COLORS: Record<string, string> = {
 
 function isOptimisticId(id: string): boolean {
   return id.startsWith('temp-');
+}
+
+const TYPING_DEBOUNCE_MS = 400;
+const TYPING_IDLE_MS = 2000;
+
+interface ThreadPresence {
+  userId: string;
+  typing: boolean;
 }
 
 function fmtTime(iso: string): string {
@@ -217,6 +226,14 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
   const [isComposing, setIsComposing]         = useState(false);
   const [searchQuery, setSearchQuery]         = useState('');
   const bottomRef = useRef<HTMLDivElement>(null);
+  const activeThreadIdRef = useRef<string | null>(null);
+  activeThreadIdRef.current = activeThreadId;
+  const threadChannelRef = useRef<RealtimeChannel | null>(null);
+  const typingBroadcastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const typingIdleTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const typingSentRef = useRef(false);
+  const [onlineUserIds, setOnlineUserIds] = useState<Set<string>>(new Set());
+  const [typingUserIds, setTypingUserIds] = useState<Set<string>>(new Set());
 
   const markRead = useCallback(async (threadId: string) => {
     if (!threadId) return;
@@ -351,33 +368,45 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
     [activeOthers, profileById]
   );
 
+  const typingLabel = useMemo(() => {
+    const ids = Array.from(typingUserIds);
+    if (ids.length === 0) return null;
+    const names = ids
+      .map(id => profileById.get(id)?.name)
+      .filter((n): n is string => Boolean(n));
+    if (names.length === 0) return 'Someone is typing…';
+    if (names.length === 1) return `${names[0]} is typing…`;
+    if (names.length === 2) return `${names[0]} and ${names[1]} are typing…`;
+    return 'Several people are typing…';
+  }, [typingUserIds, profileById]);
+
+  const otherIsOnline = !!(otherUser && onlineUserIds.has(otherUser.id));
+
   // ── Actions ──────────────────────────────────────────────────────────────
 
-  // ── Realtime: live INSERTs on dm_messages ────────────────────────────
-  // Subscribed per active thread (the server-side `filter` keeps the socket
-  // from shipping traffic for conversations that aren't open). Realtime
-  // respects RLS, so a non-participant receives nothing at all rather than
-  // events they must discard client-side.
+  // ── Realtime: live INSERTs on dm_messages (all of this viewer's threads)
+  // ────────────────────────────────────────────────────────────────────────
+  // No thread_id filter: a message into a background conversation must still
+  // update the sidebar snippet, unread badge, and sort. RLS on dm_messages
+  // is the security boundary — the client never sees a thread it is not in.
+  // Unknown thread_ids (not yet in local state) are ignored rather than
+  // fabricating a conversation row.
   useEffect(() => {
-    if (!activeThreadId) return;
+    if (!user.id) return;
 
     const channel = supabase
-      .channel(`dm-thread-${activeThreadId}`)
+      .channel(`dm-inbox-${user.id}`)
       .on(
         'postgres_changes',
         {
           event: 'INSERT',
           schema: 'public',
           table: 'dm_messages',
-          filter: `thread_id=eq.${activeThreadId}`,
         },
         payload => {
           const row = payload.new as {
             id: string; thread_id: string; sender_id: string; content: string; created_at: string;
           };
-          // Mapped inline rather than via a shared helper: every export from
-          // a 'use server' file is a Server Action, so importing the mapper
-          // would cost a network round trip per received message.
           const incoming: DMMessage = {
             id: row.id,
             threadId: row.thread_id,
@@ -386,28 +415,89 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
             createdAt: row.created_at,
           };
 
-          setDmThreads(prev => prev.map(t => {
-            if (t.threadId !== incoming.threadId) return t;
-            // De-duplicate by primary key. Postgres can deliver an event more
-            // than once (reconnects, overlapping subscriptions), and the
-            // sender receives their own INSERT too — appending blind would
-            // show doubled messages.
-            if (t.messages.some(m => m.id === incoming.id)) return t;
-            // Drop the matching optimistic bubble so the echo replaces it
-            // rather than stacking a second copy.
-            const withoutOptimistic = t.messages.filter(m =>
+          setDmThreads(prev => {
+            const existing = prev.find(t => t.threadId === incoming.threadId);
+            if (!existing) return prev;
+            if (existing.messages.some(m => m.id === incoming.id)) return prev;
+
+            const isActive = incoming.threadId === activeThreadIdRef.current;
+            const withoutOptimistic = existing.messages.filter(m =>
               !(isOptimisticId(m.id) && m.authorId === incoming.authorId && m.body === incoming.body)
             );
-            return {
-              ...t,
+            const unread = isActive
+              ? 0
+              : incoming.authorId === user.id
+                ? existing.unread
+                : existing.unread + 1;
+            const updated = {
+              ...existing,
               messages: [...withoutOptimistic, incoming],
-              // This channel is filtered to the OPEN thread. Incoming mail
-              // is being read on this paint — never increment unread here.
-              unread: 0,
+              unread,
             };
-          }));
+            return [updated, ...prev.filter(t => t.threadId !== incoming.threadId)];
+          });
         }
       )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [supabase, user.id]);
+
+  // Read-receipt UPDATEs + Presence (online / typing) for the open thread.
+  const stopTyping = useCallback(() => {
+    if (typingBroadcastTimer.current) {
+      clearTimeout(typingBroadcastTimer.current);
+      typingBroadcastTimer.current = null;
+    }
+    if (typingIdleTimer.current) {
+      clearTimeout(typingIdleTimer.current);
+      typingIdleTimer.current = null;
+    }
+    typingSentRef.current = false;
+    void threadChannelRef.current?.track({ userId: user.id, typing: false });
+  }, [user.id]);
+
+  const onComposerChange = (value: string) => {
+    setInputText(value);
+    const channel = threadChannelRef.current;
+    if (!channel) return;
+    if (typingIdleTimer.current) clearTimeout(typingIdleTimer.current);
+    if (!typingSentRef.current) {
+      if (typingBroadcastTimer.current) clearTimeout(typingBroadcastTimer.current);
+      typingBroadcastTimer.current = setTimeout(() => {
+        typingSentRef.current = true;
+        void channel.track({ userId: user.id, typing: true });
+      }, TYPING_DEBOUNCE_MS);
+    }
+    typingIdleTimer.current = setTimeout(() => {
+      typingSentRef.current = false;
+      void channel.track({ userId: user.id, typing: false });
+    }, TYPING_IDLE_MS);
+  };
+
+  useEffect(() => {
+    if (!activeThreadId || !user.id) return;
+
+    const channel = supabase.channel(`dm-thread-${activeThreadId}`, {
+      config: { presence: { key: user.id } },
+    });
+    threadChannelRef.current = channel;
+
+    const applyPresence = () => {
+      const state = channel.presenceState<ThreadPresence>();
+      const others = Object.values(state)
+        .flat()
+        .filter(m => m.userId && m.userId !== user.id);
+      setOnlineUserIds(new Set(others.map(m => m.userId)));
+      setTypingUserIds(new Set(others.filter(m => m.typing).map(m => m.userId)));
+    };
+
+    channel
+      .on('presence', { event: 'sync' }, applyPresence)
+      .on('presence', { event: 'join' }, applyPresence)
+      .on('presence', { event: 'leave' }, applyPresence)
       .on(
         'postgres_changes',
         {
@@ -434,12 +524,21 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
           }));
         }
       )
-      .subscribe();
+      .subscribe(status => {
+        if (status === 'SUBSCRIBED') {
+          void channel.track({ userId: user.id, typing: false });
+        }
+      });
 
-    // Tearing the channel down on thread change / unmount prevents a leaked
-    // socket per conversation opened.
     return () => {
+      if (typingBroadcastTimer.current) clearTimeout(typingBroadcastTimer.current);
+      if (typingIdleTimer.current) clearTimeout(typingIdleTimer.current);
+      typingSentRef.current = false;
+      threadChannelRef.current = null;
+      void channel.untrack();
       supabase.removeChannel(channel);
+      setOnlineUserIds(new Set());
+      setTypingUserIds(new Set());
     };
   }, [supabase, activeThreadId, user.id]);
 
@@ -476,6 +575,7 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
     setIsSending(true);
     setThreadsError(null);
     setInputText('');
+    stopTyping();
     setDmThreads(prev => prev.map(t =>
       t.threadId === threadId
         ? { ...t, messages: [...t.messages, optimistic] }
@@ -790,13 +890,20 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
                   className="flex items-center gap-4 text-left hover:opacity-80 focus:outline-none transition-opacity"
                   aria-label="Toggle user card"
                 >
-                  {/* No presence dot — see the W-1 note at the top of this file. */}
-                  <div className="shrink-0">
+                  {/* Presence is live Presence on this thread channel, not a
+                      static map — W-1 forbade fabricated dots, not real ones. */}
+                  <div className="relative shrink-0">
                     <AvatarOrImg user={otherUser} size="sm" />
+                    <span
+                      className={`absolute bottom-0 right-0 h-2.5 w-2.5 rounded-full ring-2 ${dark ? 'ring-bgMessages' : 'ring-white'} ${
+                        otherIsOnline ? 'bg-emerald-400' : 'bg-zinc-500'
+                      }`}
+                      aria-label={otherIsOnline ? 'Online' : 'Offline'}
+                    />
                   </div>
                   <div>
                     <p className={`font-semibold ${t.textH}`}>{otherUser.name}</p>
-                    <p className="text-xs text-zinc-500">{otherUser.department}</p>
+                    <p className="text-xs text-zinc-500">{otherIsOnline ? 'Online' : otherUser.department}</p>
                   </div>
                 </button>
                 )}
@@ -908,6 +1015,9 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
 
             {/* Send form */}
             <div className={`p-5 pt-2 ${dark ? 'bg-bgMessages' : 'bg-white'} relative`}>
+              {typingLabel && (
+                <p className="mb-1.5 px-1 text-[11px] text-zinc-500 italic">{typingLabel}</p>
+              )}
               {/* Emoji Picker Popover Stub */}
               {showEmojiPicker && (
                 <div className="absolute bottom-20 right-6 z-30 w-72 p-4 rounded-2xl border shadow-2xl bg-zinc-950 border-zinc-800 text-zinc-300 animate-in fade-in slide-in-from-bottom-2 duration-150">
@@ -988,7 +1098,7 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
                 <input
                   id="message-input"
                   value={inputText}
-                  onChange={e => setInputText(e.target.value)}
+                  onChange={e => onComposerChange(e.target.value)}
                   className={`flex-1 bg-transparent px-2 py-2 text-sm ${t.textH} outline-none placeholder:text-zinc-500`}
                   placeholder={`Message ${otherUser.name}…`}
                 />
