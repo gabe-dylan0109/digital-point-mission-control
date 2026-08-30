@@ -8,7 +8,7 @@ import {
   fetchThreads, sendDM, markThreadRead, fetchMessageableProfiles, createGroupThread,
   openOrCreateThread as openOrCreateThreadAction,
 } from '../app/actions/dm.actions';
-import { Search, Filter, Info, Plus, Smile, ArrowUp, MessageSquarePlus, X, Check, Users } from 'lucide-react';
+import { Search, Filter, Info, Plus, Smile, ArrowUp, MessageSquarePlus, X, Check, CheckCheck, Users } from 'lucide-react';
 
 // ─── Display helpers ──────────────────────────────────────────────────────────
 
@@ -39,6 +39,17 @@ function fmtTime(iso: string): string {
   } catch {
     return iso;
   }
+}
+
+/** True when at least one other participant's last_read_at is at or after this send. */
+function isReadByRecipient(
+  createdAt: string,
+  participants: { userId: string; lastReadAt: string | null }[],
+  viewerId: string,
+): boolean {
+  return participants.some(
+    p => p.userId !== viewerId && p.lastReadAt !== null && p.lastReadAt >= createdAt,
+  );
 }
 
 /**
@@ -333,32 +344,6 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
     [activeOthers, profileById]
   );
 
-  /**
-   * Read receipt for the viewer's most recent message in the active thread.
-   *
-   * A participant counts as having read it when their last_read_at is at or
-   * after that message's createdAt. Returns null when there is nothing to
-   * report, so the UI renders nothing rather than an empty element.
-   */
-  const readReceipt = useMemo(() => {
-    if (!activeThread) return null;
-    const mine = [...activeThread.messages].reverse().find(m => m.authorId === user.id);
-    if (!mine) return null;
-
-    const readers = activeThread.participants
-      .filter(p => p.userId !== user.id && p.lastReadAt !== null && p.lastReadAt >= mine.createdAt)
-      .map(p => profileById.get(p.userId)?.name)
-      .filter((n): n is string => Boolean(n));
-
-    if (readers.length === 0) return null;
-    // Named for one or two readers; aggregated beyond that so a large group
-    // does not produce an unreadable wall of names.
-    const label = readers.length <= 2
-      ? `Read by ${readers.join(' and ')}`
-      : `Read by ${readers.length} people`;
-    return { label, messageId: mine.id };
-  }, [activeThread, user.id, profileById]);
-
   // ── Actions ──────────────────────────────────────────────────────────────
 
   // ── Realtime: live INSERTs on dm_messages ────────────────────────────
@@ -407,6 +392,32 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
               // This channel is filtered to the OPEN thread. Incoming mail
               // is being read on this paint — never increment unread here.
               unread: 0,
+            };
+          }));
+        }
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: 'UPDATE',
+          schema: 'public',
+          table: 'dm_participants',
+          filter: `thread_id=eq.${activeThreadId}`,
+        },
+        payload => {
+          const row = payload.new as {
+            thread_id: string;
+            user_id: string;
+            last_read_at: string | null;
+          };
+          if (!row.thread_id || !row.user_id) return;
+          setDmThreads(prev => prev.map(t => {
+            if (t.threadId !== row.thread_id) return t;
+            return {
+              ...t,
+              participants: t.participants.map(p =>
+                p.userId === row.user_id ? { ...p, lastReadAt: row.last_read_at } : p
+              ),
             };
           }));
         }
@@ -837,21 +848,19 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
                         <span className="whitespace-pre-wrap mb-1">{msg.body}</span>
                         <div className={`flex items-center gap-1.5 self-end font-mono text-[10px] ${isMe ? 'text-blue-200' : 'text-zinc-500'}`}>
                           {fmtTime(msg.createdAt)}
+                          {isMe && (
+                            isReadByRecipient(msg.createdAt, activeThread.participants, user.id) ? (
+                              <CheckCheck size={12} strokeWidth={2.5} aria-label="Read" className="shrink-0" />
+                            ) : (
+                              <Check size={12} strokeWidth={2.5} aria-label="Sent" className="shrink-0" />
+                            )
+                          )}
                         </div>
                       </div>
                     </div>
                   </div>
                 );
               })}
-              {/* Read receipt — sits under the viewer's most recent message.
-                  Subdued on purpose: it is reassurance, not content. */}
-              {readReceipt && (
-                <div className="flex justify-end pr-1">
-                  <span className="text-sm text-zinc-500 leading-relaxed">
-                    {readReceipt.label}
-                  </span>
-                </div>
-              )}
               <div ref={bottomRef} />
             </div>
 
