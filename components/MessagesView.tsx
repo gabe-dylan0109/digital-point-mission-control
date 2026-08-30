@@ -9,8 +9,13 @@ import {
   fetchThreads, sendDM, markThreadRead, fetchMessageableProfiles, createGroupThread,
   openOrCreateThread as openOrCreateThreadAction, fetchOlderMessages,
 } from '../app/actions/dm.actions';
-import { Search, Filter, Info, Plus, Smile, ArrowUp, MessageSquarePlus, X, Check, CheckCheck, AlertCircle, Users } from 'lucide-react';
+import { getSignedStorageUrls } from '../app/actions/armory.actions';
+import { Search, Filter, Info, Plus, Smile, ArrowUp, MessageSquarePlus, X, Check, CheckCheck, AlertCircle, Users, Paperclip, Download } from 'lucide-react';
 import { usePresence } from './providers/PresenceProvider';
+import {
+  ATTACHMENT_ACCEPT, ATTACHMENT_IMAGE_ACCEPT, validateAttachmentFile,
+  buildOwnedScopedPath, filenameFromStoragePath, isImageAttachment,
+} from '../lib/storage-upload';
 
 // ─── Display helpers ──────────────────────────────────────────────────────────
 
@@ -102,6 +107,53 @@ function AvatarOrImg({
     >
       {user.initials}
     </div>
+  );
+}
+
+function AttachmentBlock({
+  path,
+  url,
+  isMe,
+}: {
+  path?: string | null;
+  url?: string | null;
+  isMe: boolean;
+}) {
+  if (!path && !url) return null;
+  const name = filenameFromStoragePath(path || 'file');
+  const href = url || undefined;
+  const image = isImageAttachment(path || url || '');
+  const linkClass = isMe
+    ? 'text-blue-100 hover:text-white underline decoration-blue-300/60'
+    : 'text-cyan-400 hover:text-cyan-300 underline decoration-cyan-700/60';
+
+  if (image && href) {
+    return (
+      <a href={href} target="_blank" rel="noopener noreferrer" className="block mb-2 -mx-1">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src={href}
+          alt={name}
+          className="max-h-48 max-w-full rounded-xl object-cover"
+        />
+      </a>
+    );
+  }
+
+  if (!href) {
+    return <p className="text-xs opacity-70 mb-1">{name}</p>;
+  }
+
+  return (
+    <a
+      href={href + (href.includes('?') ? '&' : '?') + 'download='}
+      target="_blank"
+      rel="noopener noreferrer"
+      className={`inline-flex items-center gap-1.5 text-xs font-medium mb-1 ${linkClass}`}
+    >
+      <Download size={12} className="shrink-0" />
+      <span className="truncate max-w-[220px]">{name}</span>
+    </a>
   );
 }
 
@@ -272,6 +324,10 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
   const [isMuted, setIsMuted]                         = useState(false);
   const [showEmojiPicker, setShowEmojiPicker]         = useState(false);
   const [showAttachMenu, setShowAttachMenu]           = useState(false);
+  const [pendingFile, setPendingFile]                 = useState<File | null>(null);
+  const [attachError, setAttachError]                 = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const mediaInputRef = useRef<HTMLInputElement>(null);
   // sentToArmory removed with the Shared Assets mock — it tracked which of
   // four hardcoded fake files had been "sent" to a repository it never wrote
   // to. Orphaned by that deletion.
@@ -281,6 +337,8 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
     setShowIdentityPopover(false);
     setShowEmojiPicker(false);
     setShowAttachMenu(false);
+    setPendingFile(null);
+    setAttachError(null);
   }, [activeThreadId]);
 
   // Auto-select first thread on mount / after compose closes
@@ -475,6 +533,7 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
         payload => {
           const row = payload.new as {
             id: string; thread_id: string; sender_id: string; content: string; created_at: string;
+            attachment_url?: string | null;
           };
           const incoming: DMMessage = {
             id: row.id,
@@ -482,7 +541,26 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
             authorId: row.sender_id,
             body: row.content,
             createdAt: row.created_at,
+            attachmentPath: row.attachment_url ?? null,
           };
+
+          if (incoming.attachmentPath) {
+            void getSignedStorageUrls('message_attachments', [incoming.attachmentPath]).then(map => {
+              const signed = incoming.attachmentPath ? map[incoming.attachmentPath] : undefined;
+              if (!signed) return;
+              setDmThreads(prev => prev.map(t => {
+                if (t.threadId !== incoming.threadId) return t;
+                return {
+                  ...t,
+                  messages: t.messages.map(m =>
+                    m.id === incoming.id || m.attachmentPath === incoming.attachmentPath
+                      ? { ...m, attachmentUrl: signed }
+                      : m
+                  ),
+                };
+              }));
+            });
+          }
 
           setDmThreads(prev => {
             const existing = prev.find(t => t.threadId === incoming.threadId);
@@ -653,9 +731,9 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
     }));
   }, []);
 
-  const deliverOptimistic = useCallback(async (threadId: string, tempId: string, body: string) => {
+  const deliverOptimistic = useCallback(async (threadId: string, tempId: string, body: string, attachmentPath?: string | null) => {
     try {
-      const result = await sendDM(threadId, body);
+      const result = await sendDM(threadId, body, attachmentPath);
       if ('error' in result) {
         markOptimisticError(threadId, tempId);
         return;
@@ -680,16 +758,58 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
         messages: t.messages.map(m => (m.id === tempId ? { ...m, status: 'sending' as const } : m)),
       };
     }));
-    await deliverOptimistic(activeThreadId, tempId, failed.body);
+    await deliverOptimistic(activeThreadId, tempId, failed.body, failed.attachmentPath);
   }, [activeThreadId, dmThreads, deliverOptimistic]);
+
+  const acceptPendingFile = (file: File | undefined) => {
+    if (!file) return;
+    const check = validateAttachmentFile(file);
+    if ('error' in check) {
+      setAttachError(check.error);
+      setPendingFile(null);
+      return;
+    }
+    setAttachError(null);
+    setPendingFile(file);
+    setShowAttachMenu(false);
+  };
 
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
     const body = inputText.trim();
-    if (!body || !activeThreadId || isSending) return;
+    const file = pendingFile;
+    if ((!body && !file) || !activeThreadId || isSending) return;
 
     const threadId = activeThreadId;
     const tempId = `temp-${crypto.randomUUID()}`;
+
+    setIsSending(true);
+    setThreadsError(null);
+    setAttachError(null);
+
+    let uploadedPath: string | null = null;
+    let previewUrl: string | null = null;
+
+    if (file) {
+      const check = validateAttachmentFile(file);
+      if ('error' in check) {
+        setAttachError(check.error);
+        setIsSending(false);
+        return;
+      }
+      const path = buildOwnedScopedPath(user.id, threadId, file.name);
+      const { error: uploadError } = await supabase.storage
+        .from('message_attachments')
+        .upload(path, file, { upsert: false, contentType: check.mime });
+      if (uploadError) {
+        setAttachError(`Upload failed: ${uploadError.message}`);
+        setIsSending(false);
+        return;
+      }
+      uploadedPath = path;
+      previewUrl = URL.createObjectURL(file);
+    }
+
     const optimistic: DMMessage = {
       id: tempId,
       threadId,
@@ -697,11 +817,14 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
       body,
       createdAt: new Date().toISOString(),
       status: 'sending',
+      attachmentPath: uploadedPath,
+      attachmentUrl: previewUrl,
     };
 
-    setIsSending(true);
-    setThreadsError(null);
     setInputText('');
+    setPendingFile(null);
+    if (fileInputRef.current) fileInputRef.current.value = '';
+    if (mediaInputRef.current) mediaInputRef.current.value = '';
     stopTyping();
     setDmThreads(prev => prev.map(t =>
       t.threadId === threadId
@@ -709,7 +832,7 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
         : t
     ));
 
-    await deliverOptimistic(threadId, tempId, body);
+    await deliverOptimistic(threadId, tempId, body, uploadedPath);
     setIsSending(false);
   };
 
@@ -1106,7 +1229,8 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
                             ? 'bg-blue-600 text-white rounded-tr-sm shadow-md shadow-blue-900/20'
                             : `${t.bubbleThem} rounded-tl-sm`
                       }`}>
-                        <span className="whitespace-pre-wrap mb-1">{msg.body}</span>
+                        <AttachmentBlock path={msg.attachmentPath} url={msg.attachmentUrl} isMe={isMe} />
+                        {msg.body ? <span className="whitespace-pre-wrap mb-1">{msg.body}</span> : null}
                         <div className={`flex items-center gap-1.5 self-end font-mono text-[10px] ${isError ? 'text-red-200' : isMe ? 'text-blue-200' : 'text-zinc-500'}`}>
                           {fmtTime(msg.createdAt)}
                           {isMe && isError && (
@@ -1166,11 +1290,45 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
                 </div>
               )}
 
+              {(pendingFile || attachError) && (
+                <div className="mb-2 px-1 flex items-center gap-2">
+                  {pendingFile && (
+                    <span className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs ${dark ? 'border-zinc-700 text-zinc-300' : 'border-zinc-300 text-zinc-700'}`}>
+                      <Paperclip size={11} />
+                      <span className="truncate max-w-[180px]">{pendingFile.name}</span>
+                      <button
+                        type="button"
+                        onClick={() => { setPendingFile(null); setAttachError(null); }}
+                        className="text-zinc-500 hover:text-zinc-300"
+                        aria-label="Remove attachment"
+                      >
+                        <X size={12} />
+                      </button>
+                    </span>
+                  )}
+                  {attachError && <p className="text-xs font-medium text-rose-400">{attachError}</p>}
+                </div>
+              )}
+
               <form
                 id="message-send-form"
                 onSubmit={handleSend}
                 className={`flex items-center gap-3 ${t.threadInput} rounded-full p-2 pl-4 border transition-colors shadow-sm`}
               >
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept={ATTACHMENT_ACCEPT}
+                  className="hidden"
+                  onChange={e => { acceptPendingFile(e.target.files?.[0]); e.target.value = ''; }}
+                />
+                <input
+                  ref={mediaInputRef}
+                  type="file"
+                  accept={ATTACHMENT_IMAGE_ACCEPT}
+                  className="hidden"
+                  onChange={e => { acceptPendingFile(e.target.files?.[0]); e.target.value = ''; }}
+                />
                 {/* Attachment Menu Popover */}
                 <div className="relative">
                   <button
@@ -1198,24 +1356,30 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
                       <div className="px-4 pt-3.5 pb-1.5 text-[10px] font-bold uppercase tracking-wider text-zinc-500">
                         Attach
                       </div>
-                      {[
-                        { id: 'attach-upload-file', icon: '📎', label: 'Upload File', sub: 'Any format · 25 MB max' },
-                        { id: 'attach-share-media', icon: '🖼️', label: 'Share Media', sub: 'Photo or video' },
-                      ].map(item => (
-                        <button
-                          key={item.id}
-                          id={item.id}
-                          type="button"
-                          onClick={() => setShowAttachMenu(false)}
-                          className="w-full flex items-center gap-3 px-4 py-3 hover:bg-zinc-900/80 transition-colors text-left last:mb-1"
-                        >
-                          <span className="text-base leading-none">{item.icon}</span>
-                          <div>
-                            <div className="text-xs font-semibold text-zinc-200">{item.label}</div>
-                            <div className="text-[10px] text-zinc-500 mt-0.5">{item.sub}</div>
-                          </div>
-                        </button>
-                      ))}
+                      <button
+                        id="attach-upload-file"
+                        type="button"
+                        onClick={() => { setShowAttachMenu(false); fileInputRef.current?.click(); }}
+                        className="w-full flex items-center gap-3 px-4 py-3 hover:bg-zinc-900/80 transition-colors text-left"
+                      >
+                        <span className="text-base leading-none">📎</span>
+                        <div>
+                          <div className="text-xs font-semibold text-zinc-200">Upload File</div>
+                          <div className="text-[10px] text-zinc-500 mt-0.5">PDF, Office, ZIP, images · 25 MB max</div>
+                        </div>
+                      </button>
+                      <button
+                        id="attach-share-media"
+                        type="button"
+                        onClick={() => { setShowAttachMenu(false); mediaInputRef.current?.click(); }}
+                        className="w-full flex items-center gap-3 px-4 py-3 hover:bg-zinc-900/80 transition-colors text-left last:mb-1"
+                      >
+                        <span className="text-base leading-none">🖼️</span>
+                        <div>
+                          <div className="text-xs font-semibold text-zinc-200">Share Media</div>
+                          <div className="text-[10px] text-zinc-500 mt-0.5">Photo · 25 MB max</div>
+                        </div>
+                      </button>
                     </div>
                   )}
                 </div>
@@ -1238,7 +1402,7 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
                   <button
                     id="message-send-btn"
                     type="submit"
-                    disabled={!inputText.trim()}
+                    disabled={(!inputText.trim() && !pendingFile) || isSending}
                     className="w-10 h-10 rounded-full bg-blue-600 flex items-center justify-center text-white hover:bg-blue-500 disabled:opacity-40 transition-colors shadow-md shadow-blue-900/30"
                     aria-label="Send message"
                   >
@@ -1322,23 +1486,31 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
                   );
                 })()}
 
-                {/* Shared Assets — MOCK PURGED.
-                    Four fabricated files (architecture.pdf, schema_v2.json,
-                    figma_mockup_link, prod_logs.txt) were hardcoded here with
-                    invented sizes, plus a "Send to Armory" button that wrote
-                    nowhere — it only added the name to a local Set. An
-                    operator could plausibly have believed a real document had
-                    been filed into the Armory.
-                    DM attachments have no backing table (dm_messages holds
-                    only id/thread_id/sender_id/content/created_at), so the
-                    honest state is an empty one rather than a disabled
-                    facsimile. */}
+                {/* Shared Assets — files actually sent in this thread. */}
                 <div className="space-y-3">
                   <h4 className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest">Shared Assets</h4>
-                  <div className={`rounded-xl border border-dashed px-4 py-6 text-center ${dark ? 'border-zinc-800' : 'border-zinc-300'}`}>
-                    <p className="text-xs text-zinc-500">No files shared in this conversation.</p>
-                    <p className="mt-1 text-[10px] text-zinc-600">Attachments are not yet supported in messages.</p>
-                  </div>
+                  {(() => {
+                    const shared = activeThread.messages.filter(m => m.attachmentPath);
+                    if (shared.length === 0) {
+                      return (
+                        <div className={`rounded-xl border border-dashed px-4 py-6 text-center ${dark ? 'border-zinc-800' : 'border-zinc-300'}`}>
+                          <p className="text-xs text-zinc-500">No files shared in this conversation.</p>
+                        </div>
+                      );
+                    }
+                    return (
+                      <div className="space-y-1.5">
+                        {shared.map(m => (
+                          <AttachmentBlock
+                            key={m.id}
+                            path={m.attachmentPath}
+                            url={m.attachmentUrl}
+                            isMe={false}
+                          />
+                        ))}
+                      </div>
+                    );
+                  })()}
                 </div>
 
               </div>

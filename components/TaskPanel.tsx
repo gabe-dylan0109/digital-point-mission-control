@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Task, TaskComment, TaskStatus, TaskPriority, User, ArmoryAsset } from '../lib/types';
-import { fetchArmoryAssets, fetchArmoryDocuments, type ArmoryDocumentRow } from '../app/actions/armory.actions';
+import { fetchArmoryAssets, fetchArmoryDocuments, getSignedStorageUrls, type ArmoryDocumentRow } from '../app/actions/armory.actions';
+import { createBrowserClient } from '@supabase/ssr';
 
 /** Canonical priority vocabulary — uppercase, matching the DB column. */
 const TASK_PRIORITIES: TaskPriority[] = ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'];
@@ -39,9 +40,14 @@ import {
 import {
   CircleDashed, Timer, Eye, CheckCircle2, X, AlertTriangle,
   Package, MessageSquare, Lock, Pin, Key, Database, ExternalLink, BookOpen, FileX2,
+  Paperclip, Download, Loader2, Upload,
 } from 'lucide-react';
 import { SOPContent } from './KnowledgeVault';
 import { safeHref } from '../lib/safe-url';
+import {
+  ATTACHMENT_ACCEPT, validateAttachmentFile, buildOwnedScopedPath,
+  filenameFromStoragePath, isImageAttachment,
+} from '../lib/storage-upload';
 
 const ALL_STATUSES: { key: TaskStatus; label: string; tier3Label?: string; icon: React.ElementType }[] = [
   { key: 'backlog',     label: 'Backlog',     icon: CircleDashed },
@@ -114,6 +120,17 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
   // missing/unknown department is coerced to 'Unassigned' + unmapped: true.
   const [draftTask, setDraftTask] = useState<Task>(() => normalizeTask(task));
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [attachBusy, setAttachBusy] = useState(false);
+  const [attachError, setAttachError] = useState<string | null>(null);
+  const [signedAttachments, setSignedAttachments] = useState<Record<string, string>>({});
+  const attachInputRef = useRef<HTMLInputElement>(null);
+  const supabase = useMemo(
+    () => createBrowserClient(
+      process.env.NEXT_PUBLIC_SUPABASE_URL!,
+      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
+    ),
+    []
+  );
   /**
    * TITLE PERSISTENCE FIX. Surfaces a rejected save (duplicate title, or any
    * other server-side refusal) so the operator sees why nothing changed.
@@ -199,6 +216,21 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
     [currentUser, draftTask, armoryAssets]
   );
 
+  const hostedPaths = draftTask.attachmentUrls ?? [];
+
+  useEffect(() => {
+    const paths = draftTask.attachmentUrls ?? [];
+    if (paths.length === 0) {
+      setSignedAttachments({});
+      return;
+    }
+    let cancelled = false;
+    getSignedStorageUrls('task_attachments', paths)
+      .then(map => { if (!cancelled) setSignedAttachments(map); })
+      .catch(() => { if (!cancelled) setSignedAttachments({}); });
+    return () => { cancelled = true; };
+  }, [draftTask.attachmentUrls]);
+
   // Linked SOPs — LIVE public.armory_documents, replacing the fabricated
   // SOP_DOCUMENTS wiki array (W-2). Same source and same fetch the Knowledge
   // Vault already reads, so a document opened from a task and the same
@@ -274,6 +306,66 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
     () => canEditTaskFields(currentUser, draftTask, tierById),
     [currentUser, draftTask, tierById]
   );
+
+  const handleAttachFiles = async (list: FileList | null) => {
+    if (!list?.length) return;
+    if (!task.rowId) {
+      setAttachError('This task has no database id, so a file cannot be attached.');
+      return;
+    }
+    if (!canEditFields) {
+      setAttachError('You do not have permission to attach files to this task.');
+      return;
+    }
+
+    const files = Array.from(list);
+    setAttachBusy(true);
+    setAttachError(null);
+
+    const uploaded: string[] = [];
+    try {
+      for (const file of files) {
+        const check = validateAttachmentFile(file);
+        if ('error' in check) {
+          setAttachError(check.error);
+          setAttachBusy(false);
+          return;
+        }
+        const path = buildOwnedScopedPath(currentUser.id, task.rowId, file.name);
+        const { error: uploadError } = await supabase.storage
+          .from('task_attachments')
+          .upload(path, file, { upsert: false, contentType: check.mime });
+        if (uploadError) {
+          setAttachError(`Upload failed: ${uploadError.message}`);
+          setAttachBusy(false);
+          return;
+        }
+        uploaded.push(path);
+      }
+
+      const result = await updateTaskDetails(task.id, { attachmentUrls: uploaded });
+      if ('error' in result) {
+        setAttachError(result.error);
+        setAttachBusy(false);
+        return;
+      }
+
+      const existing = draftTask.attachmentUrls ?? [];
+      const merged = [...existing];
+      for (const p of uploaded) {
+        if (!merged.includes(p)) merged.push(p);
+      }
+      const next = { ...draftTask, attachmentUrls: merged };
+      setDraftTask(next);
+      onUpdate(next);
+    } catch (err) {
+      console.error('[TaskPanel] attachment upload threw:', err);
+      setAttachError('The file could not be attached. Please try again.');
+    } finally {
+      setAttachBusy(false);
+      if (attachInputRef.current) attachInputRef.current.value = '';
+    }
+  };
 
   const assignableUsers = useMemo(
     () => assignableProfiles
@@ -1036,8 +1128,72 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
 
           {activeTab === 'files' && (
             <>
+            <div className="mb-4">
+              <input
+                ref={attachInputRef}
+                type="file"
+                accept={ATTACHMENT_ACCEPT}
+                multiple
+                className="hidden"
+                disabled={attachBusy || !canEditFields}
+                onChange={e => { void handleAttachFiles(e.target.files); }}
+              />
+              <button
+                type="button"
+                onClick={() => attachInputRef.current?.click()}
+                disabled={attachBusy || !canEditFields || !task.rowId}
+                className={`inline-flex items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-semibold uppercase tracking-wide disabled:opacity-50 disabled:cursor-not-allowed ${
+                  dark ? 'border-zinc-700 text-zinc-200 hover:border-zinc-500' : 'border-zinc-300 text-zinc-800 hover:border-zinc-500'
+                }`}
+              >
+                {attachBusy ? <Loader2 size={13} className="animate-spin" /> : <Upload size={13} />}
+                {attachBusy ? 'Uploading…' : 'Attach files'}
+              </button>
+              <p className={`mt-1.5 text-[11px] ${label}`}>PDF, Office, ZIP, or images · 25 MB each</p>
+              {attachError && <p className="mt-1.5 text-xs font-medium text-rose-400">{attachError}</p>}
+            </div>
+
+            {hostedPaths.length > 0 && (
+              <div className="space-y-2 mb-6">
+                <p className={`text-xs font-semibold uppercase tracking-wide ${label}`}>Attached files</p>
+                {hostedPaths.map(path => {
+                  const href = signedAttachments[path];
+                  const name = filenameFromStoragePath(path);
+                  const image = isImageAttachment(path);
+                  return (
+                    <div
+                      key={path}
+                      className={`flex items-center gap-3 rounded-xl border p-3 ${dark ? 'border-zinc-800' : 'border-zinc-400'}`}
+                    >
+                      {image && href ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img src={href} alt={name} className="h-10 w-10 rounded-lg object-cover shrink-0" />
+                      ) : (
+                        <Paperclip size={16} className={`shrink-0 ${label}`} />
+                      )}
+                      <div className="min-w-0 flex-1">
+                        <p className={`text-sm font-medium truncate ${dark ? 'text-white' : 'text-zinc-900'}`}>{name}</p>
+                      </div>
+                      {href ? (
+                        <a
+                          href={href + (href.includes('?') ? '&' : '?') + 'download='}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className={`inline-flex items-center gap-1 text-xs font-medium ${dark ? 'text-cyan-400' : 'text-cyan-700'}`}
+                        >
+                          <Download size={12} /> Open
+                        </a>
+                      ) : (
+                        <span className={`text-[11px] ${label}`}>Signing…</span>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
             <div className="space-y-2">
-              {resolvedAttachments.length === 0 ? (
+              {resolvedAttachments.length === 0 && hostedPaths.length === 0 ? (
                 /* DP-FIND-71 — the large "No Document Linked" panel now renders
                    ONLY when the tab is genuinely empty, i.e. no Armory assets
                    AND no linked SOPs. It previously keyed on attachments alone,
@@ -1053,7 +1209,7 @@ export default function TaskPanel({ task, currentUser, dark, showDelete, onClose
                   <div className={`rounded-xl border border-dashed py-8 px-6 text-center ${dark ? 'border-zinc-800' : 'border-zinc-300'}`}>
                     <FileX2 size={20} className={`mx-auto mb-2 ${label}`} />
                     <p className={`text-xs font-semibold ${dark ? 'text-zinc-300' : 'text-zinc-700'}`}>No Document Linked</p>
-                    <p className={`mt-1 text-xs ${label}`}>No Armory assets or SOPs are attached to this task.</p>
+                    <p className={`mt-1 text-xs ${label}`}>No files, Armory assets, or SOPs are attached to this task.</p>
                   </div>
                 ) : (
                   <p className={`text-xs ${label}`}>No Armory assets attached — see Linked SOPs below.</p>

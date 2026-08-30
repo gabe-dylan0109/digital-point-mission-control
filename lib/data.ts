@@ -246,7 +246,7 @@ export function normalizeTask(task: Task): Task {
  *   - priority (on the row) has no destination field on Task at all yet
  *     and is dropped here.
  */
-export function mapTaskRowToTask(row: { id: string; display_id: string; title: string; department: string; status: string; created_by: string; due_date?: string | null; assignee_id?: string | null; parent_task_id?: string | null; description?: string | null; priority?: string | null; classification?: string | null; project_id?: string | null }): Task {
+export function mapTaskRowToTask(row: { id: string; display_id: string; title: string; department: string; status: string; created_by: string; due_date?: string | null; assignee_id?: string | null; parent_task_id?: string | null; description?: string | null; priority?: string | null; classification?: string | null; project_id?: string | null; attachment_urls?: string[] | null }): Task {
   return {
     id: row.display_id || row.id,
     // DP-FIND-81: the ACTUAL primary key, carried alongside the display key so
@@ -307,6 +307,7 @@ export function mapTaskRowToTask(row: { id: string; display_id: string; title: s
     // existed; 20260814120000 added one, and the swimlane grouping depends
     // entirely on it.
     projectId: row.project_id ?? undefined,
+    attachmentUrls: row.attachment_urls ?? [],
   };
 }
 

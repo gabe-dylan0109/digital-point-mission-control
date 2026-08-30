@@ -162,6 +162,55 @@ export async function getSignedAvatarUrls(
   return out;
 }
 
+const SIGNABLE_BUCKETS = ['avatars', 'armory_assets', 'message_attachments', 'task_attachments'] as const;
+type SignableBucket = (typeof SIGNABLE_BUCKETS)[number];
+
+function isSignableBucket(bucket: string): bucket is SignableBucket {
+  return (SIGNABLE_BUCKETS as readonly string[]).includes(bucket);
+}
+
+/**
+ * Mints short-lived signed URLs for private storage objects.
+ * Bucket is allow-listed so a caller cannot ask this action to sign an
+ * arbitrary bucket. Unsignable paths are simply absent from the result.
+ */
+export async function getSignedStorageUrls(
+  bucket: string,
+  paths: string[]
+): Promise<Record<string, string>> {
+  const supabase = getSupabaseServerClient();
+
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) {
+    throw new Error('Unauthorized');
+  }
+
+  if (!isSignableBucket(bucket)) return {};
+
+  const out: Record<string, string> = {};
+  const toSign: string[] = [];
+
+  for (const p of paths) {
+    if (!p) continue;
+    if (/^https?:\/\//i.test(p)) out[p] = p;
+    else if (!toSign.includes(p)) toSign.push(p);
+  }
+
+  if (toSign.length === 0) return out;
+
+  const { data: signed, error } = await supabase.storage
+    .from(bucket)
+    .createSignedUrls(toSign, AVATAR_SIGNED_URL_TTL_SECONDS);
+
+  if (error || !signed) return out;
+
+  for (const entry of signed) {
+    if (entry.path && entry.signedUrl && !entry.error) out[entry.path] = entry.signedUrl;
+  }
+
+  return out;
+}
+
 
 // ═════════════════════════════════════════════════════════════════════════
 // ARMORY ASSETS (public.armory_assets) — the shared asset register.

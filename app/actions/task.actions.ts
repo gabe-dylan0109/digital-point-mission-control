@@ -6,6 +6,7 @@ import { revalidatePath } from 'next/cache';
 import { emitNotification } from './notification.actions';
 import type { TaskStatus } from '../../lib/types';
 import { toCalendarDay } from '../../lib/data';
+import { isOwnedScopedPath } from '../../lib/storage-upload';
 
 // Not exported — a 'use server' file may only export async functions, and
 // this is just shared setup, not an action of its own. Mirrors the exact
@@ -141,6 +142,8 @@ export interface TaskRow {
    * of due_date/parent_task_id once did.
    */
   classification: 'standard' | 'executive';
+  /** Local override until 20260830053747 is applied remotely. */
+  attachment_urls?: string[] | null;
 }
 
 /**
@@ -612,6 +615,12 @@ export interface UpdateTaskDetailsInput {
    * makes that existing UI capability actually persist.
    */
   status?: TaskStatus;
+  /**
+   * Paths already uploaded to `task_attachments` under
+   * `<auth.uid()>/<tasks.id>/…`. Appended to the existing array; never
+   * replaces it. Local override until 20260830053747 is applied remotely.
+   */
+  attachmentUrls?: string[];
 }
 
 /**
@@ -639,7 +648,7 @@ export async function updateTaskDetails(
     throw new Error('Unauthorized');
   }
 
-  const payload: Record<string, string | null> = {};
+  const payload: Record<string, string | string[] | null> = {};
 
   // ── TITLE — PROJECT-SCOPED DUPLICATE CHECK, EXCLUDING THIS ROW ──────────
   //
@@ -718,6 +727,40 @@ export async function updateTaskDetails(
   if ('priority' in patch && patch.priority) payload.priority = patch.priority;
   if ('status' in patch && patch.status) payload.status = patch.status;
 
+  if ('attachmentUrls' in patch && patch.attachmentUrls) {
+    const incoming = patch.attachmentUrls.filter(p => typeof p === 'string' && p.trim().length > 0);
+    if (incoming.length === 0) {
+      return { error: 'No attachments to save.' };
+    }
+
+    const { data: current, error: lookupError } = await supabase
+      .from('tasks')
+      .select('id, attachment_urls')
+      .eq('display_id', displayId)
+      .maybeSingle<{ id: string; attachment_urls?: string[] | null }>();
+
+    if (lookupError) {
+      console.error('[tasks] updateTaskDetails attachment lookup failed:', lookupError);
+      return { error: 'The server rejected this request.' };
+    }
+    if (!current) {
+      return { error: 'Task not found.' };
+    }
+
+    for (const p of incoming) {
+      if (!isOwnedScopedPath(user.id, current.id, p)) {
+        return { error: 'Invalid attachment reference.' };
+      }
+    }
+
+    const existing = current.attachment_urls ?? [];
+    const merged = [...existing];
+    for (const p of incoming) {
+      if (!merged.includes(p)) merged.push(p);
+    }
+    payload.attachment_urls = merged;
+  }
+
   // Nothing to write — return success rather than issuing an UPDATE with an
   // empty payload, which PostgREST rejects.
   if (Object.keys(payload).length === 0) {
@@ -737,7 +780,7 @@ export async function updateTaskDetails(
   // patch. `'assigneeId' in patch` is the discriminator: a patch that only
   // changes the description must not re-notify the standing assignee, which is
   // what checking payload.assignee_id for truthiness alone would do.
-  if ('assigneeId' in patch && payload.assignee_id) {
+  if ('assigneeId' in patch && typeof payload.assignee_id === 'string') {
     await emitNotification(
       payload.assignee_id,
       'task_assigned',

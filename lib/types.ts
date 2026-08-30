@@ -196,6 +196,11 @@ export interface Task {
   unmapped?: boolean;
   /** Sprint 12 — references into ARMORY_ASSETS by id. Reference, never duplication. */
   attachmentIds?: string[];
+  /**
+   * public.tasks.attachment_urls — storage paths in bucket `task_attachments`.
+   * Local override until the migration is applied and types are regenerated.
+   */
+  attachmentUrls?: string[];
   /** Sprint 12 — inline comment thread, newest last. */
   comments?: TaskComment[];
 }
@@ -249,6 +254,13 @@ export interface DMMessage {
   createdAt: string;
   /** Client-only delivery flag for optimistic sends. Absent on rows from Postgres. */
   status?: 'sending' | 'sent' | 'error';
+  /**
+   * public.dm_messages.attachment_url — storage PATH in `message_attachments`.
+   * Local override until the migration is applied and types are regenerated.
+   */
+  attachmentPath?: string | null;
+  /** Short-lived signed URL (or blob: preview) for rendering. Never persisted. */
+  attachmentUrl?: string | null;
 }
 
 /** One row of public.dm_participants. */

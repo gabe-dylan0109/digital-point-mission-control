@@ -6,6 +6,7 @@ import { revalidatePath } from 'next/cache';
 import { emitDMNotification } from './notification.actions';
 import { getSignedAvatarUrls } from './armory.actions';
 import type { DMMessage, DMThread, DMThreadParticipant, DMProfile } from '../../lib/types';
+import { isOwnedScopedPath } from '../../lib/storage-upload';
 
 // Not exported — a 'use server' file may only export async functions.
 function getSupabaseServerClient() {
@@ -32,6 +33,45 @@ interface DMMessageRow {
   sender_id: string;
   content: string;
   created_at: string;
+  /** Local override until 20260830053747 is applied remotely. */
+  attachment_url?: string | null;
+}
+
+const ATTACHMENT_SIGNED_TTL_SECONDS = 3600;
+
+async function signMessageAttachmentPaths(
+  supabase: ReturnType<typeof getSupabaseServerClient>,
+  paths: string[]
+): Promise<Record<string, string>> {
+  const unique: string[] = [];
+  for (const p of paths) {
+    if (p && !/^https?:\/\//i.test(p) && !unique.includes(p)) unique.push(p);
+  }
+  if (unique.length === 0) return {};
+  const { data: signed, error } = await supabase.storage
+    .from('message_attachments')
+    .createSignedUrls(unique, ATTACHMENT_SIGNED_TTL_SECONDS);
+  if (error || !signed) return {};
+  const out: Record<string, string> = {};
+  for (const entry of signed) {
+    if (entry.path && entry.signedUrl && !entry.error) out[entry.path] = entry.signedUrl;
+  }
+  return out;
+}
+
+async function hydrateMessageAttachments(
+  supabase: ReturnType<typeof getSupabaseServerClient>,
+  messages: DMMessage[]
+): Promise<DMMessage[]> {
+  const paths = messages
+    .map(m => m.attachmentPath)
+    .filter((p): p is string => typeof p === 'string' && p.length > 0);
+  if (paths.length === 0) return messages;
+  const signed = await signMessageAttachmentPaths(supabase, paths);
+  return messages.map(m => ({
+    ...m,
+    attachmentUrl: m.attachmentPath ? (signed[m.attachmentPath] ?? null) : null,
+  }));
 }
 
 interface DMParticipantRow {
@@ -49,6 +89,7 @@ function mapMessageRow(row: DMMessageRow): DMMessage {
     authorId: row.sender_id,
     body: row.content,
     createdAt: row.created_at,
+    attachmentPath: row.attachment_url ?? null,
   };
 }
 
@@ -128,12 +169,26 @@ export async function fetchThreads(): Promise<DMThread[] | { error: string }> {
   }
 
   const messagesByThread = new Map<string, { messages: DMMessage[]; hasMoreHistory: boolean }>();
+  const allMessages: DMMessage[] = [];
   threadIds.forEach((id, i) => {
     const rows = messageResults[i].data ?? [];
+    const mapped = [...rows].reverse().map(mapMessageRow);
+    allMessages.push(...mapped);
     messagesByThread.set(id, {
-      messages: [...rows].reverse().map(mapMessageRow),
+      messages: mapped,
       hasMoreHistory: rows.length === MESSAGE_PAGE_SIZE,
     });
+  });
+
+  const signedByPath = await signMessageAttachmentPaths(
+    supabase,
+    allMessages.map(m => m.attachmentPath).filter((p): p is string => !!p)
+  );
+  messagesByThread.forEach(packed => {
+    packed.messages = packed.messages.map(m => ({
+      ...m,
+      attachmentUrl: m.attachmentPath ? (signedByPath[m.attachmentPath] ?? null) : null,
+    }));
   });
 
   return threadsResult.data.map(t => {
@@ -186,7 +241,7 @@ export async function fetchRecentMessages(
   }
 
   return {
-    messages: [...data].reverse().map(mapMessageRow),
+    messages: await hydrateMessageAttachments(supabase, [...data].reverse().map(mapMessageRow)),
     hasMore: data.length === limit,
   };
 }
@@ -223,14 +278,15 @@ export async function fetchOlderMessages(
   }
 
   return {
-    messages: [...data].reverse().map(mapMessageRow),
+    messages: await hydrateMessageAttachments(supabase, [...data].reverse().map(mapMessageRow)),
     hasMore: data.length === limit,
   };
 }
 
 export async function sendDM(
   threadId: string,
-  content: string
+  content: string,
+  attachmentPath?: string | null
 ): Promise<{ success: true; message?: DMMessage } | { error: string }> {
   const supabase = getSupabaseServerClient();
 
@@ -240,8 +296,13 @@ export async function sendDM(
   }
 
   const body = content.trim();
-  if (!body) return { error: 'Message cannot be empty.' };
+  const path = attachmentPath?.trim() || null;
+  if (!body && !path) return { error: 'Message cannot be empty.' };
   if (!threadId) return { error: 'No conversation selected.' };
+
+  if (path && !isOwnedScopedPath(user.id, threadId, path)) {
+    return { error: 'Invalid attachment reference.' };
+  }
 
   // sender_id is server-resolved, never taken from the client — and the RLS
   // policy independently re-asserts sender_id = auth.uid().
@@ -254,8 +315,9 @@ export async function sendDM(
       thread_id: threadId,
       sender_id: user.id,
       content: body,
+      attachment_url: path,
     })
-    .select('id, thread_id, sender_id, content, created_at')
+    .select('id, thread_id, sender_id, content, created_at, attachment_url')
     .maybeSingle<DMMessageRow>();
 
   if (error) {
@@ -271,20 +333,16 @@ export async function sendDM(
   // message can never produce a ghost notification for a message nobody has.
   // Everything below is best-effort: it must not fail a message that has
   // already been delivered.
-  await notifyThreadParticipants(supabase, threadId, user.id, body);
+  await notifyThreadParticipants(supabase, threadId, user.id, body || 'Sent an attachment');
 
   revalidatePath('/', 'layout');
+  const mapped = data ? mapMessageRow(data) : undefined;
+  const hydrated = mapped
+    ? (await hydrateMessageAttachments(supabase, [mapped]))[0]
+    : undefined;
   return {
     success: true,
-    message: data
-      ? {
-          id: data.id,
-          threadId: data.thread_id,
-          authorId: data.sender_id,
-          body: data.content,
-          createdAt: data.created_at,
-        }
-      : undefined,
+    message: hydrated,
   };
 }
 
