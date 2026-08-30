@@ -49,19 +49,15 @@ const WorkloadTerrain = dynamic(() => import('./WorkloadTerrain'), {
   ),
 });
 
-// 'Global' is the pseudo-department sentinel, not a real one — an operator
-// filtering the board by department should never be offered it (the dropdown
-// already carries an explicit "All Departments" option).
-//
-// This previously read `d !== 'GLOBAL'`, a string that had not existed in
-// DEPARTMENTS since the rename. The filter removed nothing, so 'Global' leaked
-// into all four department pickers as a selectable value that matched no task.
-// Typing DEPARTMENTS as DepartmentLabel[] is what turned that silent no-op into
-// a compile error.
+// Board FILTER pickers omit 'Global': the dropdown already has "All
+// Departments", and Global is the company-wide sentinel (projects.department
+// = 'Global' is readable by every authenticated role). Create/authorise
+// forms use DEPARTMENTS instead, which includes 'Global', because the live
+// column is unconstrained text and that is the stored representation.
+const SWITCHABLE_DEPARTMENTS = DEPARTMENTS.filter(d => d !== 'Global');
+
 /** localStorage key for the remembered project filter. */
 const PROJECT_FILTER_KEY = 'dp_last_project_id';
-
-const SWITCHABLE_DEPARTMENTS = DEPARTMENTS.filter(d => d !== 'Global');
 
 /** Sprint 13 — removable, font-mono filter chip for the active filter row. */
 function FilterChip({ label, onRemove, dark }: { label: string; onRemove: () => void; dark: boolean }) {
@@ -1436,7 +1432,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
               onChange={e => setProjDepartment(e.target.value)}
               className={`dp-select mb-4 w-full rounded-2xl border px-4 py-3 text-sm outline-none ${t.input}`}
             >
-              {SWITCHABLE_DEPARTMENTS.map(d => <option key={d} value={d}>{d}</option>)}
+              {DEPARTMENTS.map(d => <option key={d} value={d}>{d}</option>)}
             </select>
 
             <label className={`block text-xs font-bold mb-2 ${t.sub}`}>
@@ -1983,7 +1979,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
                   }}
                   className={`dp-select w-full rounded-2xl border px-4 py-3 text-sm outline-none ${t.input}`}
                 >
-                  {SWITCHABLE_DEPARTMENTS.map(dept => (
+                  {DEPARTMENTS.map(dept => (
                     <option key={dept} value={dept}>{dept}</option>
                   ))}
                 </select>
