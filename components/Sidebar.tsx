@@ -321,8 +321,10 @@ export default function Sidebar({
 
   return (
     <>
-    {/* Desktop: permanent left-side vertical nav, unchanged below md. */}
-    <nav className={`hidden md:flex w-[280px] border-r md:flex-col px-4 pb-4 pt-4 shrink-0 ${t.bg}`}>
+    {/* Desktop: in-flow left rail. Width steps on existing Tailwind
+        breakpoints (md 768 / lg 1024 / xl 1280) so a 280px lockup no longer
+        starves the main pane at 1280–1366 laptop widths. */}
+    <nav className={`hidden md:flex md:flex-col h-full min-h-0 w-52 lg:w-60 xl:w-[280px] shrink-0 overflow-hidden border-r px-3 lg:px-4 pb-4 pt-4 ${t.bg}`}>
       {/* ── BRAND BLOCK ────────────────────────────────────────────────────
           Left-aligned and compact, replacing a centred h-24 mark.
 
@@ -343,39 +345,40 @@ export default function Sidebar({
           than filling it. h-12 put the whole lockup in a 48px box and the
           wordmark became unreadable — it read as a favicon.
           
-          h-24 (96px) is the known-legible size this header shipped with before
-          the alignment pass; only the centring was ever the problem, not the
-          scale. It also still clears the rail's usable width comfortably:
-          280px - 32px nav padding - 24px brand padding = 224px available.
+          Scale follows the rail: h-16 at md (w-52), h-20 at lg (w-60), h-24
+          at xl (280px) — the known-legible size when the rail is full width.
+          A square mark at h-24 on a 208px rail overflowed the padding and
+          clipped the wordmark at 1280–1366 laptop widths.
           
           Render size only. The asset is untouched — Logo resolves the same two
           PNGs, and no replacement was created. */}
-      <div className="mb-5 flex flex-col items-start px-3">
-        <Logo dark={dark} size="h-24" />
+      <div className="mb-4 xl:mb-5 flex flex-col items-start px-2 lg:px-3 shrink-0">
+        <Logo dark={dark} size="h-16 lg:h-20 xl:h-24" />
         <p className={`mt-1.5 text-[10px] font-semibold uppercase tracking-widest ${t.sub}`}>
           Mission Control
         </p>
       </div>
 
-      <div className="space-y-0.5 flex-1">
+      <div className="space-y-0.5 flex-1 min-h-0 overflow-y-auto">
         {visibleNavItems.map(item => {
           const label = (item.id === 'board' && isTier3) ? 'My Desk' : item.label;
           return (
             <button
               key={item.id}
               onClick={() => setCurrentView(item.id)}
-              className={`flex items-center gap-3 w-full px-3 py-2 rounded-lg text-sm transition-colors ${
+              title={label}
+              className={`flex items-center gap-3 w-full min-w-0 px-3 py-2 rounded-lg text-sm transition-colors ${
                 currentView === item.id ? t.active : `${t.text} ${t.hover}`
               }`}
             >
-              <item.icon size={16} />
-              {label}
+              <span className="shrink-0"><item.icon size={16} /></span>
+              <span className="truncate">{label}</span>
             </button>
           );
         })}
       </div>
 
-      <div className={`mt-auto pt-3 border-t space-y-2 ${t.profile}`}>
+      <div className={`mt-auto shrink-0 pt-3 border-t space-y-2 ${t.profile}`}>
         <div className="relative">
           <button
             onClick={() => setShowNotifications(prev => !prev)}
@@ -499,14 +502,15 @@ export default function Sidebar({
     {/* Mobile: fixed bottom tab bar, core routes only. Account controls
         (notifications/theme/profile/logout) stay desktop-only — this
         task's scope is core navigation, not a full mobile account menu. */}
-    <nav className={`flex md:hidden fixed bottom-0 left-0 right-0 z-40 border-t ${t.bg}`}>
+    <nav className={`flex md:hidden fixed bottom-0 left-0 right-0 z-40 border-t overflow-x-auto ${t.bg}`}>
       {visibleNavItems.map(item => {
         const label = (item.id === 'board' && isTier3) ? 'My Desk' : item.label;
         return (
           <button
             key={item.id}
             onClick={() => setCurrentView(item.id)}
-            className={`flex-1 flex flex-col items-center justify-center gap-1 py-2.5 text-[10px] font-medium transition-colors ${
+            title={label}
+            className={`flex-1 min-w-[4.5rem] flex flex-col items-center justify-center gap-1 py-2.5 text-[10px] font-medium transition-colors ${
               currentView === item.id ? t.active : `${t.text} ${t.hover}`
             }`}
           >

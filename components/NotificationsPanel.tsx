@@ -43,7 +43,7 @@ export default function NotificationsPanel({
   );
 
   return (
-    <div className={`absolute left-72 bottom-12 z-50 w-80 rounded-2xl border p-4 shadow-2xl ${panelBg} flex flex-col max-h-[400px] overflow-hidden`}>
+    <div className={`absolute left-full bottom-0 z-50 ml-2 w-80 max-w-[min(20rem,calc(100vw-2rem))] rounded-2xl border p-4 shadow-2xl ${panelBg} flex flex-col max-h-[400px] overflow-hidden`}>
       <div className="flex items-center justify-between pb-3 border-b border-zinc-800/20 mb-2 shrink-0">
         <div>
           <h3 className="text-xs font-bold uppercase tracking-wider">Notifications</h3>

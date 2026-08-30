@@ -262,7 +262,7 @@ export default function DashboardShell({ currentUser: initialUser, tasks: initia
   const shell = dark ? 'bg-bgApp text-zinc-300' : 'bg-zinc-50 text-zinc-700';
 
   return (
-    <div className={`flex h-screen ${shell}`}>
+    <div className={`flex h-screen min-w-0 overflow-hidden ${shell}`}>
       <Sidebar
         currentView={currentView}
         setCurrentView={navigateToView}
@@ -298,7 +298,7 @@ export default function DashboardShell({ currentUser: initialUser, tasks: initia
 
           md:pb-0 retained — the desktop rail is in normal flow and there is no
           bottom bar to clear. */}
-      <main className="flex-1 overflow-y-auto flex flex-col pb-24 pb-[calc(6rem+env(safe-area-inset-bottom))] md:pb-0">
+      <main className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden flex flex-col pb-24 pb-[calc(6rem+env(safe-area-inset-bottom))] md:pb-0">
         {/* Delete failures are stated, not swallowed. Without this the action's
             error would be caught and discarded, and the task silently staying
             on screen would look like the click simply missed. */}
