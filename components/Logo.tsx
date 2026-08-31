@@ -14,35 +14,29 @@ import Image from 'next/image';
 // background and vice versa.
 import logoForDarkMode from '../public/logos/logo.png';
 import logoForLightMode from '../public/logos/logo2-01.png';
+import markForDarkMode from '../public/logos/logo-mark-darkmode.png';
+import markForLightMode from '../public/logos/logo-mark-lightmode.png';
 
 interface LogoProps {
   dark?: boolean;
   size?: string;
-  /**
-   * The wordmark is baked into the square PNG (not a separate DOM node).
-   * When true, clip to the left graphical mark and hide "DIGITAL POINT".
-   */
+  /** Collapsed rail: dedicated mark asset, not a CSS crop of the lockup. */
   markOnly?: boolean;
 }
 
 export default function Logo({ dark = false, size = 'h-40', markOnly = false }: LogoProps) {
-  const src = dark ? logoForDarkMode : logoForLightMode;
+  const src = markOnly
+    ? (dark ? markForDarkMode : markForLightMode)
+    : (dark ? logoForDarkMode : logoForLightMode);
 
   if (markOnly) {
-    // Clip window is 40×40 so it fits the 64px collapsed rail (w-16, px-2).
-    // object-[30%_50%] + origin-[30%_50%] + scale-[2.8] pin the viewport on
-    // the D-mark (left of the lockup). overflow-hidden crops the wordmark
-    // that sits to the right. Scale here is a crop, not decoration — do not
-    // strip it with motion-reduce:transform-none or the text would return.
     return (
-      <div className="relative h-10 w-10 shrink-0 overflow-hidden">
-        <Image
-          src={src}
-          alt="Digital Point"
-          priority
-          className="h-10 w-auto max-w-none origin-[30%_50%] scale-[2.8] object-cover object-[30%_50%]"
-        />
-      </div>
+      <Image
+        src={src}
+        alt="Digital Point"
+        priority
+        className="h-10 w-auto shrink-0 object-contain"
+      />
     );
   }
 
