@@ -259,7 +259,7 @@ export default function DashboardShell({ currentUser: initialUser, tasks: initia
     setShowProfile(false);
   }, [currentView]);
 
-  const shell = dark ? 'bg-bgApp text-zinc-300' : 'bg-zinc-50 text-zinc-700';
+  const shell = dark ? 'bg-bgApp text-zinc-300' : 'bg-slate-50 text-slate-700';
 
   return (
     <div className={`flex h-screen min-w-0 overflow-hidden ${shell}`}>

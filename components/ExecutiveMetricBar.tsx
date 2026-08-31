@@ -23,22 +23,23 @@ interface ExecutiveMetricBarProps {
  * never be rendered — even conditionally hidden via CSS — for Tier 2.
  */
 export default function ExecutiveMetricBar({ metrics, dark }: ExecutiveMetricBarProps) {
-  const divider = dark ? 'border-zinc-800' : 'border-zinc-200';
+  const divider = dark ? 'border-zinc-800' : 'border-slate-200';
+  const rule = dark ? 'bg-zinc-800/40' : 'bg-slate-200';
   const deptEntries = Object.entries(metrics.perDepartment);
 
   return (
     <>
-      <div className="h-3 w-px bg-zinc-800/40" />
+      <div className={`h-3 w-px ${rule}`} />
       <div className="flex items-center gap-1.5">
         <span>Active (Proj):</span>
         <span className="font-mono font-bold text-blue-400 transition-colors duration-150">{metrics.totalActive}</span>
       </div>
-      <div className="h-3 w-px bg-zinc-800/40" />
+      <div className={`h-3 w-px ${rule}`} />
       <div className="flex items-center gap-1.5">
         <span>Completed (Proj):</span>
         <span className="font-mono font-bold text-emerald-400 transition-colors duration-150">{metrics.totalCompleted}</span>
       </div>
-      <div className="h-3 w-px bg-zinc-800/40" />
+      <div className={`h-3 w-px ${rule}`} />
       <div className="flex items-center gap-1.5">
         <span>Overdue (Proj):</span>
         <span className="font-mono font-bold text-amber-500 transition-colors duration-150">{metrics.overdueCount}</span>
@@ -46,7 +47,7 @@ export default function ExecutiveMetricBar({ metrics, dark }: ExecutiveMetricBar
       {deptEntries.map(([dept, count]) => (
         <div key={dept} className={`flex items-center gap-1.5 border-l pl-3 transition-colors duration-150 ${divider}`}>
           <span>{dept}:</span>
-          <span className={`font-mono font-bold transition-colors duration-150 ${dark ? 'text-zinc-300' : 'text-zinc-700'}`}>{count}</span>
+          <span className={`font-mono font-bold transition-colors duration-150 ${dark ? 'text-zinc-300' : 'text-slate-700'}`}>{count}</span>
         </div>
       ))}
     </>

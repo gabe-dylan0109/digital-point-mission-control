@@ -356,16 +356,14 @@ export default function Sidebar({
   );
 
   const t = {
-    bg: dark ? 'bg-bgSidebar border-zinc-800' : 'bg-bgOffWhite border-zinc-400',
-    text: dark ? 'text-zinc-300' : 'text-zinc-600',
-    // Industrial concrete swap: bg-zinc-200 sat almost flush against the old
-    // near-white bgOffWhite, but now that bgOffWhite IS a zinc-200-family
-    // concrete tone, the active nav item needs a darker fill (zinc-400) to
-    // stay visible against its own sidebar background.
-    active: dark ? 'bg-zinc-800 text-white' : 'bg-zinc-400 text-zinc-900',
-    hover: dark ? 'hover:bg-zinc-800/60' : 'hover:bg-zinc-300',
-    sub: dark ? 'text-zinc-500' : 'text-zinc-600',
-    profile: dark ? 'border-zinc-800' : 'border-zinc-400',
+    bg: dark ? 'bg-bgSidebar border-zinc-800' : 'bg-white border-slate-200',
+    text: dark ? 'text-zinc-300' : 'text-slate-600',
+    // Dark: unchanged zinc-800 block. Light: glass ink wash so the rail
+    // stays paper-white and the active row does not become a grey slab.
+    active: dark ? 'bg-zinc-800 text-white' : 'bg-black/5 text-slate-900',
+    hover: dark ? 'hover:bg-zinc-800/60' : 'hover:bg-black/[0.04]',
+    sub: dark ? 'text-zinc-500' : 'text-slate-500',
+    profile: dark ? 'border-zinc-800' : 'border-slate-200',
   };
 
   const toggleLabel = collapsed ? 'Open sidebar' : 'Close sidebar';

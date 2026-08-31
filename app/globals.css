@@ -96,6 +96,18 @@ input:-webkit-autofill:active {
   background: #3f3f46;
 }
 
+/* Light-mode chrome only. Default track/thumb above stay the dark-mode
+   values so toggling .dark on <html> does not restyle the night canvas. */
+html:not(.dark) ::-webkit-scrollbar-track {
+  background: #f8fafc;
+}
+html:not(.dark) ::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+}
+html:not(.dark) ::-webkit-scrollbar-thumb:hover {
+  background: #94a3b8;
+}
+
 /* ══════════════════════════════════════════════════════════════════════════
    DP-FIND-60 — NATIVE INPUT CHROME (Humanist Depth)
    ══════════════════════════════════════════════════════════════════════════

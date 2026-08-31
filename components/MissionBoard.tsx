@@ -376,19 +376,11 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
 
   const exec = isExecutive(currentUser);
   const t = {
-    bg: dark ? 'bg-bgApp text-zinc-300' : 'bg-bgOffWhite text-zinc-600',
-    // Zero soft shadows (industrial-concrete doctrine) — cards separate from
-    // the page via a sharp border only, no shadow-sm.
-    // LIGHT-MODE LAYERING. Was 'bg-bgOffWhite border-zinc-400' — bgOffWhite is
-    // #E4E4E2, which is DARKER than the shell's bg-zinc-50 (#fafafa) ground, so
-    // cards read as recessed slabs and a harsh zinc-400 border had to do all the
-    // separation work. That is the "flat and blinding" combination: near-white
-    // page, grey cards, hard lines. bg-white lifts the card ABOVE the ground and
-    // a soft shadow carries the elevation instead of a border.
-    card: dark ? 'bg-bgPanel border-zinc-800' : 'bg-white border-zinc-200 shadow-sm',
-    input: dark ? 'bg-bgPanel border-zinc-800 text-white' : 'bg-zinc-300 border-zinc-400 text-zinc-900',
-    text: dark ? 'text-white' : 'text-zinc-900',
-    sub: dark ? 'text-zinc-500' : 'text-zinc-600',
+    bg: dark ? 'bg-bgApp text-zinc-300' : 'bg-slate-50 text-slate-600',
+    card: dark ? 'bg-bgPanel border-zinc-800' : 'bg-white border-slate-200/80 shadow-sm',
+    input: dark ? 'bg-bgPanel border-zinc-800 text-white' : 'bg-white border-slate-200 text-slate-900',
+    text: dark ? 'text-white' : 'text-slate-900',
+    sub: dark ? 'text-zinc-500' : 'text-slate-500',
   };
 
   // Single chokepoint: all tier-based visibility is resolved exclusively by
@@ -1163,7 +1155,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
           low-profile row. L1 RBAC Exclusion: structurally absent for
           Tier 2 sessions, never conditionally hidden via CSS. */}
       {exec && (
-        <div className={`flex flex-wrap gap-x-3 gap-y-1 items-center px-3 py-1.5 text-[10px] uppercase tracking-tight ${dark ? 'bg-zinc-950/40 border border-zinc-800/80 text-zinc-400' : 'bg-zinc-300/50 border border-zinc-400 text-zinc-700'} shrink-0 mb-2 rounded-lg`}>
+        <div className={`flex flex-wrap gap-x-3 gap-y-1 items-center px-3 py-1.5 text-[10px] uppercase tracking-tight ${dark ? 'bg-zinc-950/40 border border-zinc-800/80 text-zinc-400' : 'bg-white border border-slate-200/80 shadow-sm text-slate-600'} shrink-0 mb-2 rounded-lg`}>
           <div className="flex items-center gap-1.5">
             <span className="font-semibold text-cyan-400">Intelligence ·</span>
           </div>
@@ -1171,18 +1163,18 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
             <span>Overdue (All):</span>
             <span className="font-mono font-bold text-red-400 transition-colors duration-150">{overdueCount}</span>
           </div>
-          <div className="h-3 w-px bg-zinc-800/40" />
+          <div className={`h-3 w-px ${dark ? 'bg-zinc-800/40' : 'bg-slate-200'}`} />
           <div className="flex items-center gap-1.5">
             <span>Unassigned:</span>
             <span className="font-mono font-bold text-amber-500 transition-colors duration-150">{unassignedCount}</span>
           </div>
-          <div className="h-3 w-px bg-zinc-800/40" />
+          <div className={`h-3 w-px ${dark ? 'bg-zinc-800/40' : 'bg-slate-200'}`} />
           <div className="flex items-center gap-1.5">
             <span>Access Denied (7d):</span>
             <span className="font-mono font-bold text-cyan-400 transition-colors duration-150">{accessDeniedCount7d}</span>
           </div>
           {executiveMetrics && <ExecutiveMetricBar metrics={executiveMetrics} dark={dark} />}
-          <div className="h-3 w-px bg-zinc-800/40" />
+          <div className={`h-3 w-px ${dark ? 'bg-zinc-800/40' : 'bg-slate-200'}`} />
           <div className="flex items-center gap-1.5">
             <span>Review Pending:</span>
             <span className={`inline-flex items-center rounded px-1.5 py-0.5 font-mono font-bold normal-case transition-colors duration-150 ${dark ? 'bg-amber-500/10 text-amber-400' : 'bg-amber-100 text-amber-600'}`}>
@@ -1364,7 +1356,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
             filter bar. Switches the main view area only; RBAC filtering
             above (visibleTasks -> applyFilters) is unaffected by which
             view renders it. */}
-        <div className={`ml-auto inline-flex items-center gap-1 rounded-full border p-1 ${dark ? 'bg-bgPanel border-zinc-800' : 'bg-bgOffWhite border-zinc-400'}`}>
+        <div className={`ml-auto inline-flex items-center gap-1 rounded-full border p-1 ${dark ? 'bg-bgPanel border-zinc-800' : 'bg-white border-slate-200/80 shadow-sm'}`}>
           <button
             type="button"
             onClick={() => setViewMode('kanban')}
@@ -1536,7 +1528,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
             being dragged. Cross-project moves are deliberately not a drag
             gesture — that is a scope change, not a workflow step. */}
         {visibleSwimlanes.length === 0 && (
-          <div className={`rounded-xl border border-dashed py-12 text-center ${dark ? 'border-zinc-800' : 'border-zinc-300'}`}>
+          <div className={`rounded-xl border border-dashed py-12 text-center ${dark ? 'border-zinc-800' : 'border-slate-300'}`}>
             <p className={`text-sm font-medium ${t.sub}`}>No tasks match the current filters.</p>
 
             {/* ── RBAC LEAK CLOSED ──────────────────────────────────────────
@@ -1653,11 +1645,13 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
               // No rounded-xl/border box either: the drag tint below is the
               // only case where this element paints anything at all.
               className={`w-[85vw] shrink-0 snap-center md:w-auto md:shrink md:flex-1 md:min-w-[220px] md:snap-align-none flex flex-col rounded-lg transition-colors duration-150 ${
+                dark ? '' : 'border border-slate-200/80 bg-white/70 p-2'
+              } ${
                 // Only tint a column the current drag may legally enter. An
                 // illegal target gets no affordance at all, so the rule is
                 // visible during the drag rather than only on release.
                 dragOverCol === col.key && draggedStatus && isValidTransition(draggedStatus, col.key)
-                  ? (dark ? 'bg-zinc-900/40' : 'bg-zinc-100/70')
+                  ? (dark ? 'bg-zinc-900/40' : 'bg-slate-100/80')
                   : dragOverCol === col.key && draggedStatus
                     ? 'bg-rose-500/5 ring-1 ring-rose-500/30'
                     : ''
@@ -1669,7 +1663,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
                   the project title directly above it. */}
               <header className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 mb-3 px-1">
                 <div className="flex items-baseline gap-2">
-                  <h3 className={`text-xs font-semibold uppercase tracking-wider ${dark ? 'text-zinc-400' : 'text-zinc-600'}`}>
+                  <h3 className={`text-xs font-semibold uppercase tracking-wider ${dark ? 'text-zinc-400' : 'text-slate-500'}`}>
                     {tierAsString(currentUser.tier).includes('Tier 3') && col.tier3Label ? col.tier3Label : col.label}
                   </h3>
                   <span className={`font-mono text-[11px] ${t.sub}`}>{columnTasks.length}</span>
@@ -1700,7 +1694,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
                     className={`grid min-h-[7rem] place-items-center rounded-xl border border-dashed px-3 py-6 text-center transition-colors duration-150 ${
                       dragOverCol === col.key
                         ? 'border-blue-500/60 bg-blue-500/5'
-                        : dark ? 'border-white/10' : 'border-zinc-300'
+                        : dark ? 'border-white/10' : 'border-slate-200'
                     }`}
                   >
                     <p className={`text-[11px] font-medium ${t.sub}`}>
@@ -1794,9 +1788,9 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
 
                       {/* ── Sub-task Roll-Up Indicator ──────────────────── */}
                       {subTotal > 0 && (
-                        <div className={`mt-2.5 pt-2 border-t ${dark ? 'border-zinc-800/60' : 'border-zinc-300'}`}>
+                        <div className={`mt-2.5 pt-2 border-t ${dark ? 'border-zinc-800/60' : 'border-slate-200/80'}`}>
                           {/* Progress bar track */}
-                          <div className={`w-full h-1 rounded-full mb-1.5 ${dark ? 'bg-zinc-800' : 'bg-zinc-300'}`}>
+                          <div className={`w-full h-1 rounded-full mb-1.5 ${dark ? 'bg-zinc-800' : 'bg-slate-200'}`}>
                             <div
                               className={`h-full rounded-full transition-all duration-500 ${subAllDone ? 'bg-emerald-500' : 'bg-blue-500/70'}`}
                               style={{ width: `${subPct}%` }}
