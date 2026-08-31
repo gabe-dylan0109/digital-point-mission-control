@@ -366,11 +366,15 @@ export default function Sidebar({
   };
 
   const toggleLabel = collapsed ? 'Open sidebar' : 'Close sidebar';
-  // Icon-only motion: scale the glyph, never the row, so the active fill
-  // stays a stable hit-area. motion-reduce drops the transform; hover/focus
-  // still use t.hover / the focus ring / t.active.
-  const navIconMotion =
-    'inline-flex shrink-0 origin-center transition-transform duration-150 ease-out group-hover:scale-105 group-focus-visible:scale-105 motion-reduce:transform-none motion-reduce:transition-none';
+  // Independent icon pop: transform lives on the glyph wrapper, never the
+  // row, so the active fill stays a stable hit-area. Active items rest at
+  // scale-105 so they keep a heavier mark; hover/focus lift to 110.
+  // motion-reduce drops the transform; hover/focus still use t.hover /
+  // the focus ring / t.active.
+  const navIconMotion = (isActive: boolean) =>
+    `inline-flex shrink-0 origin-center will-change-transform transition-transform duration-200 ease-out group-hover:scale-110 group-focus-visible:scale-110 motion-reduce:transform-none motion-reduce:transition-none motion-reduce:will-change-auto${
+      isActive ? ' scale-105' : ''
+    }`;
 
   return (
     <>
@@ -426,7 +430,7 @@ export default function Sidebar({
                 collapsed ? 'justify-center px-2 py-2.5' : 'gap-3 px-3 py-2'
               } ${isActive ? t.active : `${t.text} ${t.hover}`}`}
             >
-              <span className={navIconMotion}><item.icon size={16} /></span>
+              <span className={navIconMotion(isActive)}><item.icon size={16} /></span>
               {collapsed ? (
                 <RailTip dark={dark}>{label}</RailTip>
               ) : (
@@ -593,7 +597,7 @@ export default function Sidebar({
               currentView === item.id ? t.active : `${t.text} ${t.hover}`
             }`}
           >
-            <span className={navIconMotion}><item.icon size={18} /></span>
+            <span className={navIconMotion(currentView === item.id)}><item.icon size={18} /></span>
             <span className="truncate max-w-full px-1">{label}</span>
           </button>
         );
