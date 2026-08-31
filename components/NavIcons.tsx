@@ -1,0 +1,112 @@
+type NavIconProps = { size?: number };
+
+const MX =
+  'transition-transform duration-200 ease-out motion-reduce:transform-none motion-reduce:transition-none';
+
+const lift = `${MX} group-hover:-translate-y-0.5 group-focus-visible:-translate-y-0.5`;
+const liftMore = `${MX} group-hover:-translate-y-1 group-focus-visible:-translate-y-1`;
+const nudge = `${MX} group-hover:translate-x-0.5 group-focus-visible:translate-x-0.5`;
+const lid = `${MX} origin-[12px_9px] group-hover:-translate-y-0.5 group-hover:-rotate-6 group-focus-visible:-translate-y-0.5 group-focus-visible:-rotate-6`;
+
+function svgBase(size: number) {
+  return {
+    width: size,
+    height: size,
+    viewBox: '0 0 24 24',
+    fill: 'none' as const,
+    stroke: 'currentColor',
+    strokeWidth: 1.75,
+    strokeLinecap: 'round' as const,
+    strokeLinejoin: 'round' as const,
+    'aria-hidden': true as const,
+    className: 'overflow-visible',
+  };
+}
+
+/** Mission Board — 2×2 cells; the far cell lifts independently. */
+export function NavBoardIcon({ size = 16 }: NavIconProps) {
+  const p = svgBase(size);
+  return (
+    <svg {...p}>
+      <rect x="4" y="4" width="7" height="7" rx="1.25" />
+      <rect x="13" y="4" width="7" height="7" rx="1.25" className={lift} />
+      <rect x="4" y="13" width="7" height="7" rx="1.25" />
+      <rect x="13" y="13" width="7" height="7" rx="1.25" />
+    </svg>
+  );
+}
+
+/** Department Ops — stacked layers; upper plates rise. */
+export function NavOpsIcon({ size = 16 }: NavIconProps) {
+  const p = svgBase(size);
+  return (
+    <svg {...p}>
+      <rect x="4.5" y="15.5" width="15" height="3.25" rx="1" />
+      <rect x="6" y="10.5" width="12" height="3.25" rx="1" className={lift} />
+      <rect x="7.5" y="5.5" width="9" height="3.25" rx="1" className={liftMore} />
+    </svg>
+  );
+}
+
+/** Armory — crate body stays; lid hinges up. */
+export function NavArmoryIcon({ size = 16 }: NavIconProps) {
+  const p = svgBase(size);
+  return (
+    <svg {...p}>
+      <path d="M5 10.5h14v8a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 5 18.5v-8z" />
+      <line x1="12" y1="10.5" x2="12" y2="20" />
+      <path d="M4.75 10.5 7 5.75h10l2.25 4.75" className={lid} />
+    </svg>
+  );
+}
+
+/** Timeline — calendar frame stays; the marked day nudges. */
+export function NavTimelineIcon({ size = 16 }: NavIconProps) {
+  const p = svgBase(size);
+  return (
+    <svg {...p}>
+      <rect x="4" y="6" width="16" height="14" rx="2" />
+      <line x1="4" y1="10.25" x2="20" y2="10.25" />
+      <line x1="8" y1="3.75" x2="8" y2="7.25" />
+      <line x1="16" y1="3.75" x2="16" y2="7.25" />
+      <rect x="8" y="13.25" width="3.25" height="3.25" rx="0.6" fill="currentColor" stroke="none" className={nudge} />
+    </svg>
+  );
+}
+
+/** Messages — bubble stays; inner strokes shift. */
+export function NavMessagesIcon({ size = 16 }: NavIconProps) {
+  const p = svgBase(size);
+  return (
+    <svg {...p}>
+      <path d="M5 6.25h14A1.75 1.75 0 0 1 20.75 8v7A1.75 1.75 0 0 1 19 16.75h-9.25L5.25 20v-3.25H5A1.75 1.75 0 0 1 3.25 15V8A1.75 1.75 0 0 1 5 6.25z" />
+      <line x1="8" y1="10" x2="16" y2="10" className={nudge} />
+      <line x1="8" y1="13.25" x2="13.5" y2="13.25" className={lift} />
+    </svg>
+  );
+}
+
+/** Financial Ledger — page stays; coin lifts. */
+export function NavFinanceIcon({ size = 16 }: NavIconProps) {
+  const p = svgBase(size);
+  return (
+    <svg {...p}>
+      <rect x="4.5" y="4" width="11" height="16" rx="1.5" />
+      <line x1="7.25" y1="8" x2="13" y2="8" />
+      <line x1="7.25" y1="11" x2="13" y2="11" className={nudge} />
+      <circle cx="16.75" cy="16.5" r="3.35" className={lift} />
+    </svg>
+  );
+}
+
+/** Executive Vault — body stays; shackle lifts. */
+export function NavVaultIcon({ size = 16 }: NavIconProps) {
+  const p = svgBase(size);
+  return (
+    <svg {...p}>
+      <rect x="6" y="11" width="12" height="9" rx="1.5" />
+      <circle cx="12" cy="15.75" r="1.15" fill="currentColor" stroke="none" />
+      <path d="M8.5 11V8.35a3.5 3.5 0 0 1 7 0V11" className={lift} />
+    </svg>
+  );
+}

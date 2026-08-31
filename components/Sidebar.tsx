@@ -9,10 +9,13 @@ import {
 import type { User, ViewId, Task } from '../lib/types';
 import { isExecutive, selectNotifications, tierAsString, type AuditLogEntry } from '../lib/data';
 import {
-  LayoutGrid, Package, Calendar, MessageSquare, Lock, Sun, Moon, LogOut, Layers, Bell, DollarSign,
-  ChevronsLeft, ChevronsRight,
+  Sun, Moon, LogOut, Bell, ChevronsLeft, ChevronsRight,
 } from 'lucide-react';
 import Logo from './Logo';
+import {
+  NavArmoryIcon, NavBoardIcon, NavFinanceIcon, NavMessagesIcon,
+  NavOpsIcon, NavTimelineIcon, NavVaultIcon,
+} from './NavIcons';
 import NotificationsPanel from './NotificationsPanel';
 import { usePresence } from './providers/PresenceProvider';
 
@@ -34,11 +37,11 @@ const NAV_ITEMS: {
   /** DP-FIND-91 — visible to Tier 1 AND Tier 2, hidden from Tier 3. */
   deptHeadOk?: boolean;
 }[] = [
-  { id: 'board', label: 'Mission Board', icon: LayoutGrid },
-  { id: 'ops', label: 'Department Ops', icon: Layers },
-  { id: 'armory', label: 'The Armory', icon: Package },
-  { id: 'timeline', label: 'Timeline / Calendar', icon: Calendar },
-  { id: 'messages', label: 'Messages', icon: MessageSquare },
+  { id: 'board', label: 'Mission Board', icon: NavBoardIcon },
+  { id: 'ops', label: 'Department Ops', icon: NavOpsIcon },
+  { id: 'armory', label: 'The Armory', icon: NavArmoryIcon },
+  { id: 'timeline', label: 'Timeline / Calendar', icon: NavTimelineIcon },
+  { id: 'messages', label: 'Messages', icon: NavMessagesIcon },
   // execOnly — Tier 1 ONLY. This closes the "ghost door": the RLS policies
   // on public.financials and public.project_budgets both gate on
   // get_user_tier() = 1, so a Tier 2 user who could still see this nav item
@@ -59,8 +62,8 @@ const NAV_ITEMS: {
   // rows. Before that migration this nav entry would have led to an empty
   // ledger; it no longer does. WRITES remain Tier 1 only, enforced by
   // financials_write_tier1 and re-checked in finance.actions.ts.
-  { id: 'finance', label: 'Financial Ledger', icon: DollarSign, deptHeadOk: true },
-  { id: 'vault', label: 'Executive Vault', icon: Lock, execOnly: true },
+  { id: 'finance', label: 'Financial Ledger', icon: NavFinanceIcon, deptHeadOk: true },
+  { id: 'vault', label: 'Executive Vault', icon: NavVaultIcon, execOnly: true },
 ];
 
 /** Mirrors MissionBoard's project-filter key: client preference only. */
@@ -366,14 +369,12 @@ export default function Sidebar({
   };
 
   const toggleLabel = collapsed ? 'Open sidebar' : 'Close sidebar';
-  // Independent icon pop: transform lives on the glyph wrapper, never the
-  // row, so the active fill stays a stable hit-area. Active items rest at
-  // scale-105 so they keep a heavier mark; hover/focus lift to 110.
-  // motion-reduce drops the transform; hover/focus still use t.hover /
-  // the focus ring / t.active.
+  // Wrapper only: sub-path motion lives on NavIcons. Active rest-scale keeps
+  // visual weight; motion-reduce drops it. Row fill (t.active / t.hover)
+  // and the focus ring remain.
   const navIconMotion = (isActive: boolean) =>
-    `inline-flex shrink-0 origin-center will-change-transform transition-transform duration-200 ease-out group-hover:scale-110 group-focus-visible:scale-110 motion-reduce:transform-none motion-reduce:transition-none motion-reduce:will-change-auto${
-      isActive ? ' scale-105' : ''
+    `inline-flex shrink-0 overflow-visible origin-center${
+      isActive ? ' scale-105 motion-reduce:transform-none' : ''
     }`;
 
   return (
