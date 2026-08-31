@@ -124,10 +124,24 @@ export async function fetchSystemLogs(): Promise<SystemLogEntry[] | { error: str
 
   const namesById = new Map<string, string>();
   if (actorIds.length > 0) {
-    const { data: profiles } = await supabase
-      .from('profiles')
+    // directory_profiles, not public.profiles.
+    //
+    // system_logs.actor_id references auth.users(id), so PostgREST cannot
+    // embed `profiles!actor_id(full_name)` — there is no FK onto profiles.
+    // A second query is required, and it must not hit the base table:
+    // profiles_select_own is own-row only, which is why the current user
+    // resolved and every other actor rendered as "Unknown operator".
+    // directory_profiles is the sanctioned company-wide roster (definer-
+    // rights view); full_name is unmasked for every caller.
+    const { data: profiles, error: nameError } = await supabase
+      .from('directory_profiles')
       .select('id, full_name')
-      .in('id', actorIds);
+      .in('id', actorIds)
+      .returns<{ id: string; full_name: string }[]>();
+
+    if (nameError) {
+      console.error('[system-logs] actor name lookup failed:', nameError);
+    }
 
     for (const profile of profiles ?? []) {
       if (profile.id && typeof profile.full_name === 'string' && profile.full_name.trim()) {
