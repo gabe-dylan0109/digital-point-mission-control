@@ -4,6 +4,7 @@ import { createServerClient } from '@supabase/ssr';
 import { cookies } from 'next/headers';
 import { revalidatePath } from 'next/cache';
 import { emitNotification } from './notification.actions';
+import { logSystemEvent } from './system-log.actions';
 import type { TaskStatus } from '../../lib/types';
 import { toCalendarDay } from '../../lib/data';
 import { isOwnedScopedPath } from '../../lib/storage-upload';
@@ -61,6 +62,27 @@ function isValidTransition(from: string, to: string): boolean {
 
 /** Canonical uuid shape. Used to reject display keys before they reach a uuid column. */
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Flight Recorder write. Awaited so the insert is not dropped when the
+ * Server Action returns, but isolated so a log failure never fails the
+ * mutation that already succeeded. logSystemEvent throws on an absent
+ * session and returns `{ error }` on insert failure — both are swallowed.
+ */
+async function recordFlightEvent(
+  action: 'CREATED_TASK' | 'UPDATED_TASK_STATUS' | 'DELETED_TASK',
+  entityId: string | null,
+  metadata: Record<string, unknown>
+): Promise<void> {
+  try {
+    const result = await logSystemEvent({ action, entityId, metadata });
+    if ('error' in result) {
+      console.error('[tasks] Flight Recorder write failed:', result.error);
+    }
+  } catch (err) {
+    console.error('[tasks] Flight Recorder write failed:', err);
+  }
+}
 
 interface CreateTaskInput {
   title: string;
@@ -449,7 +471,7 @@ export async function createTask(
   // (verified directly, Schema Truth Pass 2026-08-04 — DP-DIR-004 removed
   // the TASK_ROW_STATUS_MAP translation layer that used to assume an
   // uppercase 'OPEN' default here), unlike display_id.
-  const { error } = await supabase.from('tasks').insert({
+  const { data: created, error } = await supabase.from('tasks').insert({
     display_id: displayId,
     // trimmedTitle, not data.title: the duplicate check above compares
     // trimmed values, so storing the untrimmed original could leave a row
@@ -469,13 +491,20 @@ export async function createTask(
     description: data.description?.trim() || null,
     parent_task_id: parentTaskId,
     project_id: projectId,
-  });
+  }).select('id, title').maybeSingle<{ id: string; title: string }>();
 
   if (error) {
     // DP-FIND-81 surfaced here as `22P02 invalid input syntax for type uuid`
     // rendered straight into the DOM. Logged, then masked.
     console.error('[tasks] createTask insert failed:', error);
     return { error: 'The server rejected this request.' };
+  }
+
+  // Flight Recorder: after a confirmed insert only. entity_id is the
+  // row uuid (system_logs.entity_id is uuid — display_id would fail the
+  // insert). A log failure must not fail this create.
+  if (created?.id) {
+    await recordFlightEvent('CREATED_TASK', created.id, { title: created.title });
   }
 
   // ── ASSIGNMENT NOTIFICATION ─────────────────────────────────────────────
@@ -531,9 +560,9 @@ export async function updateTaskStatus(
   // `deployed`; only the persisted value is trustworthy.
   const { data: current, error: readError } = await supabase
     .from('tasks')
-    .select('status')
+    .select('id, status, title')
     .eq('display_id', displayId)
-    .maybeSingle<{ status: string }>();
+    .maybeSingle<{ id: string; status: string; title: string }>();
 
   if (readError) {
     console.error('[tasks] updateTaskStatus read failed:', readError);
@@ -558,6 +587,14 @@ export async function updateTaskStatus(
     console.error('[tasks] updateTaskStatus write failed:', error);
     return { error: 'The server rejected this request.' };
   }
+
+  // Flight Recorder: after a confirmed write only. old_status is the
+  // value read from the database before the update, never a client claim.
+  await recordFlightEvent('UPDATED_TASK_STATUS', current.id, {
+    title: current.title,
+    old_status: current.status,
+    new_status: newStatus,
+  });
 
   // 'layout' rather than the page segment alone.
   //
@@ -1033,7 +1070,8 @@ export async function deleteTask(
     .from('tasks')
     .delete()
     .eq(column, identifier)
-    .select('id');
+    .select('id, title')
+    .returns<{ id: string; title: string }[]>();
 
   // Explicit, never swallowed.
   if (error) return { error: error.message };
@@ -1043,6 +1081,9 @@ export async function deleteTask(
       error: 'Task was not deleted — it no longer exists, or your clearance does not permit deleting it.',
     };
   }
+
+  const removed = data[0];
+  await recordFlightEvent('DELETED_TASK', removed.id, { title: removed.title });
 
   // Reached ONLY after a confirmed row removal. Revalidating before this point
   // would refresh the cache against unchanged data and present a failed delete
