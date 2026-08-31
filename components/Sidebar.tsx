@@ -358,9 +358,11 @@ export default function Sidebar({
   const t = {
     bg: dark ? 'bg-bgSidebar border-zinc-800' : 'bg-white border-slate-200',
     text: dark ? 'text-zinc-300' : 'text-slate-600',
-    // Dark: unchanged zinc-800 block. Light: glass ink wash so the rail
-    // stays paper-white and the active row does not become a grey slab.
-    active: dark ? 'bg-zinc-800 text-white' : 'bg-black/5 text-slate-900',
+    // Debossed/engraved active well. Inset shadow is the depth; the 1px
+    // rim keeps the recess readable on both canvases.
+    active: dark
+      ? 'bg-black/40 text-white shadow-[inset_0_2px_4px_rgba(0,0,0,0.6)] border border-white/5'
+      : 'bg-slate-200/80 text-slate-900 shadow-[inset_0_2px_4px_rgba(0,0,0,0.08)] border border-slate-300/60',
     hover: dark ? 'hover:bg-zinc-800/60' : 'hover:bg-black/[0.04]',
     sub: dark ? 'text-zinc-500' : 'text-slate-500',
     profile: dark ? 'border-zinc-800' : 'border-slate-200',
@@ -427,7 +429,7 @@ export default function Sidebar({
               aria-current={isActive ? 'page' : undefined}
               className={`group relative flex items-center w-full min-w-0 rounded-lg text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500/80 ${
                 collapsed ? 'justify-center px-2 py-2.5' : 'gap-3 px-3 py-2'
-              } ${isActive ? t.active : `${t.text} ${t.hover}`}`}
+              } ${isActive ? t.active : `${t.text} ${t.hover} border border-transparent`}`}
             >
               <span className={navIconMotion(isActive)}><item.icon size={16} /></span>
               {collapsed ? (
@@ -503,7 +505,7 @@ export default function Sidebar({
           {!collapsed && (
             <span
               className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors duration-200 ${
-                dark ? 'bg-zinc-700' : 'bg-amber-400'
+                dark ? 'bg-zinc-700' : 'bg-blue-600'
               }`}
             >
               <span
@@ -593,7 +595,7 @@ export default function Sidebar({
             onClick={() => setCurrentView(item.id)}
             title={label}
             className={`group flex-1 min-w-[4.5rem] flex flex-col items-center justify-center gap-1 py-2.5 text-[10px] font-medium transition-colors ${
-              currentView === item.id ? t.active : `${t.text} ${t.hover}`
+              currentView === item.id ? t.active : `${t.text} ${t.hover} border border-transparent`
             }`}
           >
             <span className={navIconMotion(currentView === item.id)}><item.icon size={18} /></span>

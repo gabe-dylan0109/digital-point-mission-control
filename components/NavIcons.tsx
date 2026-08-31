@@ -86,15 +86,16 @@ export function NavMessagesIcon({ size = 16 }: NavIconProps) {
   );
 }
 
-/** Financial Ledger — page stays; coin lifts. */
+/** Financial Ledger — dollar mark; full turn on row hover/focus. */
 export function NavFinanceIcon({ size = 16 }: NavIconProps) {
   const p = svgBase(size);
   return (
-    <svg {...p}>
-      <rect x="4.5" y="4" width="11" height="16" rx="1.5" />
-      <line x1="7.25" y1="8" x2="13" y2="8" />
-      <line x1="7.25" y1="11" x2="13" y2="11" className={nudge} />
-      <circle cx="16.75" cy="16.5" r="3.35" className={lift} />
+    <svg
+      {...p}
+      className={`${p.className} origin-center transition-transform duration-500 ease-in-out group-hover:rotate-[360deg] group-focus-visible:rotate-[360deg] motion-reduce:transform-none motion-reduce:transition-none`}
+    >
+      <line x1="12" y1="4.25" x2="12" y2="19.75" />
+      <path d="M15.75 8.1c0-1.7-1.7-3.1-3.75-3.1S8.25 6.4 8.25 8.1c0 1.55 1.35 2.45 3.75 3.15s3.75 1.55 3.75 3.2c0 1.75-1.7 3.2-3.75 3.2s-3.75-1.45-3.75-3.2" />
     </svg>
   );
 }
