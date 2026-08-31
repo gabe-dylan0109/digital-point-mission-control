@@ -18,8 +18,9 @@ import ProfileModal from './ProfileModal';
 import DepartmentOps from './DepartmentOps';
 import CommandPalette from './CommandPalette';
 import FinancialLedger from './FinancialLedger';
+import OperationsLog from './OperationsLog';
 
-const VIEW_IDS: readonly ViewId[] = ['board', 'armory', 'timeline', 'messages', 'vault', 'ops', 'finance'];
+const VIEW_IDS: readonly ViewId[] = ['board', 'armory', 'timeline', 'messages', 'vault', 'ops', 'finance', 'recorder'];
 
 function parseViewParam(raw: string | null): ViewId {
   if (raw && (VIEW_IDS as readonly string[]).includes(raw)) return raw as ViewId;
@@ -29,6 +30,7 @@ function parseViewParam(raw: string | null): ViewId {
 /** Same L2 predicates as the previous currentView mount guard. */
 function isViewPermitted(view: ViewId, isTier1: boolean, isTier2: boolean): boolean {
   if (view === 'vault' && !isTier1) return false;
+  if (view === 'recorder' && !isTier1) return false;
   if (view === 'finance' && !isTier1 && !isTier2) return false;
   return true;
 }
@@ -371,6 +373,9 @@ export default function DashboardShell({ currentUser: initialUser, tasks: initia
             onUpdateTask={updatedTask => setTasks(prev => prev.map(t => t.id === updatedTask.id ? updatedTask : t))}
             onDeleteTask={handleDeleteTask}
           />
+        )}
+        {currentView === 'recorder' && isTier1 && (
+          <OperationsLog currentUser={currentUser} dark={dark} />
         )}
         {/* AUDIT FIX (gating asymmetry): this mounted on currentView alone,
             while 'vault' next to it required isTier1. Now that the Financial

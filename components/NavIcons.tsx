@@ -111,3 +111,19 @@ export function NavVaultIcon({ size = 16 }: NavIconProps) {
     </svg>
   );
 }
+
+/** Flight Recorder — dish stays; sweep arm rotates on hover. */
+export function NavRecorderIcon({ size = 16 }: NavIconProps) {
+  const p = svgBase(size);
+  return (
+    <svg {...p}>
+      <circle cx="12" cy="13" r="7.25" />
+      <circle cx="12" cy="13" r="4.25" />
+      <circle cx="12" cy="13" r="1.15" fill="currentColor" stroke="none" />
+      <path
+        d="M12 13V5.75"
+        className={`${MX} origin-[12px_13px] group-hover:rotate-[28deg] group-focus-visible:rotate-[28deg]`}
+      />
+    </svg>
+  );
+}

@@ -53,6 +53,7 @@ const ROUTES: CommandRoute[] = [
   { id: 'messages', label: 'Go to Messages' },
   { id: 'finance', label: 'Go to Financial Ledger', hiddenForTier3: true },
   { id: 'vault', label: 'Go to Executive Vault', execOnly: true },
+  { id: 'recorder', label: 'Go to Flight Recorder', execOnly: true },
 ];
 
 /**

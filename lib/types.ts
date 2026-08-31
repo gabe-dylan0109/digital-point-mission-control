@@ -419,4 +419,20 @@ export interface ClientDeal {
   updatedAt: string;
 }
 
-export type ViewId = 'board' | 'armory' | 'timeline' | 'messages' | 'vault' | 'ops' | 'finance';
+export type ViewId = 'board' | 'armory' | 'timeline' | 'messages' | 'vault' | 'ops' | 'finance' | 'recorder';
+
+/**
+ * Mirrors public.system_logs (Flight Recorder). Distinct from
+ * AuditLogEntry / public.audit_logs: this is the executive operations
+ * ledger (actor + action + entity + metadata), not the notification-
+ * driving task telemetry stream.
+ */
+export interface SystemLogEntry {
+  id: string;
+  createdAt: string;
+  actorId: string | null;
+  actorName: string | null;
+  action: string;
+  entityId: string | null;
+  metadata: Record<string, unknown> | null;
+}

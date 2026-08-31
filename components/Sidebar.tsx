@@ -14,7 +14,7 @@ import {
 import Logo from './Logo';
 import {
   NavArmoryIcon, NavBoardIcon, NavFinanceIcon, NavMessagesIcon,
-  NavOpsIcon, NavTimelineIcon, NavVaultIcon,
+  NavOpsIcon, NavRecorderIcon, NavTimelineIcon, NavVaultIcon,
 } from './NavIcons';
 import NotificationsPanel from './NotificationsPanel';
 import { usePresence } from './providers/PresenceProvider';
@@ -64,6 +64,12 @@ const NAV_ITEMS: {
   // financials_write_tier1 and re-checked in finance.actions.ts.
   { id: 'finance', label: 'Financial Ledger', icon: NavFinanceIcon, deptHeadOk: true },
   { id: 'vault', label: 'Executive Vault', icon: NavVaultIcon, execOnly: true },
+  // Flight Recorder / Operations Log. READ is cryptographically restricted
+  // to Tier 1 via system_logs_select_tier1 (`get_user_tier() = 1`). The
+  // execOnly predicate is the UI half of that rule: Tier 2/3 must not
+  // even see the door, or they would open an honest empty state and
+  // mistake RLS filtering for "no operations recorded yet".
+  { id: 'recorder', label: 'Flight Recorder', icon: NavRecorderIcon, execOnly: true },
 ];
 
 /** Mirrors MissionBoard's project-filter key: client preference only. */
@@ -346,7 +352,7 @@ export default function Sidebar({
   // route-visibility rule (Tier 3 vs Tier 2 vs Tier 1) is defined once.
   const visibleNavItems = useMemo(
     () => NAV_ITEMS.filter(item => {
-      if (isTier3 && (item.id === 'ops' || item.id === 'vault' || item.id === 'finance')) return false;
+      if (isTier3 && (item.id === 'ops' || item.id === 'vault' || item.id === 'finance' || item.id === 'recorder')) return false;
       // Tier 3 is excluded above. A deptHeadOk item is therefore visible to
       // whoever remains (Tier 1 and Tier 2); execOnly stays Tier 1 only.
       if (item.deptHeadOk) return true;
