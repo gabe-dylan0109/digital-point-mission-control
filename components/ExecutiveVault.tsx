@@ -63,6 +63,20 @@ function asDepartmentLabel(value: string): DepartmentLabel | null {
   return PROVISION_DEPARTMENTS.includes(value as DepartmentLabel) ? (value as DepartmentLabel) : null;
 }
 
+/**
+ * Native <input type="date"> only binds YYYY-MM-DD (or empty). last_contacted
+ * is a free-text column, so legacy values such as "Jan 15" cannot be shown in
+ * the picker — they stay in the database until the operator chooses a day.
+ * ISO timestamps are truncated to the calendar date; no Date() conversion,
+ * which would shift the day across timezones.
+ */
+function toDateInputValue(raw: string): string {
+  const trimmed = raw.trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
+  const isoPrefix = trimmed.match(/^(\d{4}-\d{2}-\d{2})[T\s]/);
+  return isoPrefix ? isoPrefix[1] : '';
+}
+
 type VaultTab = 'treasury' | 'compliance' | 'clients' | 'access' | 'ops';
 
 /**
@@ -952,11 +966,15 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
                 placeholder="Deal"
               />
               <input
-                value={record.lastContacted}
-                onChange={e => patchClientDealLocal(record.id, 'lastContacted', e.target.value)}
-                onBlur={e => persistClientDeal(record.id, { lastContacted: e.target.value })}
-                className={`w-full rounded-xl border px-3.5 py-2 text-sm outline-none ${t.input}`}
-                placeholder="Last contacted"
+                type="date"
+                value={toDateInputValue(record.lastContacted)}
+                onChange={e => {
+                  const next = e.target.value;
+                  patchClientDealLocal(record.id, 'lastContacted', next);
+                  persistClientDeal(record.id, { lastContacted: next });
+                }}
+                className={`dp-date w-full rounded-xl border px-3.5 py-2 text-sm outline-none ${t.input}`}
+                aria-label="Last contacted"
               />
               <input
                 value={record.nextAction}

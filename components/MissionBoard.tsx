@@ -633,7 +633,11 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
 
     // Blank budget -> undefined -> persisted as NULL, never 0. GH₵0.00 would
     // read as a deliberate nil allocation rather than "not set yet".
-    const parsedBudget = projBudget.trim() === '' ? undefined : Number(projBudget);
+    // parseFloat + 2-decimal round matches projects.total_budget numeric(12,2)
+    // without truncating pesewas the way an integer parse would.
+    const parsedBudget = projBudget.trim() === ''
+      ? undefined
+      : Math.round(parseFloat(projBudget) * 100) / 100;
     if (parsedBudget !== undefined && (!Number.isFinite(parsedBudget) || parsedBudget < 0)) {
       setIsCreatingProject(false);
       setProjError('Budget must be a positive amount, or left blank.');
@@ -1478,15 +1482,25 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
             <label className={`block text-xs font-bold mb-2 ${t.sub}`}>
               Total Budget <span className="text-[10px] font-medium text-zinc-500">(Optional)</span>
             </label>
-            <input
-              type="number"
-              min={0}
-              step="0.01"
-              value={projBudget}
-              onChange={e => setProjBudget(e.target.value)}
-              placeholder="Leave blank if not yet agreed"
-              className={`mb-1 w-full rounded-2xl border px-4 py-3 text-sm outline-none ${t.input}`}
-            />
+            <div className="relative mb-1">
+              <span
+                className={`pointer-events-none absolute inset-y-0 left-0 flex items-center pl-4 text-sm font-medium ${t.sub}`}
+                aria-hidden="true"
+              >
+                GH₵
+              </span>
+              <input
+                type="number"
+                min="0"
+                step="0.01"
+                inputMode="decimal"
+                value={projBudget}
+                onChange={e => setProjBudget(e.target.value)}
+                placeholder="0.00"
+                aria-label="Total budget in Ghanaian cedis"
+                className={`w-full rounded-2xl border py-3 pl-14 pr-4 text-sm outline-none ${t.input}`}
+              />
+            </div>
             {/* Stated because the distinction is load-bearing downstream: the
                 Ledger renders NULL as 'N/A' and 0 as GH₵0.00. */}
             <p className={`mb-4 text-[10px] ${t.sub}`}>Blank stores no budget — not GH₵0.00.</p>
