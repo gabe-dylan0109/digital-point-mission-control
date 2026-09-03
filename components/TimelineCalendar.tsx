@@ -28,9 +28,14 @@ const OVERFLOW_AFTER = 3;
 const EPOCH_MONTH = new Date(2000, 0, 1);
 
 /** Mirrors app/page.tsx — public.profiles stores full_name only. */
-function deriveInitials(name: string): string {
-  const initials = name.trim().split(/\s+/).slice(0, 2).map(part => part[0]?.toUpperCase() ?? '').join('');
+function deriveInitials(name: string | null | undefined): string {
+  const initials = (name ?? '').trim().split(/\s+/).slice(0, 2).map(part => part[0]?.toUpperCase() ?? '').join('');
   return initials || '??';
+}
+
+/** RLS / failed fetches return null — never iterate that. */
+function asList<T>(value: T[] | null | undefined): T[] {
+  return Array.isArray(value) ? value : [];
 }
 
 interface TimelineCalendarProps {
@@ -163,15 +168,25 @@ export default function TimelineCalendar({ currentUser, tasks, setTasks, dark }:
   useEffect(() => {
     let cancelled = false;
     setIsLoadingProfiles(true);
-    fetchAssignableProfiles(currentUser.department)
+    fetchAssignableProfiles(currentUser?.department ?? '')
       .then(result => {
-        if (cancelled || 'error' in result) return;
+        if (cancelled) return;
+        // Supabase `data` is `T[] | null`. `'error' in null` throws and a
+        // null roster would crash profiles.map on the next render.
+        if (!result || !Array.isArray(result)) {
+          setProfiles([]);
+          return;
+        }
         setProfiles(result);
       })
-      .catch(() => { /* pills simply render without initials */ })
+      .catch(() => {
+        if (!cancelled) setProfiles([]);
+      })
       .finally(() => { if (!cancelled) setIsLoadingProfiles(false); });
     return () => { cancelled = true; };
-  }, [currentUser.department]);
+  }, [currentUser?.department]);
+
+  const roster = asList(profiles);
 
   /**
    * TOP-DOWN LOCKOUT — same rule as the Task drawer, from the same shared
@@ -179,15 +194,17 @@ export default function TimelineCalendar({ currentUser, tasks, setTasks, dark }:
    * AssignableProfileRow already carries `tier`, so no extra fetch.
    */
   const tierById = useMemo(
-    () => new Map(profiles.map(p => [p.id, p.tier])),
-    [profiles]
+    () => new Map(roster.map(p => [p.id, p.tier])),
+    [roster]
   );
 
   const initialsById = useMemo(() => {
     const map = new Map<string, { initials: string; name: string }>();
-    for (const p of profiles) map.set(p.id, { initials: deriveInitials(p.full_name), name: p.full_name });
+    for (const p of roster) {
+      map.set(p.id, { initials: deriveInitials(p.full_name), name: p.full_name ?? '' });
+    }
     return map;
-  }, [profiles]);
+  }, [roster]);
 
   // Accountability Doctrine gate, checked at drop-time before any state
   // mutation: Tier 1 may reschedule any task. Tier 2 may reschedule their
@@ -211,7 +228,7 @@ export default function TimelineCalendar({ currentUser, tasks, setTasks, dark }:
   // warning UI here is self-contained rather than routed through shared
   // infrastructure that doesn't exist.
   const handleDropOnDate = (fullDate: string) => {
-    const task = tasks.find(tk => tk.id === draggedTaskId);
+    const task = asList(tasks).find(tk => tk.id === draggedTaskId);
     setDraggedTaskId(null);
     setDragOverDate(null);
     if (!task) return;
@@ -250,13 +267,13 @@ export default function TimelineCalendar({ currentUser, tasks, setTasks, dark }:
     // rollback on refusal, and a router.refresh() inside a transition.
     void dueDateAction.execute({
       optimisticUpdate: () =>
-        setTasks(prev => prev.map(tk => (tk.id === task.id ? { ...tk, dueDate: fullDate } : tk))),
+        setTasks(prev => asList(prev).map(tk => (tk.id === task.id ? { ...tk, dueDate: fullDate } : tk))),
       // Reverts THIS task's dueDate rather than restoring a snapshot of the
       // whole array. A snapshot taken before the write would also undo any
       // unrelated task that changed while the request was in flight —
       // rolling back one field is the narrower and more honest undo.
       rollbackUpdate: () =>
-        setTasks(prev => prev.map(tk => (tk.id === task.id ? { ...tk, dueDate: previousDueDate } : tk))),
+        setTasks(prev => asList(prev).map(tk => (tk.id === task.id ? { ...tk, dueDate: previousDueDate } : tk))),
       // task.id is the DISPLAY key ('DP-041'), which is exactly what
       // updateTaskDetails expects — it resolves the uuid server-side. Passing
       // task.rowId here would silently match no row (DP-FIND-81).
@@ -301,21 +318,23 @@ export default function TimelineCalendar({ currentUser, tasks, setTasks, dark }:
 
   const tasksByDate = useMemo(() => {
     const map: Record<string, Task[]> = {};
+    const taskList = asList(tasks);
+    if (!currentUser) return map;
     // L3 silo: Tier 2 users only see their department's tasks.
     // Tier 1 Executives see everything. selectVisibleTasks() is the
     // single enforcing selector — we never map over the raw prop directly.
-    let list = selectVisibleTasks(currentUser, tasks);
+    let list = asList(selectVisibleTasks(currentUser, taskList));
     if (tierAsString(currentUser.tier).includes('Tier 3')) {
       // Assignment overrides silo — same UAT-013 rule as My Desk.
       // parentTaskId !== null used to keep only Tier 2 delegations and
       // dropped top-level tasks a Tier 1 assigned directly to this operator.
-      const assignedToMe = tasks.filter(tk => tk.assigneeId === currentUser.id);
+      const assignedToMe = taskList.filter(tk => tk.assigneeId === currentUser.id);
       const scoped = list.filter(tk => tk.assigneeId === currentUser.id);
       const seen = new Set(scoped.map(tk => tk.rowId ?? tk.id));
       list = [...scoped, ...assignedToMe.filter(tk => !seen.has(tk.rowId ?? tk.id))];
     }
     list.forEach(tk => {
-      const day = toCalendarDay(tk.dueDate);
+      const day = toCalendarDay(tk?.dueDate);
       if (!day) return;
       if (!map[day]) map[day] = [];
       map[day].push(tk);
@@ -379,7 +398,7 @@ export default function TimelineCalendar({ currentUser, tasks, setTasks, dark }:
         ) : (
         <div className="grid grid-cols-7">
           {days.map((cell, i) => {
-            const dayTasks = tasksByDate[cell.fullDate] || [];
+            const dayTasks = asList(tasksByDate[cell.fullDate]);
             /**
              * DP-FIND-92 — cap the pills per cell.
              *
@@ -433,9 +452,9 @@ export default function TimelineCalendar({ currentUser, tasks, setTasks, dark }:
                           isDragging ? 'opacity-50 border-dashed border-zinc-900' : ''
                         }`}
                       >
-                        <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${STATUS_DOT[tk.status]}`} />
+                        <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${STATUS_DOT[tk.status] ?? 'bg-zinc-500'}`} />
                         <span className={`truncate ${t.text}`}>{tk.id}</span>
-                        <span className={`truncate ${t.sub}`}>{tk.title.slice(0, 4)}...</span>
+                        <span className={`truncate ${t.sub}`}>{(tk.title ?? '').slice(0, 4)}...</span>
                         {user && <span className={`ml-auto shrink-0 ${t.sub}`}>{user.initials}</span>}
                       </button>
                     );
@@ -502,7 +521,7 @@ export default function TimelineCalendar({ currentUser, tasks, setTasks, dark }:
           // Record, not a Map — index access. MAX_VISIBLE is declared inside
           // the cell loop and is out of scope here, so the 3 is repeated
           // rather than reached for; the constant below keeps them tied.
-          const hidden: Task[] = (tasksByDate[expandedDay] ?? []).slice(OVERFLOW_AFTER);
+          const hidden: Task[] = asList(tasksByDate[expandedDay]).slice(OVERFLOW_AFTER);
           const WIDTH = 264;
           // Clamped into the viewport so a cell in the last column opens
           // leftward instead of off-screen, and never sits under the edge.
@@ -558,7 +577,7 @@ export default function TimelineCalendar({ currentUser, tasks, setTasks, dark }:
                           dark ? 'hover:bg-white/5' : 'hover:bg-zinc-100'
                         }`}
                       >
-                        <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${STATUS_DOT[tk.status]}`} />
+                        <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${STATUS_DOT[tk.status] ?? 'bg-zinc-500'}`} />
                         <span className={`shrink-0 font-mono text-[10px] ${t.sub}`}>{tk.id}</span>
                         {/* Full title, unlike the 4-char cell pill — space is
                             the entire reason this popover exists. */}
@@ -578,12 +597,12 @@ export default function TimelineCalendar({ currentUser, tasks, setTasks, dark }:
       {selectedTask && (
         <TaskPanel
           task={selectedTask}
-          tasks={tasks}
+          tasks={asList(tasks)}
           currentUser={currentUser}
           dark={dark}
           onClose={() => setSelectedTask(null)}
           onUpdate={(updated) => {
-            setTasks(prev => prev.map(tk => tk.id === updated.id ? updated : tk));
+            setTasks(prev => asList(prev).map(tk => tk.id === updated.id ? updated : tk));
             setSelectedTask(updated);
           }}
         />

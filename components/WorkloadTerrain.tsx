@@ -187,7 +187,7 @@ export interface DepartmentTerritory {
  * hand-unrolled gradients.
  */
 function colorFor(overdueRatio: number): THREE.Color {
-  const r = Math.min(Math.max(overdueRatio, 0), 1);
+  const r = Math.min(Math.max(Number.isFinite(overdueRatio) ? overdueRatio : 0, 0), 1);
   const last = RISK_STOPS.length - 1;
 
   // Clamp rather than extrapolate at the ends. An overdue ratio is bounded
@@ -208,6 +208,7 @@ function colorFor(overdueRatio: number): THREE.Color {
 
     const a = STOP_SRGB[i];
     const b = STOP_SRGB[i + 1];
+    if (!a || !b) return new THREE.Color(RISK_STOPS[last]?.hex ?? TERRAIN.muted);
     const out = new THREE.Color();
     // setRGB with an explicit SRGBColorSpace converts to working space ONCE,
     // after the blend — so the interpolation happens in sRGB and the value
@@ -294,13 +295,18 @@ function anchorFor(index: number, total: number): [number, number] {
  * rows the caller cannot see still returns a number they should never have.
  */
 export function buildTerritories(tasks: Task[], currentUser: User): DepartmentTerritory[] {
+  const taskList = Array.isArray(tasks) ? tasks : [];
+  if (!currentUser) return [];
+
   // (2) — the tier gate, applied BEFORE any counting.
-  const visible = selectVisibleTasks(currentUser, tasks);
+  const scoped = selectVisibleTasks(currentUser, taskList);
+  const visible = Array.isArray(scoped) ? scoped : [];
 
   const today = new Date().toISOString().slice(0, 10);
   const byDept = new Map<string, { open: Task[]; overdue: number; people: Set<string> }>();
 
-  for (const task of visible) {
+  for (const task of visible ?? []) {
+    if (!task) continue;
     // Open = everything not yet deployed. Deployed work is finished and must
     // not keep a territory inflated after the fact.
     if (task.status === 'deployed') continue;
@@ -329,25 +335,28 @@ export function buildTerritories(tasks: Task[], currentUser: User): DepartmentTe
   const slugs = Array.from(byDept.keys()).sort();
 
   return slugs.map((slug, index) => {
-    const entry = byDept.get(slug)!;
+    const entry = byDept.get(slug);
+    const openCount = entry?.open?.length ?? 0;
+    const overdueCount = entry?.overdue ?? 0;
     return {
       slug,
       label: DEPARTMENT_LABELS[slug as keyof typeof DEPARTMENT_LABELS] ?? slug,
-      openCount: entry.open.length,
-      // Guarded: entry.open.length is >= 1 here (a slug only exists because a
-      // task was pushed), but the guard documents that 0/0 is not a hue.
-      overdueRatio: entry.open.length > 0 ? entry.overdue / entry.open.length : 0,
+      openCount,
+      // Guarded: 0/0 is not a hue — incomplete RLS payloads must not yield NaN.
+      overdueRatio: openCount > 0 ? overdueCount / openCount : 0,
       // At least 1 — sigma is a divisor, and an unassigned department would
       // otherwise produce a zero-width spike or a division by zero.
-      headcount: Math.max(entry.people.size, 1),
+      headcount: Math.max(entry?.people?.size ?? 0, 1),
       anchor: anchorFor(index, slugs.length),
     };
   });
 }
 
 /** Amplitude normaliser — the busiest department always reaches MAX_HEIGHT. */
-function peakOf(territories: DepartmentTerritory[]): number {
-  return Math.max(...territories.map(t => t.openCount), 1);
+function peakOf(territories: DepartmentTerritory[] | null | undefined): number {
+  const counts = (territories ?? []).map(t => Number(t?.openCount) || 0);
+  const peak = Math.max(...counts, 1);
+  return Number.isFinite(peak) && peak > 0 ? peak : 1;
 }
 
 /**
@@ -367,14 +376,16 @@ function peakOf(territories: DepartmentTerritory[]): number {
 function sampleHeight(
   x: number,
   z: number,
-  territories: DepartmentTerritory[],
+  territories: DepartmentTerritory[] | null | undefined,
   peak: number
 ): { height: number; dominant: DepartmentTerritory | null } {
   let height = 0;
   let dominant: DepartmentTerritory | null = null;
   let dominantWeight = -1;
+  const safePeak = Number.isFinite(peak) && peak > 0 ? peak : 1;
 
-  for (const territory of territories) {
+  for (const territory of territories ?? []) {
+    if (!territory?.anchor) continue;
     const [ax, az] = territory.anchor;
     // sigma from headcount: a larger team spreads its workload over more
     // ground, so the same task count reads as a broad plateau rather than a
@@ -384,7 +395,7 @@ function sampleHeight(
     const dz = z - az;
     const falloff = Math.exp(-(dx * dx + dz * dz) / (2 * sigma * sigma));
 
-    const amplitude = (territory.openCount / peak) * MAX_HEIGHT;
+    const amplitude = ((Number(territory.openCount) || 0) / safePeak) * MAX_HEIGHT;
     const contribution = amplitude * falloff;
 
     height += contribution;
@@ -420,7 +431,7 @@ function TerrainMesh({ territories }: { territories: DepartmentTerritory[] }) {
     const pos = geo.attributes.position as THREE.BufferAttribute;
     const colors = new Float32Array(pos.count * 3);
 
-    const peak = peakOf(territories);
+    const peak = peakOf(territories ?? []);
     const scratch = new THREE.Color();
 
     for (let i = 0; i < pos.count; i++) {
@@ -484,11 +495,13 @@ function TerrainMesh({ territories }: { territories: DepartmentTerritory[] }) {
  * respect the scene fog nor occlude correctly against the terrain.
  */
 function PeakLabels({ territories }: { territories: DepartmentTerritory[] }) {
-  const peak = peakOf(territories);
+  const safeTerritories = territories ?? [];
+  const peak = peakOf(safeTerritories);
 
   return (
     <>
-      {territories.map(territory => {
+      {safeTerritories.map(territory => {
+        if (!territory?.anchor) return null;
         const [x, z] = territory.anchor;
         // Sampled from the real surface, NOT re-derived as
         // (openCount / peak) * MAX_HEIGHT. That formula gives this territory's
@@ -533,7 +546,7 @@ function PeakLabels({ territories }: { territories: DepartmentTerritory[] }) {
                 outlineWidth={0.04}
                 outlineColor={TERRAIN.bg}
               >
-                {territory.label.toUpperCase()}
+                {(territory.label ?? '').toUpperCase()}
               </Text>
               {/* Count beneath the name. Neutral grey on purpose: the NUMBER is
                   the height channel, and colouring it by risk would imply the
@@ -748,10 +761,13 @@ export default function WorkloadTerrain({
   error,
   isLoading,
 }: WorkloadTerrainProps) {
-  const territories = useMemo(
-    () => buildTerritories(tasks, currentUser),
-    [tasks, currentUser]
-  );
+  const territories = useMemo(() => {
+    try {
+      return buildTerritories(Array.isArray(tasks) ? tasks : [], currentUser) ?? [];
+    } catch {
+      return [];
+    }
+  }, [tasks, currentUser]);
 
   if (isLoading) {
     return (
@@ -772,7 +788,7 @@ export default function WorkloadTerrain({
   // Distinguished from "no data": an empty terrain for a Tier 3 operator with
   // no visible tasks is CORRECT, not broken, and saying so is better than
   // rendering an unexplained void on a wall display.
-  if (territories.length === 0) {
+  if ((territories ?? []).length === 0) {
     return (
       <div className="flex flex-1 flex-col items-center justify-center gap-1 rounded-2xl" style={{ background: TERRAIN.bg }}>
         <p className="text-sm font-medium text-zinc-400">No open workload in view.</p>

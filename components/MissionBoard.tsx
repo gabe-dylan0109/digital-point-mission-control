@@ -185,8 +185,8 @@ function Avatar({ user }: { user?: { name: string; initials: string } }) {
  *  is duplicated locally rather than shared, matching this codebase's own
  *  established convention for small per-file server/data helpers (e.g.
  *  getSupabaseServerClient duplicated across each app/actions/*.ts file). */
-function deriveInitials(name: string): string {
-  const initials = name.trim().split(/\s+/).slice(0, 2).map(part => part[0]?.toUpperCase() ?? '').join('');
+function deriveInitials(name: string | null | undefined): string {
+  const initials = (name ?? '').trim().split(/\s+/).slice(0, 2).map(part => part[0]?.toUpperCase() ?? '').join('');
   return initials || '??';
 }
 
@@ -238,11 +238,11 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
   const cancelAction = useOptimisticAction();
 
   const operationalProjects = useMemo(
-    () => projects.filter(p => isDailyOperatorProjectStatus(p.status)),
+    () => (projects ?? []).filter(p => isDailyOperatorProjectStatus(p.status)),
     [projects]
   );
   const closedProjectIds = useMemo(
-    () => new Set(projects.filter(p => !isDailyOperatorProjectStatus(p.status)).map(p => p.id)),
+    () => new Set((projects ?? []).filter(p => !isDailyOperatorProjectStatus(p.status)).map(p => p.id)),
     [projects]
   );
 
@@ -293,8 +293,12 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
     fetchAssignableProfiles(currentUser.department)
       .then(result => {
         if (cancelled) return;
-        if ('error' in result) {
-          setProfilesError(result.error);
+        if (!result || !Array.isArray(result)) {
+          setProfilesError(
+            result && typeof result === 'object' && 'error' in result
+              ? String((result as { error: string }).error)
+              : null
+          );
           setAllProfiles([]);
         } else {
           setProfilesError(null);
@@ -330,7 +334,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
   // Draft New Task modal — assignee options are strictly re-derived from
   // the selected department (DP-BUG-01), never a full unfiltered roster.
   const draftDeptUsers = useMemo(
-    () => allProfiles.filter(p => p.department === draftDepartment),
+    () => (allProfiles ?? []).filter(p => p.department === draftDepartment),
     [allProfiles, draftDepartment]
   );
 
@@ -409,16 +413,8 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
       // neither the Executive Ops segregation filter nor
       // selectVisibleTasks()'s department scoping can strip a row this
       // viewer is the assignee of before this chokepoint adds it back.
-      //
-      // Previously two independent filters each silently dropped an
-      // assigned task with no assignee exception: the Executive Ops
-      // segregation filter below removed every 'Executive Ops' row
-      // unconditionally, and the old Tier 3 branch additionally required
-      // `t.parentTaskId !== null` — so a TOP-LEVEL task a Tier 1 executive
-      // assigned directly to a Tier 3 operator (via either this board's own
-      // "Draft New Task" form or the Executive Vault) never appeared on
-      // that operator's My Desk, in any department, sub-task or not.
-      const assignedToMe = tasks.filter(t => t.assigneeId === currentUser.id);
+      const taskList = Array.isArray(tasks) ? tasks : [];
+      const assignedToMe = taskList.filter(t => t?.assigneeId === currentUser?.id);
 
       // EXECUTIVE OPS SEGREGATION.
       //
@@ -439,12 +435,13 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
       // Slug-normalised rather than compared to the literal 'Executive Ops':
       // tasks.department is free text and has held both the label and the
       // slug, so a raw === match silently lets one spelling through.
-      const nonExecutive = tasks.filter(t => toDepartmentSlug(t.department) !== 'executive-ops');
+      const nonExecutive = taskList.filter(t => toDepartmentSlug(t?.department) !== 'executive-ops');
 
-      const base = selectVisibleTasks(currentUser, nonExecutive);
-      const scoped = tierAsString(currentUser.tier).includes('Tier 3')
-        ? base.filter(t => t.assigneeId === currentUser.id)
-        : base.filter(t => t.parentTaskId === null);
+      const scopedVisible = selectVisibleTasks(currentUser, nonExecutive);
+      const base = Array.isArray(scopedVisible) ? scopedVisible : [];
+      const scoped = tierAsString(currentUser?.tier ?? 0).includes('Tier 3')
+        ? base.filter(t => t?.assigneeId === currentUser?.id)
+        : base.filter(t => t?.parentTaskId === null);
 
       // Union with assignedToMe, deduped by the real primary key (rowId,
       // falling back to the display id for a locally-constructed Task that
@@ -453,7 +450,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
       // unrelated departmental or global task to anyone.
       const seen = new Set(scoped.map(t => t.rowId ?? t.id));
       return [...scoped, ...assignedToMe.filter(t => !seen.has(t.rowId ?? t.id))]
-        .filter(t => !t.projectId || !closedProjectIds.has(t.projectId));
+        .filter(t => !t.projectId || !closedProjectIds?.has(t.projectId));
     },
     [currentUser, tasks, closedProjectIds]
   );
@@ -500,8 +497,8 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
   // list is already bounded to the RBAC-authorized corpus — a Tier 2 lead
   // can never see (or filter by) an assignee outside their department.
   const assigneeOptions = useMemo(() => {
-    const ids = new Set(visibleTasks.map(tk => tk.assigneeId).filter(Boolean));
-    return allProfiles.filter(p => ids.has(p.id));
+    const ids = new Set((visibleTasks ?? []).map(tk => tk.assigneeId).filter(Boolean));
+    return (allProfiles ?? []).filter(p => ids.has(p.id));
   }, [visibleTasks, allProfiles]);
 
   // Sprint 13 — fenced global search. Searches the FULL RBAC-visible corpus
@@ -541,21 +538,21 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
 
   const overdueCount = useMemo(() => {
     const todayDay = toCalendarDay('2026-07-19T02:11:04Z') ?? '2026-07-19';
-    return tasks.filter(tk => {
-      const due = toCalendarDay(tk.dueDate);
+    return (Array.isArray(tasks) ? tasks : []).filter(tk => {
+      const due = toCalendarDay(tk?.dueDate);
       return tk.status !== 'deployed' && !!due && due < todayDay;
     }).length;
   }, [tasks]);
 
   const unassignedCount = useMemo(() => {
-    return tasks.filter(tk => !tk.assigneeId).length;
+    return (Array.isArray(tasks) ? tasks : []).filter(tk => !tk.assigneeId).length;
   }, [tasks]);
 
   const accessDeniedCount7d = useMemo(() => {
     const today = new Date('2026-07-19T02:11:04Z');
     const sevenDaysAgo = new Date(today);
     sevenDaysAgo.setDate(today.getDate() - 7);
-    return auditLog.filter(log => {
+    return (auditLog ?? []).filter(log => {
       if (log.type !== 'ACCESS_DENIED') return false;
       const logDate = new Date(log.timestamp);
       return logDate >= sevenDaysAgo && logDate <= today;
@@ -1303,7 +1300,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
                 )}
                 {filters.assigneeId && (
                   <FilterChip
-                    label={`ASSIGNEE: ${allProfiles.find(p => p.id === filters.assigneeId)?.full_name ?? filters.assigneeId}`}
+                    label={`ASSIGNEE: ${(allProfiles ?? []).find(p => p.id === filters.assigneeId)?.full_name ?? filters.assigneeId}`}
                     onRemove={() => setFilters(f => ({ ...f, assigneeId: null }))}
                     dark={dark}
                   />
@@ -1380,7 +1377,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
         )}
         {filters.assigneeId && (
           <FilterChip
-            label={`ASSIGNEE: ${allProfiles.find(p => p.id === filters.assigneeId)?.full_name ?? filters.assigneeId}`}
+            label={`ASSIGNEE: ${(allProfiles ?? []).find(p => p.id === filters.assigneeId)?.full_name ?? filters.assigneeId}`}
             onRemove={() => setFilters(f => ({ ...f, assigneeId: null }))}
             dark={dark}
           />
@@ -1576,10 +1573,8 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
               `visibleTasks` is still the RBAC-scoped array — the tier gate is
               upstream of both, and buildTerritories re-applies it regardless. */}
           <WorkloadTerrain
-            tasks={visibleTasks}
+            tasks={visibleTasks ?? []}
             currentUser={currentUser}
-            error={profilesError}
-            isLoading={isLoadingProfiles}
           />
         </div>
       ) : (
@@ -1785,7 +1780,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
                 ) : (
                 <div className="grid gap-2">
                 {columnTasks.map(task => {
-                  const assigneeProfile = allProfiles.find(p => p.id === task.assigneeId);
+                  const assigneeProfile = (allProfiles ?? []).find(p => p.id === task.assigneeId);
                   const assignee = assigneeProfile
                     ? { name: assigneeProfile.full_name, initials: deriveInitials(assigneeProfile.full_name) }
                     : undefined;
@@ -2045,7 +2040,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
                   onChange={e => {
                     const newDept = e.target.value;
                     setDraftDepartment(newDept);
-                    const deptUsers = allProfiles.filter(p => p.department === newDept);
+                    const deptUsers = (allProfiles ?? []).filter(p => p.department === newDept);
                     // Auto-select a default only when the assignee is empty
                     // or the operator has not touched it. A manual pick that
                     // is still valid for the new department is kept. A

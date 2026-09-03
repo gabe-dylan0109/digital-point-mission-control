@@ -445,3 +445,35 @@ export interface SystemLogEntry {
   entityId: string | null;
   metadata: Record<string, unknown> | null;
 }
+
+/**
+ * public.payroll_runs.status CHECK (DRAFT | EXECUTED).
+ * Staged in 20260903103300_payroll_distribution_architecture.sql.
+ */
+export type PayrollRunStatus = 'DRAFT' | 'EXECUTED';
+
+/**
+ * Mirrors public.payroll_runs. Monetary fields are numeric(12,2) at the
+ * database; callers must not coerce them through JS binary float on write.
+ */
+export interface PayrollRun {
+  id: string;
+  title: string;
+  totalDistributablePool: number;
+  corporateRetention: number;
+  status: PayrollRunStatus;
+  createdAt: string;
+}
+
+/**
+ * Mirrors public.payroll_distributions. runId CASCADE-deletes with the
+ * parent run; profileId is RESTRICT so a paid operator cannot be dropped.
+ */
+export interface PayrollDistribution {
+  id: string;
+  runId: string;
+  profileId: string;
+  amount: number;
+  notes: string | null;
+  createdAt: string;
+}
