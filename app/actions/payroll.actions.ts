@@ -5,7 +5,6 @@ import { cookies } from 'next/headers';
 import { revalidatePath } from 'next/cache';
 import { TRANSACTION_TYPE } from '../../lib/finance.constants';
 
-// Not exported — a 'use server' file may only export async functions.
 function getSupabaseServerClient() {
   const cookieStore = cookies();
   return createServerClient(
@@ -25,10 +24,7 @@ function getSupabaseServerClient() {
 }
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
 const RETENTION_RATE = 0.2;
-
-/** public.financials.category for the War Chest deduction. Not exported — 'use server'. */
 const PAYROLL_LEDGER_CATEGORY = 'Payroll';
 
 export interface PayrollAllocationInput {
@@ -39,7 +35,6 @@ export interface PayrollAllocationInput {
 export interface ExecuteDistributionRunInput {
   title: string;
   totalPool: number | string;
-  /** 20% of the pool. Re-derived server-side; a mismatch is refused. */
   corporateRetention?: number | string;
   allocations: PayrollAllocationInput[];
 }
@@ -70,24 +65,13 @@ export interface PayrollHistoryRun {
   distributions: PayrollHistoryLine[];
 }
 
-/**
- * Parses a money value into integer pesewas (cents).
- *
- * Never persists a JS float: the canonical write path is this integer, then
- * a two-decimal string handed to numeric(12,2). More than two decimal places
- * is rejected rather than rounded, so a precision bug cannot hide in the run.
- */
 function toCents(raw: number | string | null | undefined): number | null {
   const text = typeof raw === 'number' && Number.isFinite(raw)
     ? raw.toFixed(2)
     : String(raw ?? '').trim().replace(/,/g, '').replace(/GH₵/gi, '').replace(/₵/g, '');
   if (!text) return null;
   if (!/^\d+(\.\d{1,2})?$/.test(text)) return null;
-  const [wholeRaw, fracRaw = ''] = text.split('.');
-  const whole = wholeRaw.replace(/^0+(?=\d)/, '') || '0';
-  if (whole.length > 10) return null;
-  const frac = fracRaw.padEnd(2, '0').slice(0, 2);
-  return Number(whole) * 100 + Number(frac);
+  return Math.round(Number(text) * 100);
 }
 
 function centsToCanonical(cents: number): string {
@@ -127,17 +111,9 @@ async function getCallerTier(
 /**
  * Executes a Distribution Run. TIER 1 ONLY.
  *
- * Two independent gates, both required:
- *   • this application check (readable refusal), and
- *   • payroll_runs_*_tier1 / payroll_distributions_*_tier1 RLS (the boundary).
- *
- * Inserts the parent run as EXECUTED, then the allocation lines, then a
- * settled payable on public.financials equal to the total pool so the
- * Global War Chest drops. If the ledger write fails the payroll rows are
- * deleted (CASCADE) so a half-written run cannot sit without a deduction.
- *
- * Math is integer pesewas: corporate retention is 20% of the pool (rounded
- * to the nearest pesewa) and allocations must sum to the remaining 80%.
+ * Writes payroll_runs + payroll_distributions, then a settled payable on
+ * public.financials for the full pool so the Global War Chest drops.
+ * If the ledger insert fails the payroll header is deleted (CASCADE).
  */
 export async function executeDistributionRun(
   data: ExecuteDistributionRunInput
@@ -232,17 +208,12 @@ export async function executeDistributionRun(
     return { error: 'The server rejected this distribution run.' };
   }
 
-  // War Chest = settled receivables minus settled payables. A POSITIVE
-  // payable (never a negative amount — createFinancialEntry requires
-  // amount > 0) with status Paid is the debit that drops the balance.
-  // department NULL = company-wide, Tier 1 only (financials_department_check).
   const today = todayCalendarDay();
-  const poolCanonical = centsToCanonical(poolCents);
   const { error: ledgerError } = await supabase.from('financials').insert({
     transaction_type: TRANSACTION_TYPE.payable,
     entity_name: `Payroll Run: ${title}`,
     category: PAYROLL_LEDGER_CATEGORY,
-    amount: poolCanonical,
+    amount: centsToCanonical(poolCents),
     status: 'Paid',
     due_date: today,
     payment_due_date: today,
@@ -274,10 +245,6 @@ interface PayrollRunEmbed extends PayrollRunRow {
 
 /**
  * Historical Distribution Runs. TIER 1 ONLY.
- *
- * Application gate (readable refusal) plus payroll_runs_select_tier1 /
- * payroll_distributions_select_tier1. profiles_select_tier1 lets the
- * operator-name embed resolve for every line.
  */
 export async function fetchPayrollHistory(): Promise<PayrollHistoryRun[] | { error: string }> {
   const supabase = getSupabaseServerClient();

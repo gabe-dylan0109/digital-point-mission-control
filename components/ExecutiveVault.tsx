@@ -79,16 +79,13 @@ function toDateInputValue(raw: string): string {
   return isoPrefix ? isoPrefix[1] : '';
 }
 
-/** Integer pesewas. Empty → 0. Invalid → null (blocks Execute). */
+/** Integer pesewas via Math.round(val * 100). Empty → 0. Invalid → null. */
 function moneyToCents(raw: string): number | null {
-  const text = raw.trim().replace(/,/g, '');
+  const text = raw.trim().replace(/,/g, '').replace(/GH₵/gi, '').replace(/₵/g, '');
   if (text === '') return 0;
-  if (!/^\d+(\.\d{0,2})?$/.test(text)) return null;
-  const [wholeRaw, fracRaw = ''] = text.split('.');
-  const whole = wholeRaw.replace(/^0+(?=\d)/, '') || '0';
-  if (whole.length > 10) return null;
-  const frac = (fracRaw + '00').slice(0, 2);
-  return Number(whole) * 100 + Number(frac);
+  const val = Number(text);
+  if (!Number.isFinite(val) || val < 0) return null;
+  return Math.round(val * 100);
 }
 
 type VaultTab = 'treasury' | 'compliance' | 'clients' | 'access' | 'ops';
