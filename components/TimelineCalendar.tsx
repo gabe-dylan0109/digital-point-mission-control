@@ -306,7 +306,13 @@ export default function TimelineCalendar({ currentUser, tasks, setTasks, dark }:
     // single enforcing selector — we never map over the raw prop directly.
     let list = selectVisibleTasks(currentUser, tasks);
     if (tierAsString(currentUser.tier).includes('Tier 3')) {
-      list = list.filter(tk => tk.assigneeId === currentUser.id && tk.parentTaskId !== null);
+      // Assignment overrides silo — same UAT-013 rule as My Desk.
+      // parentTaskId !== null used to keep only Tier 2 delegations and
+      // dropped top-level tasks a Tier 1 assigned directly to this operator.
+      const assignedToMe = tasks.filter(tk => tk.assigneeId === currentUser.id);
+      const scoped = list.filter(tk => tk.assigneeId === currentUser.id);
+      const seen = new Set(scoped.map(tk => tk.rowId ?? tk.id));
+      list = [...scoped, ...assignedToMe.filter(tk => !seen.has(tk.rowId ?? tk.id))];
     }
     list.forEach(tk => {
       const day = toCalendarDay(tk.dueDate);
