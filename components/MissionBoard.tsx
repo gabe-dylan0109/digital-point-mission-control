@@ -259,6 +259,9 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
   const [draftProjectId, setDraftProjectId] = useState('');
   const [draftTitle, setDraftTitle] = useState('');
   const [draftAssignee, setDraftAssignee] = useState(currentUser.id);
+  /** Human override for the department → assignee cascade. A ref so the
+   *  remap effect can read it without re-subscribing on every click. */
+  const assigneeTouchedRef = useRef(false);
   const [draftDueDate, setDraftDueDate] = useState('');
   const [draftDepartment, setDraftDepartment] = useState(currentUser.department);
   const [draftPriority, setDraftPriority] = useState<TaskPriority>('MEDIUM');
@@ -332,37 +335,29 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
   );
 
   /**
-   * DP-FIND-52 — clear the assignee whenever the department changes.
+   * Department → assignee cascade. Auto-fills only when the operator has
+   * not touched the Assignee control. A manual pick is never overwritten.
    *
-   * draftAssignee is seeded with currentUser.id and the option list is
-   * re-derived from draftDepartment. Switching department therefore left a
-   * stale id selected that is no longer in the visible options: the <select>
-   * showed a blank value while state still held the old operator, and
-   * submitting wrote an assignee from the WRONG department — a real
-   * cross-department delegation, silently. That protection is intentional
-   * and is NOT what the isLoadingProfiles guard below removes: it is still
-   * fully in effect once the roster has loaded — see the "recurrence" note.
+   * DP-FIND-52 still holds: an id that is not in the new department's
+   * roster cannot stay selected (that would write a cross-department
+   * assignee). If the operator already chose someone, and that someone
+   * is still in the list, they stay. If the list is empty (roster still
+   * settling), a manual pick is kept rather than wiped to ''.
    *
-   * Reset to '' (not to currentUser.id) so the field is visibly unset and the
-   * operator must make a deliberate choice. Guarded on `showNewTask` so this
-   * cannot stomp a selection while the modal is closed.
-   *
-   * RECURRENCE FIX — premature reset during the roster's initial load.
-   * allProfiles starts empty while fetchAssignableProfiles() is still
-   * in flight (see DP-FIND-51 above), so draftDeptUsers is also empty for
-   * that whole window — including the instant this modal opens, before the
-   * operator has touched anything. Without this guard, that transient empty
-   * list looked identical to "the seeded default isn't in this department"
-   * and wiped draftAssignee (e.g. the seeded currentUser.id) to '' before
-   * the real roster ever arrived, which is what actually produced an
-   * unexpectedly-blank assignee field — not the department-change logic
-   * itself, which only runs correctly once isLoadingProfiles clears. Same
-   * fix already applied to TaskPanel.tsx's analogous effect.
+   * Guarded on `showNewTask` and `isLoadingProfiles` so a closed modal
+   * and the initial empty roster cannot stomp the seed.
    */
   useEffect(() => {
     if (!showNewTask) return;
     if (isLoadingProfiles) return;
-    setDraftAssignee(prev => (draftDeptUsers.some(p => p.id === prev) ? prev : ''));
+    setDraftAssignee(prev => {
+      if (prev && draftDeptUsers.some(p => p.id === prev)) return prev;
+      if (assigneeTouchedRef.current) {
+        if (draftDeptUsers.length === 0) return prev;
+        return draftDeptUsers.some(p => p.id === prev) ? prev : '';
+      }
+      return draftDeptUsers[0]?.id ?? '';
+    });
   }, [draftDepartment, draftDeptUsers, showNewTask, isLoadingProfiles]);
 
   useEffect(() => {
@@ -755,6 +750,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
    * preselects a just-authorised project) rather than inventing one.
    */
   const openNewTask = () => {
+    assigneeTouchedRef.current = false;
     setDraftProjectId(prev => selectedProjectId || prev);
     setShowNewTask(true);
   };
@@ -1015,7 +1011,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
       // Same fix for the assignee: the operator dropdown below has always
       // been populated from live profiles, but its selection was discarded
       // at this boundary because public.tasks had nowhere to put it.
-      assigneeId: draftAssignee,
+      assigneeId: draftAssignee.trim() || null,
       // Command & Control: tasks.project_id is NOT NULL, so this is mandatory.
       // The submit button is disabled until a project is chosen, and the
       // Server Action refuses a blank one independently.
@@ -1041,6 +1037,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
     setDraftTitle('');
     setDraftDueDate('');
     setDraftDepartment(currentUser.department);
+    assigneeTouchedRef.current = false;
     setDraftAssignee(currentUser.id);
     setDraftProjectId('');
     setShowNewTask(false);
@@ -1994,7 +1991,10 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
                 </label>
                 <select
                   value={draftAssignee}
-                  onChange={e => setDraftAssignee(e.target.value)}
+                  onChange={e => {
+                    assigneeTouchedRef.current = true;
+                    setDraftAssignee(e.target.value);
+                  }}
                   // DP-FIND-51: also disabled while the roster resolves. An
                   // enabled-but-empty select invites a selection that cannot
                   // be made, and previously left draftAssignee holding its
@@ -2002,6 +2002,11 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
                   disabled={!draftDepartment || isLoadingProfiles}
                   className={`dp-select w-full rounded-2xl border px-4 py-3 text-sm outline-none ${t.input} disabled:opacity-50 disabled:cursor-not-allowed`}
                 >
+                  {/* Placeholder so value="" is a real option. Without it
+                      the browser paints the first operator as selected
+                      while React state is still empty — the race that
+                      submitted an unassigned task. */}
+                  <option value="">Select assignee</option>
                   {/* Cross-referenced against the department chosen below
                       (draftDepartment), not currentUser.department — this
                       form is exec-only, so the old `exec ||` bypass meant
@@ -2026,22 +2031,17 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
                   onChange={e => {
                     const newDept = e.target.value;
                     setDraftDepartment(newDept);
-                    // SILENT ASSIGNEE SWAP — FIXED.
-                    //
-                    // This used to fall back to `deptUsers[0]?.id` — the first
-                    // operator in the new department, chosen by array index.
-                    // Changing department therefore silently reassigned the
-                    // task to an arbitrary person the executive never picked,
-                    // with the select showing a confident name as if it were a
-                    // deliberate choice. Clearing an invalid assignee is
-                    // correct; substituting a different one is not.
-                    //
-                    // Reset to '' so the "Select assignee" empty state shows
-                    // and the choice must be made explicitly.
                     const deptUsers = allProfiles.filter(p => p.department === newDept);
-                    if (!deptUsers.some(u => u.id === draftAssignee)) {
-                      setDraftAssignee('');
-                    }
+                    // Auto-select a default only when the assignee is empty
+                    // or the operator has not touched it. A manual pick that
+                    // is still valid for the new department is kept. A
+                    // manual pick that is not in the new roster is cleared
+                    // so it cannot be submitted against the wrong department.
+                    setDraftAssignee(prev => {
+                      if (deptUsers.some(u => u.id === prev)) return prev;
+                      if (assigneeTouchedRef.current) return '';
+                      return deptUsers[0]?.id ?? '';
+                    });
                   }}
                   className={`dp-select w-full rounded-2xl border px-4 py-3 text-sm outline-none ${t.input}`}
                 >
@@ -2073,6 +2073,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
                     setDraftTitle('');
                     setDraftDueDate('');
                     setDraftDepartment(currentUser.department);
+                    assigneeTouchedRef.current = false;
                     setDraftAssignee(currentUser.id);
                     setDraftProjectId('');
                   }}
