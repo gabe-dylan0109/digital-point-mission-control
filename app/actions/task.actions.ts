@@ -8,7 +8,7 @@ import { logSystemEvent } from './system-log.actions';
 import type { TaskStatus } from '../../lib/types';
 import { toCalendarDay } from '../../lib/data';
 import { isOwnedScopedPath } from '../../lib/storage-upload';
-import { isDailyOperatorProjectStatus } from '../../lib/project.constants';
+import { isDailyOperatorProjectStatus, DAILY_OPERATOR_PROJECT_STATUSES } from '../../lib/project.constants';
 
 // Not exported — a 'use server' file may only export async functions, and
 // this is just shared setup, not an action of its own. Mirrors the exact
@@ -1272,9 +1272,16 @@ export async function fetchTasks(): Promise<TaskRow[] | { error: string }> {
   // visibility. Adding application-tier filtering on top would be
   // redundant at best and a silent bypass risk at worst (masking a
   // misconfigured policy instead of surfacing it).
+  //
+  // Project lifecycle is different: CANCELLED/COMPLETED/ARCHIVED tasks
+  // must not ride the first RSC payload or they flash in the Unscoped
+  // lane before the client drops them. project_id is NOT NULL, so
+  // projects!inner cannot hide a legitimate standalone task.
+  // ON_HOLD stays — it is still an operational daily-board status.
   const { data, error } = await supabase
     .from('tasks')
-    .select('id, display_id, title, description, department, status, priority, parent_task_id, due_date, created_by, assignee_id, classification, project_id, attachment_urls')
+    .select('id, display_id, title, description, department, status, priority, parent_task_id, due_date, created_by, assignee_id, classification, project_id, attachment_urls, projects!inner(status)')
+    .in('projects.status', [...DAILY_OPERATOR_PROJECT_STATUSES])
     .order('created_at', { ascending: false })
     .returns<TaskRow[]>();
 
