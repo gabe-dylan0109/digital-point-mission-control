@@ -519,7 +519,8 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
     && poolCents !== null
     && poolCents > 0
     && allocationCents.valid
-    && remainderCents === 0
+    && allocationCents.sum > 0
+    && remainderCents >= 0
     && execProfiles.length > 0
     && !isExecutingPayroll;
 
@@ -541,7 +542,11 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
       if ('error' in result) {
         setPayrollError(result.error);
       } else {
-        setPayrollSuccess(`Executed "${result.run.title}". Corporate retention ${ghs(retentionCents / 100)}; ${execProfiles.filter(p => (allocationCents.byId[p.id] ?? 0) > 0).length} operator line(s) written.`);
+        setPayrollSuccess(
+          `Executed "${result.run.title}". Ledger outflow ${ghs((retentionCents + allocationCents.sum) / 100)}`
+          + ` (retention ${ghs(retentionCents / 100)} + ${execProfiles.filter(p => (allocationCents.byId[p.id] ?? 0) > 0).length} allocation line(s)).`
+          + (remainderCents > 0 ? ` ${ghs(remainderCents / 100)} retained in the War Chest.` : '')
+        );
         setRunTitle('');
         setPoolInput('');
         setAllocations(prev => {
@@ -964,7 +969,7 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
             <div>
               <h2 className={`text-sm font-semibold ${t.text}`}>New Distribution Run</h2>
               <p className={`mt-1 text-xs ${t.sub}`}>
-                20% locks to the Corporate War Chest. The remaining 80% must be allocated to the pesewa before payroll can execute.
+                20% locks to the Corporate War Chest. Allocate up to 80% to operators — any unallocated balance stays in the Global War Chest as retained earnings.
               </p>
             </div>
 
@@ -1054,14 +1059,16 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
               </div>
             ))}
             <div className={`flex flex-wrap items-center justify-between gap-3 px-6 py-4 ${t.row}`}>
-              <p className={`text-xs ${remainderCents === 0 && poolCents !== null && poolCents > 0 ? 'text-emerald-400' : t.sub}`}>
+              <p className={`text-xs ${canExecutePayroll ? 'text-emerald-400' : t.sub}`}>
                 {poolCents === null || poolCents <= 0
                   ? 'Enter a pool to unlock allocation.'
-                  : remainderCents === 0
-                    ? 'Allocations match the 80% pool.'
-                    : remainderCents > 0
-                      ? `Allocate ${ghs(remainderCents / 100)} more to unlock Execute.`
-                      : `Over-allocated by ${ghs(Math.abs(remainderCents) / 100)}.`}
+                  : allocationCents.sum <= 0
+                    ? 'Assign at least one operator allocation to unlock Execute.'
+                    : remainderCents < 0
+                      ? `Over-allocated by ${ghs(Math.abs(remainderCents) / 100)}.`
+                      : remainderCents > 0
+                        ? `${ghs(remainderCents / 100)} unallocated — stays in the War Chest as retained earnings.`
+                        : 'Allocations use the full 80% pool.'}
               </p>
               <button
                 type="button"

@@ -112,7 +112,8 @@ async function getCallerTier(
  * Executes a Distribution Run. TIER 1 ONLY.
  *
  * Writes payroll_runs + payroll_distributions, then a settled payable on
- * public.financials for the full pool so the Global War Chest drops.
+ * public.financials for corporate_retention + actual allocations only.
+ * Unallocated pool balance stays in the War Chest as retained earnings.
  * If the ledger insert fails the payroll header is deleted (CASCADE).
  */
 export async function executeDistributionRun(
@@ -173,14 +174,16 @@ export async function executeDistributionRun(
     }
   }
 
-  if (allocatedCents !== availableCents) {
+  if (allocatedCents > availableCents) {
     return {
-      error: `Allocations must total exactly ${centsToCanonical(availableCents)} (80% of the pool).`,
+      error: `Allocations cannot exceed ${centsToCanonical(availableCents)} (80% of the pool).`,
     };
   }
-  if (lines.length === 0) {
+  if (allocatedCents <= 0 || lines.length === 0) {
     return { error: 'At least one operator must receive an allocation.' };
   }
+
+  const ledgerOutflowCents = retentionCents + allocatedCents;
 
   const { data: inserted, error: runError } = await supabase
     .from('payroll_runs')
@@ -213,7 +216,7 @@ export async function executeDistributionRun(
     transaction_type: TRANSACTION_TYPE.payable,
     entity_name: `Payroll Run: ${title}`,
     category: PAYROLL_LEDGER_CATEGORY,
-    amount: centsToCanonical(poolCents),
+    amount: centsToCanonical(ledgerOutflowCents),
     status: 'Paid',
     due_date: today,
     payment_due_date: today,
