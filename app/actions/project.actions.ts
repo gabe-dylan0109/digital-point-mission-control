@@ -225,7 +225,7 @@ function todayCalendarDay(): string {
  * that already committed. Same pattern as task.actions recordFlightEvent.
  */
 async function recordProjectFlightEvent(
-  action: 'CANCELLED_PROJECT',
+  action: 'CANCELLED_PROJECT' | 'UPDATED_PROJECT_STATUS',
   entityId: string,
   metadata: Record<string, unknown>
 ): Promise<void> {
@@ -384,4 +384,80 @@ export async function cancelProject(
 
   revalidatePath('/', 'layout');
   return { success: true, clawbackAmount };
+}
+
+export type NonFinancialProjectStatus = 'ACTIVE' | 'COMPLETED' | 'ARCHIVED';
+
+const NON_FINANCIAL_STATUS: readonly NonFinancialProjectStatus[] = [
+  PROJECT_STATUS.ACTIVE,
+  PROJECT_STATUS.COMPLETED,
+  PROJECT_STATUS.ARCHIVED,
+];
+
+/**
+ * Non-financial lifecycle transition. TIER 1 ONLY.
+ *
+ * ACTIVE / COMPLETED / ARCHIVED only. CANCELLED is refused here so a
+ * caller cannot skip the clawback path in cancelProject. This action
+ * never writes public.financials.
+ *
+ * Gates: this tier check (readable refusal) and projects_update_tier1.
+ */
+export async function updateProjectStatus(
+  projectId: string,
+  status: NonFinancialProjectStatus
+): Promise<{ success: true } | { error: string }> {
+  const supabase = getSupabaseServerClient();
+
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) {
+    throw new Error('Unauthorized');
+  }
+
+  const tier = await getCallerTier(supabase, user.id);
+  if (tier !== 1) {
+    return { error: 'Only Tier 1 operators may change project status.' };
+  }
+
+  if (!UUID_RE.test(projectId)) {
+    return { error: 'Invalid project reference.' };
+  }
+
+  if (!(NON_FINANCIAL_STATUS as readonly string[]).includes(status)) {
+    return { error: 'Invalid project status. Cancelled must use the clawback action.' };
+  }
+
+  const { data: project, error: readError } = await supabase
+    .from('projects')
+    .select('id, display_key, title, status')
+    .eq('id', projectId)
+    .maybeSingle<{ id: string; display_key: string; title: string; status: string }>();
+
+  if (readError) {
+    console.error('[projects] updateProjectStatus read failed:', readError);
+    return { error: 'The server rejected this request.' };
+  }
+  if (!project) {
+    return { error: 'Project not found.' };
+  }
+
+  const { error: updateError } = await supabase
+    .from('projects')
+    .update({ status })
+    .eq('id', project.id);
+
+  if (updateError) {
+    console.error('[projects] updateProjectStatus update failed:', updateError);
+    return { error: 'The server rejected this request.' };
+  }
+
+  await recordProjectFlightEvent('UPDATED_PROJECT_STATUS', project.id, {
+    title: project.title,
+    display_key: project.display_key,
+    old_status: project.status,
+    new_status: status,
+  });
+
+  revalidatePath('/', 'layout');
+  return { success: true };
 }

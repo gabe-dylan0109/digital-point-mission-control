@@ -16,8 +16,13 @@ import {
 import TaskPanel from './TaskPanel';
 import ExecutiveMetricBar from './ExecutiveMetricBar';
 import { createTask, updateTaskStatus, fetchAssignableProfiles, fetchSubtaskRollups, type AssignableProfileRow, type SubtaskRollup } from '../app/actions/task.actions';
-import { fetchProjects, createProject, cancelProject, type ProjectRow } from '../app/actions/project.actions';
-import { isDailyOperatorProjectStatus, isCancellableProjectStatus } from '../lib/project.constants';
+import { fetchProjects, createProject, cancelProject, updateProjectStatus, type ProjectRow } from '../app/actions/project.actions';
+import { isDailyOperatorProjectStatus } from '../lib/project.constants';
+import {
+  ProjectStatusTrigger,
+  ProjectStatusModal,
+  type AssignableProjectStatus,
+} from './ProjectStatusMenu';
 import {
   Search, X, LayoutGrid, Mountain, SlidersHorizontal, Plus
 } from 'lucide-react';
@@ -229,7 +234,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
   const [projects, setProjects] = useState<ProjectRow[]>([]);
   const [projectsLoading, setProjectsLoading] = useState(true);
   const [projectsError, setProjectsError] = useState<string | null>(null);
-  const [cancelTarget, setCancelTarget] = useState<ProjectRow | null>(null);
+  const [statusTarget, setStatusTarget] = useState<ProjectRow | null>(null);
   const cancelAction = useOptimisticAction();
 
   const operationalProjects = useMemo(
@@ -795,24 +800,31 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
     router.replace(query ? `${pathname}?${query}` : pathname, { scroll: false });
   }, [router, pathname, searchParams]);
 
-  const handleConfirmCancelProject = () => {
-    if (!exec || !cancelTarget) return;
-    const target = cancelTarget;
+  const handleConfirmProjectStatus = (next: AssignableProjectStatus) => {
+    if (!exec || !statusTarget) return;
+    const target = statusTarget;
+
     void cancelAction.execute({
       optimisticUpdate: () => {
         setProjects(prev => prev.map(p => (
-          p.id === target.id ? { ...p, status: 'CANCELLED' } : p
+          p.id === target.id ? { ...p, status: next } : p
         )));
       },
-      action: () => cancelProject(target.id),
+      action: () => (
+        next === 'CANCELLED'
+          ? cancelProject(target.id)
+          : updateProjectStatus(target.id, next)
+      ),
       rollbackUpdate: () => {
         setProjects(prev => prev.map(p => (
           p.id === target.id ? { ...p, status: target.status } : p
         )));
       },
       onSuccess: () => {
-        setCancelTarget(null);
-        if (selectedProjectId === target.id) handleProjectFilterChange('');
+        setStatusTarget(null);
+        if (next !== 'ACTIVE' && selectedProjectId === target.id) {
+          handleProjectFilterChange('');
+        }
         void loadProjects();
       },
     });
@@ -1505,57 +1517,15 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
         </div>
       )}
 
-      {cancelTarget && exec && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
-          onClick={() => { if (!cancelAction.isPending) setCancelTarget(null); }}
-        >
-          <div
-            onClick={e => e.stopPropagation()}
-            className={`w-full max-w-md rounded-3xl border p-6 shadow-2xl ${dark ? 'bg-bgModal border-zinc-800' : 'bg-white border-zinc-200'}`}
-          >
-            <div className="mb-4 flex items-start justify-between gap-4">
-              <div>
-                <h2 className={`text-xl font-semibold ${dark ? 'text-white' : 'text-zinc-900'}`}>Cancel Project</h2>
-                <p className={`mt-0.5 text-xs ${t.sub}`}>Tier 1 command authority. Soft-archive only — no records are deleted.</p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setCancelTarget(null)}
-                disabled={cancelAction.isPending}
-                className={t.sub}
-              >
-                <X size={20} />
-              </button>
-            </div>
-            <p className={`text-sm ${t.text}`}>
-              [{cancelTarget.display_key}] {cancelTarget.title} will leave the daily board.
-              Unspent budget is clawed back onto the financial ledger as a reversing entry.
-              Tasks remain attached.
-            </p>
-            {cancelAction.error && (
-              <p className="mt-3 text-xs font-medium text-rose-400">{cancelAction.error}</p>
-            )}
-            <div className="mt-5 flex items-center justify-end gap-3">
-              <button
-                type="button"
-                onClick={() => setCancelTarget(null)}
-                disabled={cancelAction.isPending}
-                className={`rounded-2xl px-4 py-2 text-sm font-medium ${t.sub}`}
-              >
-                Keep project
-              </button>
-              <button
-                type="button"
-                onClick={handleConfirmCancelProject}
-                disabled={cancelAction.isPending}
-                className="rounded-2xl bg-rose-600 px-4 py-2 text-sm font-semibold text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                {cancelAction.isPending ? 'Cancelling…' : 'Confirm cancel'}
-              </button>
-            </div>
-          </div>
-        </div>
+      {statusTarget && exec && (
+        <ProjectStatusModal
+          project={statusTarget}
+          dark={dark}
+          isPending={cancelAction.isPending}
+          error={cancelAction.error}
+          onConfirm={handleConfirmProjectStatus}
+          onClose={() => { if (!cancelAction.isPending) setStatusTarget(null); }}
+        />
       )}
 
       {/* DP-FIND-08 — a refused drop must SAY why. Without this the card simply
@@ -1690,18 +1660,19 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
                   {project.due_date && (
                     <span className={`text-[11px] ${t.sub}`}>Due {fmtDate(project.due_date)}</span>
                   )}
-                  {exec && isCancellableProjectStatus(project.status) && (
-                    <button
-                      type="button"
-                      onClick={() => { cancelAction.clearError(); setCancelTarget(project); }}
-                      className="text-[11px] font-medium text-rose-400 transition-colors hover:text-rose-300"
-                    >
-                      Cancel Project
-                    </button>
-                  )}
                   <span className={`ml-auto text-[11px] ${t.sub}`}>
                     {laneTasks.length} {laneTasks.length === 1 ? 'task' : 'tasks'}
                   </span>
+                  {exec && (
+                    <ProjectStatusTrigger
+                      project={project}
+                      dark={dark}
+                      onChangeStatus={p => {
+                        cancelAction.clearError();
+                        setStatusTarget(p);
+                      }}
+                    />
+                  )}
                 </>
               ) : (
                 <>
