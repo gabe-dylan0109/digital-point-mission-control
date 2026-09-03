@@ -17,6 +17,8 @@ import { provisionOperator } from '../app/actions/admin.actions';
 import { fetchFinancialOverview } from '../app/actions/finance.actions';
 import { TRANSACTION_TYPE } from '../lib/finance.constants';
 import { createTask, updateTaskStatus, fetchAssignableProfiles, fetchReviewBottleneck, type AssignableProfileRow, type ReviewBottleneck } from '../app/actions/task.actions';
+import { executeDistributionRun } from '../app/actions/payroll.actions';
+import PayrollHistory from './PayrollHistory';
 import { fetchProjects, type ProjectRow } from '../app/actions/project.actions';
 import { isDailyOperatorProjectStatus } from '../lib/project.constants';
 import {
@@ -75,6 +77,18 @@ function toDateInputValue(raw: string): string {
   if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
   const isoPrefix = trimmed.match(/^(\d{4}-\d{2}-\d{2})[T\s]/);
   return isoPrefix ? isoPrefix[1] : '';
+}
+
+/** Integer pesewas. Empty → 0. Invalid → null (blocks Execute). */
+function moneyToCents(raw: string): number | null {
+  const text = raw.trim().replace(/,/g, '');
+  if (text === '') return 0;
+  if (!/^\d+(\.\d{0,2})?$/.test(text)) return null;
+  const [wholeRaw, fracRaw = ''] = text.split('.');
+  const whole = wholeRaw.replace(/^0+(?=\d)/, '') || '0';
+  if (whole.length > 10) return null;
+  const frac = (fracRaw + '00').slice(0, 2);
+  return Number(whole) * 100 + Number(frac);
 }
 
 type VaultTab = 'treasury' | 'compliance' | 'clients' | 'access' | 'ops';
@@ -188,7 +202,13 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
 
   // `project` state removed with its dropdown — it was seeded from
   // PROJECTS[1].id and read only by that select's own value prop.
-  const [revenue, setRevenue] = useState(100000);
+  const [runTitle, setRunTitle] = useState('');
+  const [poolInput, setPoolInput] = useState('');
+  const [allocations, setAllocations] = useState<Record<string, string>>({});
+  const [isExecutingPayroll, setIsExecutingPayroll] = useState(false);
+  const [payrollError, setPayrollError] = useState<string | null>(null);
+  const [payrollSuccess, setPayrollSuccess] = useState<string | null>(null);
+  const [payrollHistoryTick, setPayrollHistoryTick] = useState(0);
 
   type ClientStage = 'NEGOTIATION' | 'PENDING' | 'CLOSED';
   // VaultAccessStatus is imported from access.actions.ts (the same union the
@@ -365,7 +385,7 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
         }
       });
     return () => { cancelled = true; };
-  }, []);
+  }, [payrollHistoryTick]);
 
   // DP-DIR-009 — Provision New Operator form state. Local useState + a plain
   // onSubmit handler, matching every other form in this app (FinancialLedger,
@@ -465,13 +485,82 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
     let cancelled = false;
     fetchAssignableProfiles('Executive Ops')
       .then(result => {
-        if (cancelled || 'error' in result) return;
+        if (cancelled) return;
+        if (!result || !Array.isArray(result)) return;
         setExecProfiles(result);
         setDraftExecAssignee(prev => prev || result[0]?.id || '');
+        setAllocations(prev => {
+          const next = { ...prev };
+          for (const p of result) {
+            if (next[p.id] === undefined) next[p.id] = '';
+          }
+          return next;
+        });
       })
       .catch(() => { /* dropdown stays empty; submit is guarded below */ });
     return () => { cancelled = true; };
   }, []);
+
+  const poolCents = moneyToCents(poolInput);
+  const retentionCents = poolCents === null ? 0 : Math.round(poolCents * 0.2);
+  const availableCents = poolCents === null ? 0 : poolCents - retentionCents;
+  const allocationCents = useMemo(() => {
+    const byId: Record<string, number | null> = {};
+    let sum = 0;
+    let valid = true;
+    for (const p of execProfiles) {
+      const cents = moneyToCents(allocations[p.id] ?? '');
+      byId[p.id] = cents;
+      if (cents === null) valid = false;
+      else sum += cents;
+    }
+    return { byId, sum, valid };
+  }, [execProfiles, allocations]);
+  const remainderCents = availableCents - allocationCents.sum;
+  const canExecutePayroll =
+    Boolean(runTitle.trim())
+    && poolCents !== null
+    && poolCents > 0
+    && allocationCents.valid
+    && remainderCents === 0
+    && execProfiles.length > 0
+    && !isExecutingPayroll;
+
+  const handleExecutePayroll = async () => {
+    if (!canExecutePayroll || poolCents === null) return;
+    setPayrollError(null);
+    setPayrollSuccess(null);
+    setIsExecutingPayroll(true);
+    try {
+      const result = await executeDistributionRun({
+        title: runTitle.trim(),
+        totalPool: (poolCents / 100).toFixed(2),
+        corporateRetention: (retentionCents / 100).toFixed(2),
+        allocations: execProfiles.map(p => ({
+          profileId: p.id,
+          amount: ((allocationCents.byId[p.id] ?? 0) / 100).toFixed(2),
+        })),
+      });
+      if ('error' in result) {
+        setPayrollError(result.error);
+      } else {
+        setPayrollSuccess(`Executed "${result.run.title}". Corporate retention ${ghs(retentionCents / 100)}; ${execProfiles.filter(p => (allocationCents.byId[p.id] ?? 0) > 0).length} operator line(s) written.`);
+        setRunTitle('');
+        setPoolInput('');
+        setAllocations(prev => {
+          const next: Record<string, string> = {};
+          for (const id of Object.keys(prev)) next[id] = '';
+          return next;
+        });
+        setPayrollHistoryTick(n => n + 1);
+      }
+    } catch (err) {
+      console.error('[ExecutiveVault] executeDistributionRun threw:', err);
+      setPayrollError('The distribution run could not be executed. Please try again.');
+    }
+    setIsExecutingPayroll(false);
+  };
+
   const [draggedExecTaskId, setDraggedExecTaskId] = useState<string | null>(null);
   const [dragOverExecCol, setDragOverExecCol] = useState<TaskStatus | null>(null);
 
@@ -871,64 +960,126 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
           </div>
 
           {/* "Select Active Project" dropdown removed — PROJECTS was two
-              fabricated projects with no backing table, and the selection
-              filtered nothing (its state was read only by its own value
-              prop). Same cleanup standard MissionBoard applied. The grid
-              collapses to one column now that the revenue input is alone. */}
-          <div className={`rounded-xl border p-6 ${t.card}`}>
-            <label className={`block text-xs font-medium mb-1.5 ${t.sub}`}>Revenue to Model (GH₵)</label>
-            <input
-              type="number"
-              value={revenue}
-              onChange={e => setRevenue(Number(e.target.value) || 0)}
-              className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none ${t.input}`}
-            />
-            {/* Stated plainly: this figure drives the split below but is not
-                read from or written to the database, so it must not be
-                mistaken for recorded revenue. */}
-            <p className={`mt-2 text-xs ${t.sub}`}>
-              Manual projection for the distribution model below. Not stored, and not actual recorded revenue.
-            </p>
+              fabricated projects with no backing table. Revenue-to-model
+              mockup replaced by a live Distribution Run that writes
+              payroll_runs / payroll_distributions. */}
+          <div className={`rounded-xl border p-6 space-y-5 ${t.card}`}>
+            <div>
+              <h2 className={`text-sm font-semibold ${t.text}`}>New Distribution Run</h2>
+              <p className={`mt-1 text-xs ${t.sub}`}>
+                20% locks to the Corporate War Chest. The remaining 80% must be allocated to the pesewa before payroll can execute.
+              </p>
+            </div>
+
+            <div>
+              <label className={`block text-xs font-medium mb-1.5 ${t.sub}`}>Run Title</label>
+              <input
+                value={runTitle}
+                onChange={e => { setRunTitle(e.target.value); setPayrollSuccess(null); }}
+                maxLength={120}
+                placeholder="Q3 Distribution"
+                className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none ${t.input}`}
+              />
+            </div>
+
+            <div>
+              <label className={`block text-xs font-medium mb-1.5 ${t.sub}`}>Distributable Pool (GH₵)</label>
+              <div className="relative">
+                <span
+                  className={`pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3.5 text-sm font-medium ${t.sub}`}
+                  aria-hidden="true"
+                >
+                  GH₵
+                </span>
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  inputMode="decimal"
+                  value={poolInput}
+                  onChange={e => { setPoolInput(e.target.value); setPayrollSuccess(null); }}
+                  placeholder="0.00"
+                  aria-label="Distributable pool in Ghanaian cedis"
+                  className={`w-full rounded-xl border py-2.5 pl-14 pr-3.5 text-sm outline-none ${t.input}`}
+                />
+              </div>
+            </div>
+
+            <div className={`grid grid-cols-2 gap-3 rounded-xl border px-4 py-3 ${t.row}`}>
+              <div>
+                <p className={`text-[10px] font-bold tracking-widest uppercase ${t.sub}`}>Corporate War Chest</p>
+                <p className={`mt-1 text-sm font-mono ${t.text}`}>{ghs(retentionCents / 100)}</p>
+                <p className={`text-[10px] ${t.sub}`}>20% · LOCKED</p>
+              </div>
+              <div>
+                <p className={`text-[10px] font-bold tracking-widest uppercase ${t.sub}`}>Available to Allocate</p>
+                <p className={`mt-1 text-sm font-mono ${t.text}`}>{ghs(availableCents / 100)}</p>
+                <p className={`text-[10px] ${t.sub}`}>80% of pool</p>
+              </div>
+            </div>
           </div>
 
           <div className={`rounded-xl border overflow-hidden ${t.card}`}>
-            <div className={`grid grid-cols-4 gap-4 px-6 py-3 text-[10px] font-bold tracking-widest uppercase ${t.sub} border-b ${t.row}`}>
-              <span>Role</span><span>Share</span><span>Amount</span><span>Status</span>
+            <div className={`grid grid-cols-[1.4fr_1fr_1fr] gap-4 px-6 py-3 text-[10px] font-bold tracking-widest uppercase ${t.sub} border-b ${t.row}`}>
+              <span>Operator</span><span>Department</span><span>Amount (GH₵)</span>
             </div>
-            {/* Corporate War Chest Constant */}
-            <div className={`grid grid-cols-4 gap-4 px-6 py-4 items-center border-b ${t.row}`}>
-              <span className={`text-sm font-semibold ${t.text}`}>Corporate War Chest</span>
-              <span className={`text-sm font-mono ${t.sub}`}>20%</span>
-              <span className={`text-sm font-mono ${t.text}`}>{ghs(Math.round(revenue * 0.20))}</span>
-              <span className={`inline-flex w-fit px-3 py-1 rounded border text-[10px] font-bold tracking-wider ${t.badge}`}>LOCKED</span>
-            </div>
-            {/* Roster — LIVE public.profiles.
-                Percentages and amounts render as "—", not 0% and GH₵0.00:
-                public.profiles has NO profit_share column (verified against
-                the live schema), so no per-person allocation exists to read.
-                The previous rows showed 20%/10% splits sourced entirely from
-                the mock USERS array — fabricated financial figures of exactly
-                the kind the hardcoded War Chest was removed for. Real people
-                are listed; invented splits are not. */}
             {execProfiles.length === 0 && (
               <div className={`px-6 py-8 text-center text-sm ${t.sub}`}>
                 No personnel records.
               </div>
             )}
             {execProfiles.map((p) => (
-              <div key={p.id} className={`grid grid-cols-4 gap-4 px-6 py-4 items-center border-b last:border-0 ${t.row}`}>
-                <span className={`text-sm font-semibold ${t.text}`}>{p.full_name} — {p.department ?? 'Unassigned'}</span>
-                <span className={`text-sm font-mono ${t.sub}`}>—</span>
-                <span className={`text-sm font-mono ${t.sub}`}>—</span>
-                <span className={`inline-flex w-fit px-3 py-1 rounded border text-[10px] font-bold tracking-wider ${t.badge}`}>UNALLOCATED</span>
+              <div key={p.id} className={`grid grid-cols-[1.4fr_1fr_1fr] gap-4 px-6 py-4 items-center border-b last:border-0 ${t.row}`}>
+                <span className={`text-sm font-semibold ${t.text}`}>{p.full_name}</span>
+                <span className={`text-sm ${t.sub}`}>{p.department ?? 'Unassigned'}</span>
+                <div className="relative">
+                  <span
+                    className={`pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3 text-xs font-medium ${t.sub}`}
+                    aria-hidden="true"
+                  >
+                    GH₵
+                  </span>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    inputMode="decimal"
+                    value={allocations[p.id] ?? ''}
+                    onChange={e => {
+                      setPayrollSuccess(null);
+                      setAllocations(prev => ({ ...prev, [p.id]: e.target.value }));
+                    }}
+                    placeholder="0.00"
+                    aria-label={`Allocation for ${p.full_name}`}
+                    className={`w-full rounded-xl border py-2 pl-12 pr-3 text-sm font-mono outline-none ${t.input}`}
+                  />
+                </div>
               </div>
             ))}
-            {execProfiles.length > 0 && (
-              <div className={`px-6 py-3 text-xs ${t.sub}`}>
-                Per-person profit-share allocations are not recorded in the database yet.
-              </div>
-            )}
+            <div className={`flex flex-wrap items-center justify-between gap-3 px-6 py-4 ${t.row}`}>
+              <p className={`text-xs ${remainderCents === 0 && poolCents !== null && poolCents > 0 ? 'text-emerald-400' : t.sub}`}>
+                {poolCents === null || poolCents <= 0
+                  ? 'Enter a pool to unlock allocation.'
+                  : remainderCents === 0
+                    ? 'Allocations match the 80% pool.'
+                    : remainderCents > 0
+                      ? `Allocate ${ghs(remainderCents / 100)} more to unlock Execute.`
+                      : `Over-allocated by ${ghs(Math.abs(remainderCents) / 100)}.`}
+              </p>
+              <button
+                type="button"
+                onClick={() => void handleExecutePayroll()}
+                disabled={!canExecutePayroll}
+                className="rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 px-4 py-2 text-sm font-semibold text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                {isExecutingPayroll ? 'Executing…' : 'Execute Payroll'}
+              </button>
+            </div>
+            {payrollError && <p className="px-6 pb-4 text-xs font-medium text-rose-400">{payrollError}</p>}
+            {payrollSuccess && <p className="px-6 pb-4 text-xs font-medium text-emerald-400">{payrollSuccess}</p>}
           </div>
+
+          <PayrollHistory dark={dark} refreshKey={payrollHistoryTick} />
         </div>
       )}
 
