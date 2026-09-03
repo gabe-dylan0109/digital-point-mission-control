@@ -16,7 +16,8 @@ import {
 import TaskPanel from './TaskPanel';
 import ExecutiveMetricBar from './ExecutiveMetricBar';
 import { createTask, updateTaskStatus, fetchAssignableProfiles, fetchSubtaskRollups, type AssignableProfileRow, type SubtaskRollup } from '../app/actions/task.actions';
-import { fetchProjects, createProject, type ProjectRow } from '../app/actions/project.actions';
+import { fetchProjects, createProject, cancelProject, type ProjectRow } from '../app/actions/project.actions';
+import { isDailyOperatorProjectStatus, isCancellableProjectStatus } from '../lib/project.constants';
 import {
   Search, X, LayoutGrid, Mountain, SlidersHorizontal, Plus
 } from 'lucide-react';
@@ -228,6 +229,17 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
   const [projects, setProjects] = useState<ProjectRow[]>([]);
   const [projectsLoading, setProjectsLoading] = useState(true);
   const [projectsError, setProjectsError] = useState<string | null>(null);
+  const [cancelTarget, setCancelTarget] = useState<ProjectRow | null>(null);
+  const cancelAction = useOptimisticAction();
+
+  const operationalProjects = useMemo(
+    () => projects.filter(p => isDailyOperatorProjectStatus(p.status)),
+    [projects]
+  );
+  const closedProjectIds = useMemo(
+    () => new Set(projects.filter(p => !isDailyOperatorProjectStatus(p.status)).map(p => p.id)),
+    [projects]
+  );
 
   const [showNewProject, setShowNewProject] = useState(false);
   const [projTitle, setProjTitle] = useState('');
@@ -440,9 +452,10 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
       // to `assigneeId === currentUser.id` above — it cannot leak an
       // unrelated departmental or global task to anyone.
       const seen = new Set(scoped.map(t => t.rowId ?? t.id));
-      return [...scoped, ...assignedToMe.filter(t => !seen.has(t.rowId ?? t.id))];
+      return [...scoped, ...assignedToMe.filter(t => !seen.has(t.rowId ?? t.id))]
+        .filter(t => !t.projectId || !closedProjectIds.has(t.projectId));
     },
-    [currentUser, tasks]
+    [currentUser, tasks, closedProjectIds]
   );
 
   // Task 4 — Notification deep-linking. This app has no Next.js routes to
@@ -688,8 +701,8 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
 
   /** id -> project, for swimlane headers and the task form. */
   const projectById = useMemo(
-    () => new Map(projects.map(p => [p.id, p])),
-    [projects]
+    () => new Map(operationalProjects.map(p => [p.id, p])),
+    [operationalProjects]
   );
 
   /**
@@ -782,6 +795,29 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
     router.replace(query ? `${pathname}?${query}` : pathname, { scroll: false });
   }, [router, pathname, searchParams]);
 
+  const handleConfirmCancelProject = () => {
+    if (!exec || !cancelTarget) return;
+    const target = cancelTarget;
+    void cancelAction.execute({
+      optimisticUpdate: () => {
+        setProjects(prev => prev.map(p => (
+          p.id === target.id ? { ...p, status: 'CANCELLED' } : p
+        )));
+      },
+      action: () => cancelProject(target.id),
+      rollbackUpdate: () => {
+        setProjects(prev => prev.map(p => (
+          p.id === target.id ? { ...p, status: target.status } : p
+        )));
+      },
+      onSuccess: () => {
+        setCancelTarget(null);
+        if (selectedProjectId === target.id) handleProjectFilterChange('');
+        void loadProjects();
+      },
+    });
+  };
+
   /**
    * HYDRATION FROM STORAGE — runs once, after mount.
    *
@@ -830,10 +866,11 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
    * fetch would clear a perfectly valid selection.
    */
   useEffect(() => {
-    if (!selectedProjectId || projects.length === 0) return;
-    if (projects.some(p => p.id === selectedProjectId)) return;
+    if (!selectedProjectId || projectsLoading) return;
+    if (projects.length === 0) return;
+    if (operationalProjects.some(p => p.id === selectedProjectId)) return;
     handleProjectFilterChange('');
-  }, [selectedProjectId, projects, handleProjectFilterChange]);
+  }, [selectedProjectId, projectsLoading, projects.length, operationalProjects, handleProjectFilterChange]);
 
   const swimlanes = useMemo(() => {
     const byProject = new Map<string, Task[]>();
@@ -849,7 +886,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
       }
     }
 
-    const lanes: { project: ProjectRow | null; tasks: Task[] }[] = projects
+    const lanes: { project: ProjectRow | null; tasks: Task[] }[] = operationalProjects
       // A selected project with zero tasks must still produce a lane: the
       // backlog "+ New Task" control lives on the lane, so omitting empty
       // projects hid task creation after the Command Filter narrowed the
@@ -860,7 +897,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
 
     if (unscoped.length > 0) lanes.push({ project: null, tasks: unscoped });
     return lanes;
-  }, [filtered, projects, projectById, selectedProjectId]);
+  }, [filtered, operationalProjects, projectById, selectedProjectId]);
 
   /** Swimlanes actually on screen after the Command Filter. Empty-state
    *  "+ New Task" must key off THIS, not the unfiltered stack: other
@@ -1073,7 +1110,7 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
             >
               All Projects
             </option>
-            {projects.map(p => (
+            {operationalProjects.map(p => (
               <option
                 key={p.id}
                 value={p.id}
@@ -1468,6 +1505,59 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
         </div>
       )}
 
+      {cancelTarget && exec && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
+          onClick={() => { if (!cancelAction.isPending) setCancelTarget(null); }}
+        >
+          <div
+            onClick={e => e.stopPropagation()}
+            className={`w-full max-w-md rounded-3xl border p-6 shadow-2xl ${dark ? 'bg-bgModal border-zinc-800' : 'bg-white border-zinc-200'}`}
+          >
+            <div className="mb-4 flex items-start justify-between gap-4">
+              <div>
+                <h2 className={`text-xl font-semibold ${dark ? 'text-white' : 'text-zinc-900'}`}>Cancel Project</h2>
+                <p className={`mt-0.5 text-xs ${t.sub}`}>Tier 1 command authority. Soft-archive only — no records are deleted.</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCancelTarget(null)}
+                disabled={cancelAction.isPending}
+                className={t.sub}
+              >
+                <X size={20} />
+              </button>
+            </div>
+            <p className={`text-sm ${t.text}`}>
+              [{cancelTarget.display_key}] {cancelTarget.title} will leave the daily board.
+              Unspent budget is clawed back onto the financial ledger as a reversing entry.
+              Tasks remain attached.
+            </p>
+            {cancelAction.error && (
+              <p className="mt-3 text-xs font-medium text-rose-400">{cancelAction.error}</p>
+            )}
+            <div className="mt-5 flex items-center justify-end gap-3">
+              <button
+                type="button"
+                onClick={() => setCancelTarget(null)}
+                disabled={cancelAction.isPending}
+                className={`rounded-2xl px-4 py-2 text-sm font-medium ${t.sub}`}
+              >
+                Keep project
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmCancelProject}
+                disabled={cancelAction.isPending}
+                className="rounded-2xl bg-rose-600 px-4 py-2 text-sm font-semibold text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {cancelAction.isPending ? 'Cancelling…' : 'Confirm cancel'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* DP-FIND-08 — a refused drop must SAY why. Without this the card simply
           fails to move and the operator concludes the drag did not register. */}
       {/* Two failure sources, one banner. `transitionError` is the client-side
@@ -1599,6 +1689,15 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
                   </span>
                   {project.due_date && (
                     <span className={`text-[11px] ${t.sub}`}>Due {fmtDate(project.due_date)}</span>
+                  )}
+                  {exec && isCancellableProjectStatus(project.status) && (
+                    <button
+                      type="button"
+                      onClick={() => { cancelAction.clearError(); setCancelTarget(project); }}
+                      className="text-[11px] font-medium text-rose-400 transition-colors hover:text-rose-300"
+                    >
+                      Cancel Project
+                    </button>
                   )}
                   <span className={`ml-auto text-[11px] ${t.sub}`}>
                     {laneTasks.length} {laneTasks.length === 1 ? 'task' : 'tasks'}
@@ -1886,17 +1985,17 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
                 <select
                   value={draftProjectId}
                   onChange={e => setDraftProjectId(e.target.value)}
-                  disabled={projectsLoading || projects.length === 0}
+                  disabled={projectsLoading || operationalProjects.length === 0}
                   className={`dp-select mb-4 w-full rounded-2xl border px-4 py-3 text-sm outline-none ${t.input} disabled:opacity-50`}
                 >
                   <option value="">
                     {projectsLoading ? 'Loading projects…' : 'Select a project'}
                   </option>
-                  {projects.map(p => (
+                  {operationalProjects.map(p => (
                     <option key={p.id} value={p.id}>{p.display_key} — {p.title}</option>
                   ))}
                 </select>
-                {!projectsLoading && projects.length === 0 && (
+                {!projectsLoading && operationalProjects.length === 0 && (
                   <p className="mb-4 text-[11px] font-medium text-amber-400">
                     No projects available. A Tier 1 operator must authorise one before tasks can be created.
                   </p>

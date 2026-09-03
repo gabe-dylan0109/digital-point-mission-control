@@ -18,6 +18,7 @@ import { fetchFinancialOverview } from '../app/actions/finance.actions';
 import { TRANSACTION_TYPE } from '../lib/finance.constants';
 import { createTask, updateTaskStatus, fetchAssignableProfiles, fetchReviewBottleneck, type AssignableProfileRow, type ReviewBottleneck } from '../app/actions/task.actions';
 import { fetchProjects, type ProjectRow } from '../app/actions/project.actions';
+import { isDailyOperatorProjectStatus } from '../lib/project.constants';
 import {
   fetchClientDeals, createClientDeal, updateClientDeal, deleteClientDeal,
   type UpdateClientDealInput,
@@ -422,11 +423,12 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
     fetchProjects()
       .then(result => {
         if (cancelled || 'error' in result) return;
-        setExecProjects(result);
+        const operational = result.filter(p => isDailyOperatorProjectStatus(p.status));
+        setExecProjects(operational);
         // Preselect the first available project so the Vault's quick-add form
         // stays a one-field flow. The dropdown below still lets it be changed,
         // and the Server Action refuses a blank value regardless.
-        setExecProjectId(prev => prev || result[0]?.id || '');
+        setExecProjectId(prev => prev || operational[0]?.id || '');
       })
       .catch(err => console.error('[ExecutiveVault] fetchProjects threw:', err));
     return () => { cancelled = true; };

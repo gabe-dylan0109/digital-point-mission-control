@@ -8,6 +8,7 @@ import { logSystemEvent } from './system-log.actions';
 import type { TaskStatus } from '../../lib/types';
 import { toCalendarDay } from '../../lib/data';
 import { isOwnedScopedPath } from '../../lib/storage-upload';
+import { isDailyOperatorProjectStatus } from '../../lib/project.constants';
 
 // Not exported — a 'use server' file may only export async functions, and
 // this is just shared setup, not an action of its own. Mirrors the exact
@@ -333,6 +334,25 @@ export async function createTask(
   }
   if (!UUID_RE.test(projectId)) {
     return { error: 'Invalid project reference.' };
+  }
+
+  {
+    const { data: hostProject, error: hostProjectError } = await supabase
+      .from('projects')
+      .select('status')
+      .eq('id', projectId)
+      .maybeSingle<{ status: string }>();
+
+    if (hostProjectError) {
+      console.error('[tasks] project status check failed:', hostProjectError);
+      return { error: 'The server rejected this request.' };
+    }
+    if (!hostProject) {
+      return { error: 'Project not found.' };
+    }
+    if (!isDailyOperatorProjectStatus(hostProject.status)) {
+      return { error: 'Tasks cannot be added to a closed project.' };
+    }
   }
 
   // ── DUPLICATE TITLE — PROJECT-SCOPED, CASE-INSENSITIVE, TRIMMED ─────────

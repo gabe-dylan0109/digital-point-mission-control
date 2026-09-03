@@ -227,10 +227,19 @@ export interface TaskComment {
 }
 
 
+/**
+ * Canonical soft-delete / clawback statuses for public.projects.status
+ * (migration 20260902233610_add_project_status). Live CHECK also still
+ * admits ON_HOLD / COMPLETE / ARCHIVED — see lib/project.constants.ts.
+ */
+export type ProjectStatus = 'ACTIVE' | 'COMPLETED' | 'CANCELLED';
+
 export interface Project {
   id: string;
   label: string;
   tag: string;
+  /** Soft-archive lifecycle. Absent on the legacy display-only Project stub. */
+  status?: 'ACTIVE' | 'COMPLETED' | 'CANCELLED';
 }
 
 /** Sprint 8 — DM canonical schema.

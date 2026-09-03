@@ -16,11 +16,13 @@ These are load-bearing and repeatedly mis-assumed. Verify against the build mani
 |---|---|
 | There is a `/mission-board` route | **No.** Routes are `/`, `/login`, `/update-password`. |
 | There is an `/executive-vault` route | **No.** Same three. |
+| There is a `/flight-recorder` route | **No.** Same three. |
+| There is a `/finance` route | **No.** Same three. |
 | There is a `/messages` route | **No.** Same three. |
 | There is a `src/` directory | **No.** `app/`, `components/`, `lib/`, `hooks/`, `types/` sit at the root. `@/*` maps to the root. |
-| Views are routes | **No.** Every view is a client-side `ViewId` inside `DashboardShell`. |
+| Views are routes | **No.** Every view is a client-side `ViewId` inside `DashboardShell`. The complete set is `board`, `ops`, `armory`, `timeline`, `messages`, `finance`, `vault`, `recorder`. |
 
-**Consequence:** `revalidatePath('/mission-board')` is a *silent no-op*. It reports no error and changes nothing. Deep links are `/?taskId=DP-002` and `/?chatId=<uuid>`, never a path segment.
+**Consequence:** `revalidatePath('/mission-board')` is a *silent no-op*. It reports no error and changes nothing. Deep links are `/?taskId=DP-002` and `/?chatId=<uuid>`, never a path segment. Module switches are `/?view=recorder` (and the other `ViewId`s), never `/flight-recorder`, `/executive-vault`, or `/finance`.
 
 Component names also differ from the obvious guess: the access-control table lives inside `ExecutiveVault.tsx`; there is no `AccessControl.tsx`, `TheArmory.tsx`, or `Messages.tsx` (they are `Armory.tsx` and `MessagesView.tsx`).
 
@@ -83,6 +85,47 @@ A `throw` means transport or runtime failure — never a business refusal. The h
 ### 1.6 A `'use server'` file may only export async functions
 
 Every export becomes a network-callable Server Action. A non-async value export **breaks the build**. Constants belong in `lib/*.constants.ts` — see `lib/finance.constants.ts`, which exists solely because `TRANSACTION_TYPE` and `isEntryOverdue` could not live in `finance.actions.ts`.
+
+### 1.7 Fail-silent secondary mutations
+
+A **secondary mutation** is a side effect that must not decide whether the operator's work succeeded. Flight Recorder (`logSystemEvent` → `public.system_logs`) is the standing example. The operator created, moved, or deleted a task. That write already committed. A log insert that then fails — missing table, RLS, network — must **not** turn the primary action into `{ error }` or a thrown `Unauthorized`.
+
+`logSystemEvent` throws on an absent session and returns `{ error }` on insert failure. Both are swallowed. Await the call (Server Actions can freeze un-awaited work when the function returns) inside `try/catch`. Log the failure. Return the primary success.
+
+**Incorrect** — a log outage fails the mutation the user already paid for:
+
+```ts
+const { error } = await supabase.from('tasks').insert({ … });
+if (error) return { error: 'The server rejected this request.' };
+
+await logSystemEvent({ action: 'CREATED_TASK', entityId: created.id, metadata: { title } });
+return { success: true };
+```
+
+**Correct** — isolate, await, never propagate:
+
+```ts
+async function recordFlightEvent(
+  action: 'CREATED_TASK' | 'UPDATED_TASK_STATUS' | 'DELETED_TASK',
+  entityId: string | null,
+  metadata: Record<string, unknown>
+): Promise<void> {
+  try {
+    const result = await logSystemEvent({ action, entityId, metadata });
+    if ('error' in result) {
+      console.error('[tasks] Flight Recorder write failed:', result.error);
+    }
+  } catch (err) {
+    console.error('[tasks] Flight Recorder write failed:', err);
+  }
+}
+
+// After the insert/update/delete has already succeeded:
+await recordFlightEvent('CREATED_TASK', created.id, { title: created.title });
+return { success: true };
+```
+
+Call this **only** on the success path. A refused create must not write `CREATED_TASK`. `actor_id` is session-stamped inside `logSystemEvent` — never accepted from the caller. `entity_id` on `system_logs` is `uuid`: pass `tasks.id`, never `Task.id` (the display key).
 
 ---
 
@@ -190,6 +233,58 @@ A view with no data must never be visually identical to a failed fetch. Distingu
 ### 3.10 Modal scrims
 
 `fixed inset-0 z-50 bg-black/60 backdrop-blur-sm`. All ten overlays are identical; do not introduce a variant.
+
+### 3.11 Global overlays and search
+
+`CommandPalette` is a **global overlay**, not a view. It mounts once at the dashboard root, is opened with Cmd/Ctrl+K (`metaKey` or `ctrlKey`, not Alt), and must never offer a `ViewId` that Sidebar structurally hides for that tier (`execOnly` / `hiddenForTier3`).
+
+Two load-bearing keyboard rules:
+
+1. **Debounce search at 300ms.** Keystroke-driven PostgREST is a denial of service against the caller's own session. `TASK_FETCH_DEBOUNCE_MS = 300`. Cancel the previous timer on every query change. Sanitize `% _ , ( ) \` before `ilike` so the operator's title cannot become wildcards.
+2. **`e.preventDefault()` on ArrowUp / ArrowDown** (and Enter / Escape / Cmd+K). Without it, the arrow keys scroll `<main>` behind the overlay while the highlight moves — two independent cursors. Listen on `window` in the **capture** phase so an inner input cannot swallow the keys first.
+
+**Incorrect** — live search on every key, arrows scroll the board:
+
+```tsx
+useEffect(() => {
+  void supabase.from('tasks').select('id, display_id, title').ilike('title', `%${query}%`);
+}, [query]);
+
+function onKeyDown(e: KeyboardEvent) {
+  if (e.key === 'ArrowDown') setActiveIndex(i => i + 1); // board scrolls
+}
+```
+
+**Correct:**
+
+```tsx
+const TASK_FETCH_DEBOUNCE_MS = 300;
+
+useEffect(() => {
+  if (!isOpen) return;
+  let cancelled = false;
+  const handle = window.setTimeout(async () => {
+    const sanitized = query.replace(/[%_,()\\]/g, ' ').replace(/\s+/g, ' ').trim();
+    // … fetch with ilike only after debounce …
+    if (cancelled) return;
+  }, TASK_FETCH_DEBOUNCE_MS);
+  return () => {
+    cancelled = true;
+    window.clearTimeout(handle);
+  };
+}, [query, isOpen]);
+
+function handleKeydown(e: KeyboardEvent) {
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault();
+    // move activeIndex only
+    return;
+  }
+}
+window.addEventListener('keydown', handleKeydown, true);
+```
+
+Broadcast open/closed on `window` (`dp:command-palette-toggle`) rather than prop-drilling into Vault 3D. `preventDefault` on `mousedown` of result rows so the input does not lose focus before click registers.
 
 ---
 
@@ -321,6 +416,41 @@ Server Actions taking a task identifier expect the **display key** (`DP-041`) an
 ### 5.9 `auth.users` cannot be written from SQL
 
 GoTrue owns it. An RPC that INSERTs there produces un-loginable accounts. Use the admin API (`inviteUserByEmail`), and pass `data: { full_name }` so the profile constraint is satisfied at creation.
+
+### 5.10 Cross-user profile resolution
+
+`public.profiles` SELECT is **own-row** (`profiles_select_own`). A query for anyone else's `full_name` returns zero rows. That is why Flight Recorder showed the current user correctly and every other actor as **"Unknown operator"**.
+
+The sanctioned company-wide read is the view **`directory_profiles`**. It is definer-rights so it is not trapped by own-row RLS; `full_name` is unmasked; `emergency_contact` / `clearance` / `vault_access` are CASE-masked unless the caller owns the row or `get_user_tier() = 1`.
+
+Do **not** embed `profiles!actor_id(full_name)` on `system_logs`. `system_logs.actor_id` references `auth.users(id)`, not `profiles`. PostgREST has no FK to join and the select fails.
+
+**Incorrect:**
+
+```ts
+const { data } = await supabase
+  .from('profiles')
+  .select('id, full_name')
+  .in('id', actorIds);
+// RLS: one row (you). Everyone else → Unknown operator.
+```
+
+**Correct:**
+
+```ts
+const { data: profiles, error: nameError } = await supabase
+  .from('directory_profiles')
+  .select('id, full_name')
+  .in('id', actorIds)
+  .returns<{ id: string; full_name: string }[]>();
+
+if (nameError) {
+  console.error('[system-logs] actor name lookup failed:', nameError);
+  // Do not fail the parent fetch. Logs without names beat no logs.
+}
+```
+
+The same rule applies to any roster, mention picker, or audit actor label. Own-row `profiles` is for the signed-in operator editing themselves. Everyone else is `directory_profiles`. Adding a permissive SELECT on `profiles` for Tier 1 (`profiles_select_tier1`) is additive and does **not** license skipping the view for sensitive columns — the view is still the mask.
 
 ---
 

@@ -3,6 +3,17 @@
 import { createServerClient } from '@supabase/ssr';
 import { cookies } from 'next/headers';
 import { revalidatePath } from 'next/cache';
+import { TRANSACTION_TYPE } from '../../lib/finance.constants';
+import { toDepartmentSlug } from '../../lib/data';
+import { logSystemEvent } from './system-log.actions';
+import {
+  PROJECT_STATUS,
+  PROJECT_CLAWBACK_CATEGORY,
+  isCancellableProjectStatus,
+  type ProjectStatus,
+} from '../../lib/project.constants';
+
+export type { ProjectStatus };
 
 // Not exported — a 'use server' file may only export async functions. Mirrors
 // the client-construction pattern used across every other action module.
@@ -23,8 +34,6 @@ function getSupabaseServerClient() {
     }
   );
 }
-
-export type ProjectStatus = 'ACTIVE' | 'ON_HOLD' | 'COMPLETE' | 'ARCHIVED';
 
 /** Row shape from public.projects, snake_case as PostgREST returns it. */
 export interface ProjectRow {
@@ -50,7 +59,18 @@ export interface CreateProjectInput {
   status?: ProjectStatus;
 }
 
-const VALID_STATUS: ProjectStatus[] = ['ACTIVE', 'ON_HOLD', 'COMPLETE', 'ARCHIVED'];
+/** Creatable on insert. CANCELLED / COMPLETED are mutation outcomes, not create inputs. */
+const CREATABLE_STATUS: ProjectStatus[] = [
+  PROJECT_STATUS.ACTIVE,
+  PROJECT_STATUS.ON_HOLD,
+  PROJECT_STATUS.COMPLETE,
+  PROJECT_STATUS.ARCHIVED,
+];
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Matches financials_department_check — 'global' is not a legal ledger slug. */
+const LEDGER_DEPARTMENT_SLUGS = ['software', 'design', 'data', 'comms', 'executive-ops', 'unassigned'] as const;
 
 /**
  * Reads the caller's tier from their OWN profile row.
@@ -134,8 +154,8 @@ export async function createProject(
   const department = data.department?.trim() ?? '';
   if (!department) return { error: 'Department is required.' };
 
-  const status = data.status ?? 'ACTIVE';
-  if (!VALID_STATUS.includes(status)) return { error: 'Invalid project status.' };
+  const status = data.status ?? PROJECT_STATUS.ACTIVE;
+  if (!CREATABLE_STATUS.includes(status)) return { error: 'Invalid project status.' };
 
   // Budget: absent/blank -> NULL, never 0. Coercing an unspecified budget to
   // zero would render as GH₵0.00 and read as a deliberate nil allocation.
@@ -173,10 +193,195 @@ export async function createProject(
       return { error: 'The server rejected this request.' };
     }
 
-    revalidatePath('/');
+    revalidatePath('/', 'layout');
     return { success: true, project: inserted };
   } catch (err) {
     console.error('[projects] createProject threw:', err);
     return { error: 'The server rejected this request.' };
   }
+}
+
+/**
+ * Maps projects.department onto a value financials_department_check accepts.
+ * 'Global' / 'global' is a project sentinel, not a ledger slug — NULL means
+ * company-wide and is Tier 1 only, which is correct for a clawback.
+ */
+function toLedgerDepartment(projectDepartment: string): string | null {
+  const slug = toDepartmentSlug(projectDepartment);
+  if (slug === 'global') return null;
+  return (LEDGER_DEPARTMENT_SLUGS as readonly string[]).includes(slug) ? slug : 'unassigned';
+}
+
+function todayCalendarDay(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+/**
+ * Flight Recorder write. Isolated so a log failure never fails a cancel
+ * that already committed. Same pattern as task.actions recordFlightEvent.
+ */
+async function recordProjectFlightEvent(
+  action: 'CANCELLED_PROJECT',
+  entityId: string,
+  metadata: Record<string, unknown>
+): Promise<void> {
+  try {
+    const result = await logSystemEvent({ action, entityId, metadata });
+    if ('error' in result) {
+      console.error('[projects] Flight Recorder write failed:', result.error);
+    }
+  } catch (err) {
+    console.error('[projects] Flight Recorder write failed:', err);
+  }
+}
+
+/**
+ * Soft-cancels a project. TIER 1 ONLY.
+ *
+ * Never DELETEs. Status becomes CANCELLED; tasks stay on the FK; the
+ * financial ledger is adjusted only by an immutable reversing entry
+ * (clawback) for any unspent budget.
+ *
+ * Three independent gates, all required:
+ *   • this application check (readable refusal),
+ *   • projects_update_tier1,
+ *   • financials_write_tier1 for the clawback insert.
+ *
+ * public.financials has no project_id column (verified). Spent is the sum
+ * of payable rows whose entity_name equals the project title — the only
+ * confirmed descriptive join. Unattributable expenses do not reduce the
+ * clawback.
+ */
+export async function cancelProject(
+  projectId: string
+): Promise<{ success: true; clawbackAmount: number } | { error: string }> {
+  const supabase = getSupabaseServerClient();
+
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) {
+    throw new Error('Unauthorized');
+  }
+
+  const tier = await getCallerTier(supabase, user.id);
+  if (tier !== 1) {
+    return { error: 'Only Tier 1 operators may cancel projects.' };
+  }
+
+  if (!UUID_RE.test(projectId)) {
+    return { error: 'Invalid project reference.' };
+  }
+
+  const { data: project, error: readError } = await supabase
+    .from('projects')
+    .select('id, display_key, title, department, total_budget, status')
+    .eq('id', projectId)
+    .maybeSingle<{
+      id: string;
+      display_key: string;
+      title: string;
+      department: string;
+      total_budget: number | null;
+      status: string;
+    }>();
+
+  if (readError) {
+    console.error('[projects] cancelProject read failed:', readError);
+    return { error: 'The server rejected this request.' };
+  }
+  if (!project) {
+    return { error: 'Project not found.' };
+  }
+
+  if (project.status !== PROJECT_STATUS.CANCELLED && !isCancellableProjectStatus(project.status)) {
+    return { error: 'Only active or held projects can be cancelled.' };
+  }
+
+  if (project.status !== PROJECT_STATUS.CANCELLED) {
+    const { error: updateError } = await supabase
+      .from('projects')
+      .update({ status: PROJECT_STATUS.CANCELLED })
+      .eq('id', project.id);
+
+    if (updateError) {
+      console.error('[projects] cancelProject status update failed:', updateError);
+      return { error: 'The server rejected this request.' };
+    }
+  }
+
+  const totalBudget = project.total_budget === null || project.total_budget === undefined
+    ? 0
+    : Number(project.total_budget);
+  const safeBudget = Number.isFinite(totalBudget) && totalBudget > 0 ? totalBudget : 0;
+
+  let spent = 0;
+  if (safeBudget > 0) {
+    const { data: payables, error: payableError } = await supabase
+      .from('financials')
+      .select('amount, entity_name, category, transaction_type')
+      .eq('transaction_type', TRANSACTION_TYPE.payable)
+      .returns<{ amount: number; entity_name: string; category: string | null; transaction_type: string }[]>();
+
+    if (payableError) {
+      console.error('[projects] cancelProject expense sum failed:', payableError);
+      return { error: 'The project was cancelled but unspent funds could not be calculated.' };
+    }
+
+    spent = (payables ?? []).reduce((sum, row) => {
+      if (row.entity_name.trim() !== project.title.trim()) return sum;
+      const amount = Number(row.amount);
+      return sum + (Number.isFinite(amount) ? amount : 0);
+    }, 0);
+  }
+
+  const unspent = Math.max(0, Math.round((safeBudget - spent) * 100) / 100);
+  let clawbackAmount = 0;
+
+  if (unspent > 0) {
+    const { data: existingClawback, error: clawbackReadError } = await supabase
+      .from('financials')
+      .select('id')
+      .eq('category', PROJECT_CLAWBACK_CATEGORY)
+      .eq('entity_name', project.title)
+      .limit(1)
+      .maybeSingle<{ id: string }>();
+
+    if (clawbackReadError) {
+      console.error('[projects] cancelProject clawback lookup failed:', clawbackReadError);
+      return { error: 'The project was cancelled but the clawback could not be verified.' };
+    }
+
+    if (!existingClawback) {
+      const today = todayCalendarDay();
+      const { error: insertError } = await supabase.from('financials').insert({
+        transaction_type: TRANSACTION_TYPE.receivable,
+        entity_name: project.title,
+        category: PROJECT_CLAWBACK_CATEGORY,
+        amount: unspent,
+        status: 'Paid',
+        due_date: today,
+        payment_due_date: today,
+        department: toLedgerDepartment(project.department),
+      });
+
+      if (insertError) {
+        console.error('[projects] cancelProject clawback insert failed:', insertError);
+        return { error: 'The project was cancelled but the unspent-funds clawback could not be recorded.' };
+      }
+    }
+
+    clawbackAmount = unspent;
+  }
+
+  await recordProjectFlightEvent('CANCELLED_PROJECT', project.id, {
+    title: project.title,
+    display_key: project.display_key,
+    clawbackAmount,
+  });
+
+  revalidatePath('/', 'layout');
+  return { success: true, clawbackAmount };
 }

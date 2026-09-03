@@ -968,7 +968,9 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
                           ? 'bg-emerald-500/15 text-emerald-400'
                           : p.status === 'ON_HOLD'
                             ? 'bg-amber-500/15 text-amber-400'
-                            : `${dark ? 'bg-zinc-800' : 'bg-zinc-200'} ${sub}`
+                            : p.status === 'CANCELLED'
+                              ? 'bg-rose-500/15 text-rose-400'
+                              : `${dark ? 'bg-zinc-800' : 'bg-zinc-200'} ${sub}`
                       }`}>
                         {p.status.replace('_', ' ')}
                       </span>
