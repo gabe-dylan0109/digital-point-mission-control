@@ -979,7 +979,12 @@ ALTER PUBLICATION "supabase_realtime" ADD TABLE ONLY "public"."dm_messages";
 
 
 
-GRANT USAGE ON SCHEMA "forensics" TO "mc_auditor";
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'mc_auditor') THEN
+    GRANT USAGE ON SCHEMA "forensics" TO "mc_auditor";
+  END IF;
+END $$;
 
 
 
@@ -1136,7 +1141,12 @@ GRANT ALL ON FUNCTION "public"."touch_dm_thread"() TO "service_role";
 
 
 
-GRANT SELECT ON TABLE "forensics"."audit_logs" TO "mc_auditor";
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'mc_auditor') THEN
+    GRANT SELECT ON TABLE "forensics"."audit_logs" TO "mc_auditor";
+  END IF;
+END $$;
 
 
 
