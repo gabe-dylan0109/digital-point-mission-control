@@ -18,7 +18,7 @@ import { TRANSACTION_TYPE, isEntryOverdue } from '../lib/finance.constants';
 import { exportFinancialsToCsv } from '../lib/export';
 import { fetchProjects, type ProjectRow } from '../app/actions/project.actions';
 import FinancialCashFlowChart from './FinancialCashFlowChart';
-import { Plus, X, BarChart3, PieChart, Loader2, AlertTriangle, Download, Search, Pencil, Check } from 'lucide-react';
+import { Plus, X, Loader2, AlertTriangle, Download, Search, Pencil, Check } from 'lucide-react';
 
 interface FinancialLedgerProps {
   dark: boolean;
@@ -216,7 +216,6 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
-  const [chartMode, setChartMode] = useState<'bar' | 'pie'>('bar');
 
   /**
    * Live projects, replacing the semi-dead public.project_budgets panel.
@@ -671,35 +670,8 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
       ) : (
         <>
           {/* ── Cash Flow Overview ─────────────────────────────────────── */}
-          <div className={`rounded-3xl border p-6 mb-6 shadow-xl ${dark ? 'shadow-black/30' : 'shadow-zinc-300/40'} ${card}`}>
-            <div className="flex items-center justify-between mb-6 flex-wrap gap-3">
-              <h2 className={`text-lg font-bold ${text}`}>Cash Flow Overview</h2>
-              <div className="flex items-center gap-4">
-                <div className="flex items-center gap-4 text-xs font-semibold">
-                  <span className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full bg-emerald-500 shadow-[0_0_10px_rgba(16,185,129,0.35)]" /> <span className={sub}>Revenue</span></span>
-                  <span className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full bg-rose-500 shadow-[0_0_10px_rgba(244,63,94,0.35)]" /> <span className={sub}>Expenses</span></span>
-                </div>
-                <div className={`flex items-center rounded-2xl border p-0.5 backdrop-blur-sm ${dark ? 'border-zinc-800 bg-white/5' : 'border-zinc-200 bg-white/70'}`}>
-                  <button
-                    onClick={() => setChartMode('bar')}
-                    aria-label="Area chart view"
-                    className={`p-1.5 rounded-xl transition-colors ${chartMode === 'bar' ? (dark ? 'bg-zinc-800 text-white shadow-md' : 'bg-zinc-200 text-zinc-900 shadow-sm') : sub}`}
-                  >
-                    <BarChart3 size={15} />
-                  </button>
-                  <button
-                    onClick={() => setChartMode('pie')}
-                    aria-label="Pie / distribution view"
-                    className={`p-1.5 rounded-xl transition-colors ${chartMode === 'pie' ? (dark ? 'bg-zinc-800 text-white shadow-md' : 'bg-zinc-200 text-zinc-900 shadow-sm') : sub}`}
-                  >
-                    <PieChart size={15} />
-                  </button>
-                </div>
-              </div>
-            </div>
-
+          <div className="mb-6">
             <FinancialCashFlowChart
-              mode={chartMode}
               monthlyData={monthlyData}
               revenueTotal={revenueTotal}
               expenseTotal={expenseTotal}

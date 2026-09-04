@@ -5,6 +5,7 @@ import { cookies } from 'next/headers';
 import { revalidatePath } from 'next/cache';
 import { TRANSACTION_TYPE } from '../../lib/finance.constants';
 import { DEFAULT_PAYROLL_HISTORY_LIMIT } from '../../lib/payroll.constants';
+import { logForensicAuditAction } from './audit.actions';
 
 function getSupabaseServerClient() {
   const cookieStore = cookies();
@@ -241,6 +242,18 @@ export async function executeDistributionRun(
     await supabase.from('payroll_runs').delete().eq('id', inserted.id);
     return { error: 'The run was not recorded on the financial ledger and was rolled back.' };
   }
+
+  void logForensicAuditAction({
+    actionType: 'PAYROLL_DISTRIBUTION_EXECUTE',
+    payload: {
+      run_id: inserted.id,
+      title,
+      total_distributable_pool: centsToCanonical(poolCents),
+      corporate_retention: centsToCanonical(retentionCents),
+      ledger_outflow: centsToCanonical(ledgerOutflowCents),
+      allocations: lines,
+    },
+  });
 
   revalidatePath('/', 'layout');
   return { success: true, run: inserted };

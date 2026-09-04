@@ -1,7 +1,7 @@
 'use server';
 
 import { createServerClient } from '@supabase/ssr';
-import { cookies } from 'next/headers';
+import { cookies, headers } from 'next/headers';
 import { revalidatePath } from 'next/cache';
 import type { AuditLogEntry, AuditLogType } from '../../lib/types';
 
@@ -117,6 +117,50 @@ export async function logSystemAction(
  * see the migration for the optional policy that would let users see
  * mentions addressed to them.
  */
+function resolveClientIp(): string | null {
+  const headerStore = headers();
+  const forwarded = headerStore.get('x-forwarded-for');
+  if (forwarded) {
+    const first = forwarded.split(',')[0]?.trim();
+    if (first) return first;
+  }
+  return headerStore.get('x-real-ip') ?? null;
+}
+
+/**
+ * Immutable forensic ledger for Tier 1 financial mutations.
+ *
+ * Writes to public.system_audit_logs (operator_id, action_type, payload,
+ * ip_address). Failures are swallowed — a logging outage must never roll back
+ * a successful payroll or ledger mutation.
+ */
+export async function logForensicAuditAction(input: {
+  actionType: string;
+  payload: Record<string, unknown>;
+}): Promise<void> {
+  try {
+    const actionType = input.actionType.trim();
+    if (!actionType) return;
+
+    const supabase = getSupabaseServerClient();
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return;
+
+    const { error } = await supabase.from('system_audit_logs').insert({
+      operator_id: user.id,
+      action_type: actionType,
+      payload: input.payload,
+      ip_address: resolveClientIp(),
+    });
+
+    if (error) {
+      console.error('[audit] forensic log insert failed:', error);
+    }
+  } catch (err) {
+    console.error('[audit] forensic log unexpected failure:', err);
+  }
+}
+
 export async function fetchAuditLogs(): Promise<AuditLogEntry[] | { error: string }> {
   const supabase = getSupabaseServerClient();
 

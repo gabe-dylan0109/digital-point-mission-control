@@ -108,7 +108,7 @@ function isoDay(value: string | null): string {
 export function exportFinancialsToCsv(
   rows: ExportableFinancialRow[],
   isOverdue: (status: string, paymentDueDate: string | null) => boolean,
-  filenamePrefix = 'digital-point-ledger'
+  filename = 'digital-point-ledger-export.csv'
 ): void {
   const headers = [
     'Type',
@@ -136,6 +136,5 @@ export function exportFinancialsToCsv(
     isoDay(r.created_at),
   ]);
 
-  const stamp = new Date().toISOString().slice(0, 10);
-  downloadCsv(`${filenamePrefix}-${stamp}.csv`, toCsv(headers, body));
+  downloadCsv(filename, toCsv(headers, body));
 }
