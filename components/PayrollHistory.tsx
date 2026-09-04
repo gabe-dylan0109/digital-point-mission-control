@@ -2,8 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { fmtDate, ghs } from '../lib/data';
+import { DEFAULT_PAYROLL_HISTORY_LIMIT } from '../lib/payroll.constants';
 import {
-  DEFAULT_PAYROLL_HISTORY_LIMIT,
   fetchPayrollHistory,
   type PayrollHistoryRun,
 } from '../app/actions/payroll.actions';

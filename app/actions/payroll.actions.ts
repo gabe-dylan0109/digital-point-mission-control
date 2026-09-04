@@ -4,6 +4,7 @@ import { createServerClient } from '@supabase/ssr';
 import { cookies } from 'next/headers';
 import { revalidatePath } from 'next/cache';
 import { TRANSACTION_TYPE } from '../../lib/finance.constants';
+import { DEFAULT_PAYROLL_HISTORY_LIMIT } from '../../lib/payroll.constants';
 
 function getSupabaseServerClient() {
   const cookieStore = cookies();
@@ -66,8 +67,6 @@ export interface PayrollHistoryRun {
   /** Optimistic ghost row — not yet confirmed by the server. */
   isPending?: boolean;
 }
-
-export const DEFAULT_PAYROLL_HISTORY_LIMIT = 20;
 
 export interface PayrollHistoryPage {
   runs: PayrollHistoryRun[];
