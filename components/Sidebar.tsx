@@ -11,7 +11,7 @@ import type { User, ViewId, Task } from '../lib/types';
 import { isExecutive, selectNotifications, tierAsString, type AuditLogEntry } from '../lib/data';
 import { VIEW_HREF } from '../lib/view-routes';
 import {
-  Sun, Moon, LogOut, Bell, ChevronsLeft, ChevronsRight,
+  Moon, LogOut, Bell, ChevronsLeft, ChevronsRight,
 } from 'lucide-react';
 import Logo from './Logo';
 import {
@@ -521,30 +521,30 @@ export default function Sidebar({
           type="button"
           onClick={onToggleTheme}
           role="switch"
-          aria-checked={!dark}
-          aria-label={dark ? 'Switch to light mode' : 'Switch to dark mode'}
+          aria-checked={dark}
+          aria-label="Dark Mode"
           className={`group relative flex items-center w-full rounded-lg text-sm ${t.text} ${t.hover} transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500/80 ${
             collapsed ? 'justify-center px-2 py-2.5' : 'justify-between gap-3 px-3 py-2'
           }`}
         >
           <span className={`flex items-center ${collapsed ? '' : 'gap-3'}`}>
-            {dark ? <Moon size={16} /> : <Sun size={16} />}
-            {!collapsed && (dark ? 'Dark mode' : 'Light mode')}
+            <Moon size={16} />
+            {!collapsed && 'Dark Mode'}
           </span>
           {!collapsed && (
             <span
               className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors duration-200 ${
-                dark ? 'bg-zinc-700' : 'bg-blue-600'
+                dark ? 'bg-blue-600' : 'bg-zinc-700'
               }`}
             >
               <span
                 className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-sm transition-transform duration-200 ${
-                  dark ? 'translate-x-1' : 'translate-x-[1.125rem]'
+                  dark ? 'translate-x-[1.125rem]' : 'translate-x-1'
                 }`}
               />
             </span>
           )}
-          {collapsed && <RailTip dark={dark}>{dark ? 'Dark mode' : 'Light mode'}</RailTip>}
+          {collapsed && <RailTip dark={dark}>Dark Mode</RailTip>}
         </button>
 
         {collapsed ? (

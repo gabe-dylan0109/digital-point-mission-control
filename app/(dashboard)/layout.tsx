@@ -5,6 +5,7 @@ import { redirect } from 'next/navigation';
 import { loadDashboardSession } from '../../lib/load-dashboard';
 import DashboardShell from '../../components/DashboardShell';
 import { ModuleSkeleton } from '../../components/skeletons';
+import { THEME_STORAGE_KEY } from '../../lib/theme';
 
 /**
  * ⚠ ALREADY DYNAMIC BEFORE THIS LINE — declared for explicitness, not effect.
@@ -26,6 +27,7 @@ export default async function DashboardLayout({
   children: React.ReactNode;
 }) {
   const session = await loadDashboardSession();
+  const initialDark = cookies().get(THEME_STORAGE_KEY)?.value !== 'light';
 
   if (session.status === 'no-profile') {
     // No profiles row for this authenticated user (e.g. a schema reset wiped
@@ -91,7 +93,7 @@ export default async function DashboardLayout({
 
   return (
     <Suspense fallback={<ModuleSkeleton variant="pane" />}>
-      <DashboardShell currentUser={session.currentUser} tasks={session.tasks}>
+      <DashboardShell currentUser={session.currentUser} tasks={session.tasks} initialDark={initialDark}>
         {children}
       </DashboardShell>
     </Suspense>

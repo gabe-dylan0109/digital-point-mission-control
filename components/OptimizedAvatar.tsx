@@ -45,7 +45,7 @@ export default function OptimizedAvatar({
         sizes={sizes ?? `${size}px`}
         priority={priority}
         onError={() => setErrored(true)}
-        className={`object-cover ${className}`}
+        className={`aspect-square object-cover ${className}`}
       />
     );
   }
@@ -58,7 +58,7 @@ export default function OptimizedAvatar({
       height={size}
       priority={priority}
       onError={() => setErrored(true)}
-      className={className}
+      className={`aspect-square object-cover ${className}`}
     />
   );
 }

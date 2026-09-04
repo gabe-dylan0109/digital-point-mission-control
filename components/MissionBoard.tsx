@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useMemo, useEffect, useRef, useCallback } from 'react';
+import { useState, useMemo, useEffect, useRef, useCallback, useTransition } from 'react';
 import dynamic from 'next/dynamic';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useOptimisticAction } from '../hooks/useOptimisticAction';
@@ -716,24 +716,37 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
    * task silently vanishing from the board is worse than one shown without a
    * project header.
    */
-  // ── COMMAND FILTER — URL-BACKED ─────────────────────────────────────────
+  // ── COMMAND FILTER — URL-BACKED, INSTANT LOCAL MIRROR ───────────────────
   //
   // Was useState(''), which lost the selection on every navigation away and
   // back, and made the filtered view impossible to share or reload into.
   //
-  // The URL is now the single source of truth: there is deliberately NO local
-  // mirror of this value. A useState synced to searchParams via useEffect is
-  // the usual shape here and it is a bug factory — two stores for one fact,
-  // with a render in between where they disagree (browser Back updates the URL
-  // but not the state until the effect flushes, so the dropdown briefly shows
-  // the wrong project).
+  // The URL remains the durable source of truth (share/reload/Back). A local
+  // mirror updates on the same click so the dropdown is not stalled by
+  // router.replace; startTransition defers the URL write. The effect below
+  // resyncs the mirror when the URL changes from outside this control.
   // Namespaced so it cannot collide with another app on the same origin.
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
+  const [, startProjectTransition] = useTransition();
 
-  /** '' means All Projects — binds straight to <select value>. */
-  const selectedProjectId = searchParams.get('projectId') ?? '';
+  /** URL-backed Command Filter (`?projectId=`). '' means All Projects. */
+  const urlProjectId = searchParams.get('projectId') ?? '';
+
+  /**
+   * Instant local mirror so the dropdown and swimlanes update on the same
+   * click. The URL write is deferred through startTransition so a heavy
+   * re-render / navigation does not stall the control.
+   *
+   * Kept in sync with the URL (Back/Forward, shared links) via the effect
+   * below — the URL remains the durable source of truth.
+   */
+  const [selectedProjectId, setSelectedProjectId] = useState(urlProjectId);
+
+  useEffect(() => {
+    setSelectedProjectId(urlProjectId);
+  }, [urlProjectId]);
 
   /**
    * DP-BUG-TBD (UAT-009) — seed the task form from the board's existing
@@ -772,20 +785,8 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
    * a fresh URLSearchParams would silently drop them mid-session.
    */
   const handleProjectFilterChange = useCallback((projectId: string) => {
-    const params = new URLSearchParams(searchParams.toString());
-    // Deleted rather than set to '': ?projectId= is noise in a shared link,
-    // and `.get()` returns '' for it anyway, so the two are equivalent to read
-    // and only one is clean to look at.
-    if (projectId) params.set('projectId', projectId);
-    else params.delete('projectId');
+    setSelectedProjectId(projectId);
 
-    // Mirrored to localStorage on every DELIBERATE change — never on the
-    // hydration path below, or a shared link would overwrite the recipient's
-    // own remembered filter just by being opened.
-    //
-    // try/catch because localStorage throws, it does not return null: Safari
-    // private mode and a full quota both raise, and an unhandled throw here
-    // would abort the URL update too, making the dropdown appear frozen.
     try {
       if (projectId) window.localStorage.setItem(PROJECT_FILTER_KEY, projectId);
       else window.localStorage.removeItem(PROJECT_FILTER_KEY);
@@ -793,8 +794,14 @@ export default function MissionBoard({ currentUser, tasks, setTasks, dark, audit
       // Persistence is a convenience; the URL remains the source of truth.
     }
 
-    const query = params.toString();
-    router.replace(query ? `${pathname}?${query}` : pathname, { scroll: false });
+    startProjectTransition(() => {
+      const params = new URLSearchParams(searchParams.toString());
+      if (projectId) params.set('projectId', projectId);
+      else params.delete('projectId');
+
+      const query = params.toString();
+      router.replace(query ? `${pathname}?${query}` : pathname, { scroll: false });
+    });
   }, [router, pathname, searchParams]);
 
   const handleConfirmProjectStatus = (next: AssignableProjectStatus) => {

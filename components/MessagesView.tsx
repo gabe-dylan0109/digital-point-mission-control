@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback, type ElementType } from 'react';
+import { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback, useTransition, type ElementType } from 'react';
 import Image from 'next/image';
 import { useSearchParams } from 'next/navigation';
 import type { User, DMThread, DMMessage, DMProfile, Task } from '../lib/types';
@@ -313,6 +313,7 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
    */
   const [profilesLoading, setProfilesLoading] = useState(true);
   const [profilesError, setProfilesError] = useState<string | null>(null);
+  const [, startTransition] = useTransition();
 
   // ── Group creation state ─────────────────────────────────────────────
   const [showGroupModal, setShowGroupModal] = useState(false);
@@ -332,12 +333,14 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
 
   const loadThreads = useCallback(async () => {
     const result = await fetchThreads();
-    if ('error' in result) {
-      setThreadsError(result.error);
-      return;
-    }
-    setThreadsError(null);
-    setDmThreads(result);
+    startTransition(() => {
+      if ('error' in result) {
+        setThreadsError(result.error);
+        return;
+      }
+      setThreadsError(null);
+      setDmThreads(result);
+    });
   }, []);
 
   useEffect(() => {
@@ -350,8 +353,10 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
     fetchMessageableProfiles()
       .then(result => {
         if (cancelled) return;
-        if ('error' in result) { setProfilesError(result.error); setProfiles([]); }
-        else { setProfilesError(null); setProfiles(result); }
+        startTransition(() => {
+          if ('error' in result) { setProfilesError(result.error); setProfiles([]); }
+          else { setProfilesError(null); setProfiles(result); }
+        });
       })
       .catch(err => {
         if (cancelled) return;

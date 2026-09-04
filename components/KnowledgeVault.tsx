@@ -58,6 +58,14 @@ function deptLabel(department: string): string {
     : DEPARTMENT_LABELS[slug];
 }
 
+const OPERATOR_USER_MANUAL_TITLE = 'Command Center — Operator User Manual';
+
+/** Presentation remap: the operator manual is a Comms & PR document. */
+function vaultDepartment(doc: Pick<ArmoryDocumentRow, 'title' | 'department'>): string {
+  if (doc.title === OPERATOR_USER_MANUAL_TITLE) return 'comms';
+  return doc.department;
+}
+
 function formatUpdated(iso: string): string {
   return new Date(iso).toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' });
 }
@@ -156,14 +164,14 @@ export default function KnowledgeVault({ dark }: KnowledgeVaultProps) {
   // spec), so the tab set is now derived from whatever data actually exists
   // rather than a hardcoded list that could silently drift from it.
   const departments = useMemo(() => {
-    const set = new Set(documents.map(d => d.department));
+    const set = new Set(documents.map(d => vaultDepartment(d)));
     return Array.from(set).sort();
   }, [documents]);
 
   const filteredDocs = useMemo(() => {
     const q = search.trim().toLowerCase();
     return documents.filter(d => {
-      if (activeDepartment !== 'All' && d.department !== activeDepartment) return false;
+      if (activeDepartment !== 'All' && vaultDepartment(d) !== activeDepartment) return false;
       if (q && !d.title.toLowerCase().includes(q)) return false;
       return true;
     });
@@ -172,9 +180,10 @@ export default function KnowledgeVault({ dark }: KnowledgeVaultProps) {
   const grouped = useMemo(() => {
     const map = new Map<string, ArmoryDocumentRow[]>();
     for (const doc of filteredDocs) {
-      const list = map.get(doc.department) ?? [];
+      const key = vaultDepartment(doc);
+      const list = map.get(key) ?? [];
       list.push(doc);
-      map.set(doc.department, list);
+      map.set(key, list);
     }
     return map;
   }, [filteredDocs]);
@@ -284,7 +293,7 @@ export default function KnowledgeVault({ dark }: KnowledgeVaultProps) {
                 Updated: {formatUpdated(selectedDoc.updated_at)}
               </span>
               {(() => {
-                const tag = audienceTag(selectedDoc.audience, selectedDoc.department);
+                const tag = audienceTag(selectedDoc.audience, vaultDepartment(selectedDoc));
                 return (
                   <span className={`rounded-full border px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide ${tag.className}`}>
                     {tag.label}

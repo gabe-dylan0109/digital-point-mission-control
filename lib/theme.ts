@@ -15,16 +15,29 @@ export function readStoredTheme(): ThemeName | null {
   }
 }
 
+const THEME_COOKIE_MAX_AGE = 60 * 60 * 24 * 365;
+
+function persistThemeCookie(theme: ThemeName): void {
+  try {
+    document.cookie =
+      `${THEME_STORAGE_KEY}=${theme}; path=/; max-age=${THEME_COOKIE_MAX_AGE}; SameSite=Lax`;
+  } catch {
+    // Cookie write is best-effort; localStorage remains the client store.
+  }
+}
+
 export function writeStoredTheme(theme: ThemeName): void {
   try {
     window.localStorage.setItem(THEME_STORAGE_KEY, theme);
   } catch {
     // Persistence is a convenience; the in-memory toggle still works.
   }
+  persistThemeCookie(theme);
 }
 
 export function applyThemeClass(isDark: boolean): void {
   document.documentElement.classList.toggle('dark', isDark);
+  document.documentElement.style.colorScheme = isDark ? 'dark' : 'light';
 }
 
 /**
@@ -32,6 +45,9 @@ export function applyThemeClass(isDark: boolean): void {
  * React hydrates. Key and values are identical to THEME_STORAGE_KEY.
  */
 export const THEME_BOOTSTRAP_SCRIPT =
-  `(function(){try{var t=localStorage.getItem('${THEME_STORAGE_KEY}');` +
-  `if(t==='light')document.documentElement.classList.remove('dark');` +
-  `else document.documentElement.classList.add('dark');}catch(e){}})();`;
+  `(function(){try{var k='${THEME_STORAGE_KEY}';var t=localStorage.getItem(k);` +
+  `var d=t!=='light';var el=document.documentElement;` +
+  `if(d)el.classList.add('dark');else el.classList.remove('dark');` +
+  `el.style.colorScheme=d?'dark':'light';` +
+  `document.cookie=k+'='+(d?'dark':'light')+'; path=/; max-age=31536000; SameSite=Lax';` +
+  `}catch(e){}})();`;

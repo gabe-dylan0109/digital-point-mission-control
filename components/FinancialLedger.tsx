@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useCallback, useMemo, type FormEvent } from 'react';
 import type { User } from '../lib/types';
-import { tierAsString, ghs } from '../lib/data';
+import { isExecutive, ghs } from '../lib/data';
 import {
   fetchFinancialOverview,
   createFinancialEntry,
@@ -245,21 +245,13 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
-  // Same tierAsString-based check every other tier gate in this codebase
-  // uses (see isExecutive/lib/data.ts) — Sidebar.tsx already keeps Tier 3
-  // off this view's nav entirely, but the "+ Add Entry" trigger is gated
-  // here too as defense in depth, and finance.actions.ts independently
-  // re-checks on the server since a client-side hide is not an
-  // authorization boundary.
-  // DP-FIND-91 — READ is now Tier 1 + Tier 2 (financials_select_scoped), but
-  // WRITE remains Tier 1 ONLY (financials_write_tier1, re-asserted by
-  // assertFinanceAuthorized in finance.actions.ts).
-  //
-  // This previously admitted Tier 2, which produced the worst failure mode:
-  // the "+ Add Entry" button appeared, the modal opened, the operator filled
-  // it in, and the insert was then refused by RLS. An affordance must not
-  // promise an action the database will reject.
-  const isFinanceAuthorized = tierAsString(currentUser.tier).includes('Tier 1');
+  // Mutation affordances (Add Entry, status writes, description edits,
+  // project-budget panel) are Tier 1 only. `tier === 1` is the integer
+  // profiles row; isExecutive() also accepts the legacy descriptive string
+  // so a string-typed executive is not locked out. Tier 2/3 never receive
+  // these nodes in the DOM.
+  const isFinanceAuthorized =
+    currentUser.tier === 1 || isExecutive(currentUser);
 
   const loadOverview = useCallback(async () => {
     setIsLoading(true);

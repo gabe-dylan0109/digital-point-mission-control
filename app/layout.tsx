@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
+import { cookies } from "next/headers";
 import PresenceProvider from "../components/providers/PresenceProvider";
 import ThemeScript from "../components/ThemeScript";
+import { THEME_STORAGE_KEY } from "../lib/theme";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -13,8 +15,11 @@ export default function RootLayout({
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  const theme = cookies().get(THEME_STORAGE_KEY)?.value;
+  const isDark = theme !== "light";
+
   return (
-    <html lang="en" className="dark" suppressHydrationWarning>
+    <html lang="en" className={isDark ? "dark" : undefined} suppressHydrationWarning>
       <head>
         <ThemeScript />
       </head>

@@ -128,15 +128,12 @@ const SYNC_MANIFEST: SyncEntry[] = [
     audience: 'departmental',
   },
   {
-    // audience 'global' is what actually grants every tier-3-and-above reader
-    // access regardless of department. 'global' is NOT a valid department
-    // value here — armory_documents_department_check only allows software |
-    // design | data | comms | executive-ops | unassigned (a narrower,
-    // DB-enforced vocabulary than lib/types.ts's Department union) — so
-    // 'unassigned' is used, and audience alone carries the "everyone" intent.
+    // Global audience is what grants every tier-3-and-above reader access
+    // regardless of department. Category is Comms & PR (`comms`) so the
+    // Knowledge Vault does not bucket this manual under Unassigned.
     filePath: 'armory assets/DP-MAN-T3-001_Tier3_Operator_User_Manual.md',
     title: 'Command Center — Operator User Manual',
-    department: 'unassigned',
+    department: 'comms',
     minimumTier: 3,
     audience: 'global',
   },

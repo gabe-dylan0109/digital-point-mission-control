@@ -1,8 +1,9 @@
 import { THEME_BOOTSTRAP_SCRIPT } from '../lib/theme';
 
 /**
- * Inline blocking script. Placed in `<head>` so localStorage is applied
- * to `<html>` before first paint — no FOUC, no React involvement.
+ * Synchronous blocking bootstrap. Rendered as the first child of `<head>`
+ * with no async/defer so localStorage is applied to `<html>` before `<body>`
+ * parses — no FOUC, no React involvement.
  */
 export default function ThemeScript() {
   return (

@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useLayoutEffect, useMemo, useCallback, type ReactNode } from 'react';
+import { useState, useEffect, useLayoutEffect, useMemo, useCallback, useTransition, type ReactNode } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { createBrowserClient } from '@supabase/ssr';
 import type { User, Task, ViewId } from '../lib/types';
@@ -51,6 +51,8 @@ interface DashboardShellProps {
    */
   tasks: Task[];
   children: ReactNode;
+  /** Cookie/SSR-resolved theme so the first paint matches localStorage. */
+  initialDark?: boolean;
 }
 
 /**
@@ -58,10 +60,11 @@ interface DashboardShellProps {
  * segments so <Link> prefetch + loading.tsx can swap the main pane without
  * remounting this shell (or re-blocking on the layout's session fetch).
  */
-export default function DashboardShell({ currentUser: initialUser, tasks: initialTasks, children }: DashboardShellProps) {
+export default function DashboardShell({ currentUser: initialUser, tasks: initialTasks, children, initialDark = true }: DashboardShellProps) {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
+  const [, startNavTransition] = useTransition();
 
   const [currentUser, setCurrentUser] = useState<User>(initialUser);
   const [tasks, setTasks] = useState<Task[]>(initialTasks);
@@ -73,11 +76,9 @@ export default function DashboardShell({ currentUser: initialUser, tasks: initia
   // Action, never pushed locally. This replaces a useState array that made
   // telemetry look recorded while it lived in one browser tab.
   const [auditLog, setAuditLog] = useState<AuditLogEntry[]>([]);
-  // SSR and first hydrate always use dark so markup matches
-  // `<html className="dark">`. The stored preference is applied in
-  // useLayoutEffect (before paint) — never in the initializer, which would
-  // disagree with the server and throw a hydration mismatch.
-  const [dark, setDark] = useState(true);
+  // Cookie/SSR-resolved so the first paint matches the stored preference
+  // (Light Mode hard-refresh must not flash the dark shell).
+  const [dark, setDark] = useState(initialDark);
   const [themeHydrated, setThemeHydrated] = useState(false);
   const [showProfile, setShowProfile] = useState(false);
   const [taskDeleteError, setTaskDeleteError] = useState<string | null>(null);
@@ -223,7 +224,9 @@ export default function DashboardShell({ currentUser: initialUser, tasks: initia
   const navigateToView = useCallback((view: ViewId) => {
     const next = isViewPermitted(view, isTier1, isTier2) ? view : 'board';
     if (viewFromPathname(pathname) === next) return;
-    router.push(VIEW_HREF[next], { scroll: false });
+    startNavTransition(() => {
+      router.push(VIEW_HREF[next], { scroll: false });
+    });
   }, [isTier1, isTier2, pathname, router]);
 
   // Silent sanitization: forbidden/unknown module paths never stay in the bar.
