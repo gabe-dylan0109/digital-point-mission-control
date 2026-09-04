@@ -51,6 +51,21 @@ function getSupabaseServerClient() {
 const WORKFLOW_ORDER = ['backlog', 'in_progress', 'review', 'deployed'] as const;
 type WorkflowStatus = typeof WORKFLOW_ORDER[number];
 
+const STATUS_LABELS: Record<string, string> = {
+  backlog: 'Backlog',
+  in_progress: 'In Progress',
+  review: 'Review',
+  deployed: 'Deployed',
+};
+
+function formatStatusLabel(status: string): string {
+  return STATUS_LABELS[status] ?? status;
+}
+
+function flightStatusMoveMessage(title: string, newStatus: string): string {
+  return `Moved task '${title}' to ${formatStatusLabel(newStatus)}`;
+}
+
 function isValidTransition(from: string, to: string): boolean {
   const a = WORKFLOW_ORDER.indexOf(from as WorkflowStatus);
   const b = WORKFLOW_ORDER.indexOf(to as WorkflowStatus);
@@ -610,10 +625,14 @@ export async function updateTaskStatus(
 
   // Flight Recorder: after a confirmed write only. old_status is the
   // value read from the database before the update, never a client claim.
+  // actor_id is session-stamped inside logSystemEvent — never taken from
+  // this caller. A log failure is swallowed by recordFlightEvent so the
+  // status move the operator already paid for still succeeds.
   await recordFlightEvent('UPDATED_TASK_STATUS', current.id, {
     title: current.title,
     old_status: current.status,
     new_status: newStatus,
+    message: flightStatusMoveMessage(current.title, newStatus),
   });
 
   // 'layout' rather than the page segment alone.
@@ -786,7 +805,30 @@ export async function updateTaskDetails(
   }
   if ('department' in patch && patch.department) payload.department = patch.department;
   if ('priority' in patch && patch.priority) payload.priority = patch.priority;
-  if ('status' in patch && patch.status) payload.status = patch.status;
+
+  // Captured before the write so Flight Recorder can attribute the move
+  // with the pre-update status and title. A failed lookup must not block
+  // the primary mutation — telemetry degrades silently.
+  let statusFlightContext: { id: string; title: string; oldStatus: string } | null = null;
+  if ('status' in patch && patch.status) {
+    payload.status = patch.status;
+    const { data: statusRow, error: statusLookupError } = await supabase
+      .from('tasks')
+      .select('id, title, status')
+      .eq('display_id', displayId)
+      .maybeSingle<{ id: string; title: string; status: string }>();
+
+    if (statusLookupError) {
+      console.error('[tasks] updateTaskDetails status lookup failed:', statusLookupError);
+    } else if (statusRow) {
+      const patchedTitle = typeof payload.title === 'string' ? payload.title : statusRow.title;
+      statusFlightContext = {
+        id: statusRow.id,
+        title: patchedTitle,
+        oldStatus: statusRow.status,
+      };
+    }
+  }
 
   if ('attachmentUrls' in patch && patch.attachmentUrls) {
     const incoming = patch.attachmentUrls.filter(p => typeof p === 'string' && p.trim().length > 0);
@@ -835,6 +877,23 @@ export async function updateTaskDetails(
 
   if (error) {
     return { error: error.message };
+  }
+
+  // Flight Recorder: panel status pills are a second write path besides
+  // drag-and-drop (updateTaskStatus). Same action tag, same non-blocking
+  // isolation. Skip no-ops (saving the same status) so the ledger is not
+  // padded with empty moves.
+  if (
+    statusFlightContext &&
+    patch.status &&
+    patch.status !== statusFlightContext.oldStatus
+  ) {
+    await recordFlightEvent('UPDATED_TASK_STATUS', statusFlightContext.id, {
+      title: statusFlightContext.title,
+      old_status: statusFlightContext.oldStatus,
+      new_status: patch.status,
+      message: flightStatusMoveMessage(statusFlightContext.title, patch.status),
+    });
   }
 
   // Assignment notification — only when assignee_id is actually part of THIS
