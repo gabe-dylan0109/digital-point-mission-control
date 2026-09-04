@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback, type ElementType } from 'react';
+import Image from 'next/image';
 import { useSearchParams } from 'next/navigation';
 import type { User, DMThread, DMMessage, DMProfile, Task } from '../lib/types';
 import { isExecutive, selectVisibleTasks } from '../lib/data';
@@ -12,6 +13,7 @@ import {
 import { getSignedStorageUrls } from '../app/actions/armory.actions';
 import { Search, Filter, Info, Plus, Smile, ArrowUp, MessageSquarePlus, X, Check, CheckCheck, AlertCircle, Users, Paperclip, Download, FileText, FileSpreadsheet, Archive, File } from 'lucide-react';
 import { usePresence } from './providers/PresenceProvider';
+import OptimizedAvatar from './OptimizedAvatar';
 import {
   ATTACHMENT_ACCEPT, ATTACHMENT_IMAGE_ACCEPT, validateAttachmentFile,
   buildOwnedScopedPath, filenameFromStoragePath, isImageAttachment,
@@ -109,15 +111,24 @@ function AvatarOrImg({
   user: { name: string; initials: string; department: string; avatarUrl?: string | null };
   size?: 'sm' | 'md' | 'lg';
 }) {
-  const [imgError, setImgError] = useState(false);
   const dim = size === 'sm' ? 'w-10 h-10 text-sm' : size === 'lg' ? 'w-12 h-12 text-base' : 'w-11 h-11 text-sm';
-  if (user.avatarUrl && !imgError) {
+  const px = size === 'sm' ? 40 : size === 'lg' ? 48 : 44;
+  if (user.avatarUrl) {
     return (
-      <img
+      <OptimizedAvatar
         src={user.avatarUrl}
         alt={user.name}
+        size={px}
         className={`${dim} rounded-full object-cover`}
-        onError={() => setImgError(true)}
+        fallback={
+          <div
+            className={`${dim} rounded-full ${
+              DEPT_COLORS[user.department] ?? 'bg-zinc-600'
+            } flex items-center justify-center font-semibold text-white`}
+          >
+            {user.initials}
+          </div>
+        }
       />
     );
   }
@@ -186,12 +197,13 @@ function AttachmentBlock({
   if (image) {
     if (href) {
       return (
-        <a href={href} target="_blank" rel="noopener noreferrer" className="block mb-2 -mx-1">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
+        <a href={href} target="_blank" rel="noopener noreferrer" className="relative mb-2 block h-48 max-w-full overflow-hidden rounded-xl -mx-1">
+          <Image
             src={href}
             alt={name}
-            className="max-h-48 max-w-full rounded-xl object-cover"
+            fill
+            sizes="(max-width: 768px) 100vw, 24rem"
+            className="object-cover"
           />
         </a>
       );

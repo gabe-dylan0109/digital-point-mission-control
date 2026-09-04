@@ -17,7 +17,7 @@ import { provisionOperator } from '../app/actions/admin.actions';
 import { fetchFinancialOverview } from '../app/actions/finance.actions';
 import { TRANSACTION_TYPE } from '../lib/finance.constants';
 import { createTask, updateTaskStatus, fetchAssignableProfiles, fetchReviewBottleneck, type AssignableProfileRow, type ReviewBottleneck } from '../app/actions/task.actions';
-import { executeDistributionRun } from '../app/actions/payroll.actions';
+import { executeDistributionRun, type PayrollHistoryRun } from '../app/actions/payroll.actions';
 import { fetchProjects, type ProjectRow } from '../app/actions/project.actions';
 import { isDailyOperatorProjectStatus } from '../lib/project.constants';
 import {
@@ -32,6 +32,7 @@ import {
   fetchAccessRecords, updateUserAccess, type VaultAccessStatus,
 } from '../app/actions/access.actions';
 import type { ClientDeal, ComplianceRecord, ComplianceStatus } from '../lib/types';
+import OptimizedAvatar from './OptimizedAvatar';
 
 // ExecutiveVault itself is a plain static import in app/page.tsx (unlike
 // MissionBoard's WorkloadTerrain, which is already lazy-loaded there) — a
@@ -217,6 +218,7 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
   const [payrollError, setPayrollError] = useState<string | null>(null);
   const [payrollSuccess, setPayrollSuccess] = useState<string | null>(null);
   const [payrollHistoryTick, setPayrollHistoryTick] = useState(0);
+  const [optimisticPendingRuns, setOptimisticPendingRuns] = useState<PayrollHistoryRun[]>([]);
 
   type ClientStage = 'NEGOTIATION' | 'PENDING' | 'CLOSED';
   // VaultAccessStatus is imported from access.actions.ts (the same union the
@@ -537,37 +539,74 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
 
   const handleExecutePayroll = async () => {
     if (!canExecutePayroll || poolCents === null) return;
+
+    const capturedTitle = runTitle.trim();
+    const capturedPool = poolCents;
+    const capturedRetention = retentionCents;
+    const capturedAllocations = execProfiles
+      .map(p => ({
+        profileId: p.id,
+        operatorName: p.full_name,
+        amountCents: allocationCents.byId[p.id] ?? 0,
+      }))
+      .filter(row => row.amountCents > 0);
+    const capturedRemainder = remainderCents;
+    const pendingId = `pending-${Date.now()}`;
+
+    const pendingRun: PayrollHistoryRun = {
+      id: pendingId,
+      title: capturedTitle,
+      totalDistributablePool: (capturedPool / 100).toFixed(2),
+      corporateRetention: (capturedRetention / 100).toFixed(2),
+      status: 'EXECUTED',
+      createdAt: new Date().toISOString(),
+      isPending: true,
+      distributions: capturedAllocations.map(row => ({
+        id: `${pendingId}-${row.profileId}`,
+        profileId: row.profileId,
+        operatorName: row.operatorName,
+        amount: (row.amountCents / 100).toFixed(2),
+      })),
+    };
+
     setPayrollError(null);
     setPayrollSuccess(null);
+    setOptimisticPendingRuns(prev => [pendingRun, ...prev.filter(run => run.id !== pendingId)]);
+
+    // Reset the form immediately — the server round trip must not block UX.
+    setRunTitle('');
+    setPoolInput('');
+    setAllocations(prev => {
+      const next: Record<string, string> = {};
+      for (const id of Object.keys(prev)) next[id] = '';
+      return next;
+    });
+
     setIsExecutingPayroll(true);
     try {
       const result = await executeDistributionRun({
-        title: runTitle.trim(),
-        totalPool: (poolCents / 100).toFixed(2),
-        corporateRetention: (retentionCents / 100).toFixed(2),
-        allocations: execProfiles.map(p => ({
-          profileId: p.id,
-          amount: ((allocationCents.byId[p.id] ?? 0) / 100).toFixed(2),
+        title: capturedTitle,
+        totalPool: (capturedPool / 100).toFixed(2),
+        corporateRetention: (capturedRetention / 100).toFixed(2),
+        allocations: capturedAllocations.map(row => ({
+          profileId: row.profileId,
+          amount: (row.amountCents / 100).toFixed(2),
         })),
       });
       if ('error' in result) {
+        setOptimisticPendingRuns(prev => prev.filter(run => run.id !== pendingId));
         setPayrollError(result.error);
       } else {
+        setOptimisticPendingRuns(prev => prev.filter(run => run.id !== pendingId));
         setPayrollSuccess(
-          `Executed "${result.run.title}". Ledger outflow ${ghs((retentionCents + allocationCents.sum) / 100)}`
-          + ` (retention ${ghs(retentionCents / 100)} + ${execProfiles.filter(p => (allocationCents.byId[p.id] ?? 0) > 0).length} allocation line(s)).`
-          + (remainderCents > 0 ? ` ${ghs(remainderCents / 100)} retained in the War Chest.` : '')
+          `Executed "${result.run.title}". Ledger outflow ${ghs((capturedRetention + capturedAllocations.reduce((sum, row) => sum + row.amountCents, 0)) / 100)}`
+          + ` (retention ${ghs(capturedRetention / 100)} + ${capturedAllocations.length} allocation line(s)).`
+          + (capturedRemainder > 0 ? ` ${ghs(capturedRemainder / 100)} retained in the War Chest.` : '')
         );
-        setRunTitle('');
-        setPoolInput('');
-        setAllocations(prev => {
-          const next: Record<string, string> = {};
-          for (const id of Object.keys(prev)) next[id] = '';
-          return next;
-        });
         setPayrollHistoryTick(n => n + 1);
       }
     } catch (err) {
+      setOptimisticPendingRuns(prev => prev.filter(run => run.id !== pendingId));
       console.error('[ExecutiveVault] executeDistributionRun threw:', err);
       setPayrollError('The distribution run could not be executed. Please try again.');
     }
@@ -1102,7 +1141,7 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
               <div className="h-40 w-full animate-pulse rounded-xl border border-white/5 bg-zinc-900/70" />
             </div>
           }>
-            <PayrollHistory dark={dark} refreshKey={payrollHistoryTick} />
+            <PayrollHistory dark={dark} refreshKey={payrollHistoryTick} pendingRuns={optimisticPendingRuns} />
           </Suspense>
         </div>
       )}
@@ -1391,16 +1430,13 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
                     {record.initials}
                   </span>
                   {record.avatarUrl && (
-                    // eslint-disable-next-line @next/next/no-img-element -- signed
-                    // Supabase URL with a short TTL; next/image would need the
-                    // host in remotePatterns and would cache a URL built to expire.
-                    <img
+                    <OptimizedAvatar
                       src={record.avatarUrl}
                       alt=""
-                      className="absolute inset-0 h-full w-full object-cover"
-                      // Hides a broken image so the initials beneath show
-                      // through, instead of the browser's torn-page glyph.
-                      onError={e => { e.currentTarget.style.display = 'none'; }}
+                      size={32}
+                      fill
+                      sizes="32px"
+                      className="absolute inset-0"
                     />
                   )}
                 </div>

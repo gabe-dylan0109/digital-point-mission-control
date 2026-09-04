@@ -63,6 +63,20 @@ export interface PayrollHistoryRun {
   status: 'DRAFT' | 'EXECUTED';
   createdAt: string;
   distributions: PayrollHistoryLine[];
+  /** Optimistic ghost row — not yet confirmed by the server. */
+  isPending?: boolean;
+}
+
+export const DEFAULT_PAYROLL_HISTORY_LIMIT = 20;
+
+export interface PayrollHistoryPage {
+  runs: PayrollHistoryRun[];
+  hasMore: boolean;
+}
+
+export interface FetchPayrollHistoryOptions {
+  limit?: number;
+  offset?: number;
 }
 
 function toCents(raw: number | string | null | undefined): number | null {
@@ -246,49 +260,7 @@ interface PayrollRunEmbed extends PayrollRunRow {
   payroll_distributions?: PayrollDistributionEmbed[] | null;
 }
 
-/**
- * Historical Distribution Runs. TIER 1 ONLY.
- */
-export async function fetchPayrollHistory(): Promise<PayrollHistoryRun[] | { error: string }> {
-  const supabase = getSupabaseServerClient();
-
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) {
-    throw new Error('Unauthorized');
-  }
-
-  const tier = await getCallerTier(supabase, user.id);
-  if (tier !== 1) {
-    return { error: 'Only Tier 1 operators may view payroll history.' };
-  }
-
-  const { data, error } = await supabase
-    .from('payroll_runs')
-    .select(`
-      id,
-      title,
-      total_distributable_pool,
-      corporate_retention,
-      status,
-      created_at,
-      payroll_distributions (
-        id,
-        amount,
-        notes,
-        profile_id,
-        created_at,
-        profiles ( full_name )
-      )
-    `)
-    .eq('status', 'EXECUTED')
-    .order('created_at', { ascending: false })
-    .returns<PayrollRunEmbed[]>();
-
-  if (error) {
-    console.error('[payroll] fetchPayrollHistory failed:', error);
-    return { error: 'Payroll history could not be loaded.' };
-  }
-
+function mapPayrollHistoryRuns(data: PayrollRunEmbed[] | null | undefined): PayrollHistoryRun[] {
   return (data ?? []).map(run => {
     const lines = Array.isArray(run.payroll_distributions) ? run.payroll_distributions : [];
     return {
@@ -306,4 +278,64 @@ export async function fetchPayrollHistory(): Promise<PayrollHistoryRun[] | { err
       })),
     };
   });
+}
+
+/**
+ * Historical Distribution Runs. TIER 1 ONLY.
+ *
+ * Paginated via limit/offset so the browser does not load the full ledger as
+ * the agency scales. Default page size is DEFAULT_PAYROLL_HISTORY_LIMIT.
+ */
+export async function fetchPayrollHistory(
+  options: FetchPayrollHistoryOptions = {}
+): Promise<PayrollHistoryPage | { error: string }> {
+  const supabase = getSupabaseServerClient();
+
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) {
+    throw new Error('Unauthorized');
+  }
+
+  const tier = await getCallerTier(supabase, user.id);
+  if (tier !== 1) {
+    return { error: 'Only Tier 1 operators may view payroll history.' };
+  }
+
+  const limit = Math.min(Math.max(options.limit ?? DEFAULT_PAYROLL_HISTORY_LIMIT, 1), 100);
+  const offset = Math.max(options.offset ?? 0, 0);
+
+  const { data, error, count } = await supabase
+    .from('payroll_runs')
+    .select(`
+      id,
+      title,
+      total_distributable_pool,
+      corporate_retention,
+      status,
+      created_at,
+      payroll_distributions (
+        id,
+        amount,
+        notes,
+        profile_id,
+        created_at,
+        profiles ( full_name )
+      )
+    `, { count: 'exact' })
+    .eq('status', 'EXECUTED')
+    .order('created_at', { ascending: false })
+    .range(offset, offset + limit - 1)
+    .returns<PayrollRunEmbed[]>();
+
+  if (error) {
+    console.error('[payroll] fetchPayrollHistory failed:', error);
+    return { error: 'Payroll history could not be loaded.' };
+  }
+
+  const runs = mapPayrollHistoryRuns(data);
+  const total = count ?? runs.length;
+  return {
+    runs,
+    hasMore: offset + runs.length < total,
+  };
 }

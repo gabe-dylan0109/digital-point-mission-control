@@ -17,6 +17,7 @@ import {
 import { TRANSACTION_TYPE, isEntryOverdue } from '../lib/finance.constants';
 import { exportFinancialsToCsv } from '../lib/export';
 import { fetchProjects, type ProjectRow } from '../app/actions/project.actions';
+import FinancialCashFlowChart from './FinancialCashFlowChart';
 import { Plus, X, BarChart3, PieChart, Loader2, AlertTriangle, Download, Search, Pencil, Check } from 'lucide-react';
 
 interface FinancialLedgerProps {
@@ -435,13 +436,7 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
       .sort((a, b) => a.order - b.order);
   }, [invoices, expenses]);
 
-  const maxCashFlow = Math.max(1, ...monthlyData.flatMap(m => [m.revenue, m.expenses]));
-
-  const pieTotal = revenueTotal + expenseTotal;
-  const revenuePct = pieTotal > 0 ? (revenueTotal / pieTotal) * 100 : 0;
-
   const card = dark ? 'bg-zinc-900 border-zinc-800' : 'bg-white border-zinc-200 shadow-sm';
-  const cardBg = dark ? 'bg-zinc-900' : 'bg-white';
   const text = dark ? 'text-white' : 'text-zinc-900';
   const sub = dark ? 'text-zinc-400' : 'text-zinc-500';
   const rowBorder = dark ? 'border-zinc-800' : 'border-zinc-100';
@@ -676,26 +671,26 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
       ) : (
         <>
           {/* ── Cash Flow Overview ─────────────────────────────────────── */}
-          <div className={`rounded-2xl border p-6 mb-6 ${card}`}>
+          <div className={`rounded-3xl border p-6 mb-6 shadow-xl ${dark ? 'shadow-black/30' : 'shadow-zinc-300/40'} ${card}`}>
             <div className="flex items-center justify-between mb-6 flex-wrap gap-3">
               <h2 className={`text-lg font-bold ${text}`}>Cash Flow Overview</h2>
               <div className="flex items-center gap-4">
                 <div className="flex items-center gap-4 text-xs font-semibold">
-                  <span className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full bg-emerald-500" /> <span className={sub}>Revenue</span></span>
-                  <span className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full bg-rose-500" /> <span className={sub}>Expenses</span></span>
+                  <span className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full bg-emerald-500 shadow-[0_0_10px_rgba(16,185,129,0.35)]" /> <span className={sub}>Revenue</span></span>
+                  <span className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full bg-rose-500 shadow-[0_0_10px_rgba(244,63,94,0.35)]" /> <span className={sub}>Expenses</span></span>
                 </div>
-                <div className={`flex items-center rounded-lg border p-0.5 ${dark ? 'border-zinc-800' : 'border-zinc-200'}`}>
+                <div className={`flex items-center rounded-2xl border p-0.5 backdrop-blur-sm ${dark ? 'border-zinc-800 bg-white/5' : 'border-zinc-200 bg-white/70'}`}>
                   <button
                     onClick={() => setChartMode('bar')}
-                    aria-label="Bar chart view"
-                    className={`p-1.5 rounded-md transition-colors ${chartMode === 'bar' ? (dark ? 'bg-zinc-800 text-white' : 'bg-zinc-200 text-zinc-900') : sub}`}
+                    aria-label="Area chart view"
+                    className={`p-1.5 rounded-xl transition-colors ${chartMode === 'bar' ? (dark ? 'bg-zinc-800 text-white shadow-md' : 'bg-zinc-200 text-zinc-900 shadow-sm') : sub}`}
                   >
                     <BarChart3 size={15} />
                   </button>
                   <button
                     onClick={() => setChartMode('pie')}
                     aria-label="Pie / distribution view"
-                    className={`p-1.5 rounded-md transition-colors ${chartMode === 'pie' ? (dark ? 'bg-zinc-800 text-white' : 'bg-zinc-200 text-zinc-900') : sub}`}
+                    className={`p-1.5 rounded-xl transition-colors ${chartMode === 'pie' ? (dark ? 'bg-zinc-800 text-white shadow-md' : 'bg-zinc-200 text-zinc-900 shadow-sm') : sub}`}
                   >
                     <PieChart size={15} />
                   </button>
@@ -703,63 +698,14 @@ export default function FinancialLedger({ dark, currentUser }: FinancialLedgerPr
               </div>
             </div>
 
-            {chartMode === 'bar' ? (
-              monthlyData.length === 0 ? (
-                <p className={`text-sm text-center py-14 ${sub}`}>No paid activity yet — cash flow will chart here once invoices or expenses are marked Paid.</p>
-              ) : (
-                <div className="flex items-end justify-between gap-3 h-48">
-                  {monthlyData.map(m => (
-                    <div key={m.month} className="flex-1 flex flex-col items-center gap-2 h-full justify-end">
-                      <div className="w-full flex items-end justify-center gap-1 flex-1">
-                        <div
-                          className="w-1/2 rounded-t-md bg-gradient-to-t from-emerald-600 to-emerald-400"
-                          style={{ height: `${(m.revenue / maxCashFlow) * 100}%` }}
-                          title={`Revenue: ${ghs(m.revenue)}`}
-                        />
-                        <div
-                          className="w-1/2 rounded-t-md bg-gradient-to-t from-rose-600 to-rose-400"
-                          style={{ height: `${(m.expenses / maxCashFlow) * 100}%` }}
-                          title={`Expenses: ${ghs(m.expenses)}`}
-                        />
-                      </div>
-                      <span className={`text-[11px] font-bold uppercase tracking-wide ${headText}`}>{m.month}</span>
-                    </div>
-                  ))}
-                </div>
-              )
-            ) : (
-              <div className="flex flex-col sm:flex-row items-center gap-8 py-4">
-                <div className="relative w-40 h-40 shrink-0">
-                  <div
-                    className="absolute inset-0 rounded-full"
-                    style={{
-                      background:
-                        pieTotal > 0
-                          ? `conic-gradient(#10b981 0% ${revenuePct}%, #f43f5e ${revenuePct}% 100%)`
-                          : dark ? '#27272a' : '#e4e4e7',
-                    }}
-                  />
-                  <div className={`absolute inset-[18%] rounded-full flex flex-col items-center justify-center ${cardBg}`}>
-                    <span className={`text-xl font-bold ${text}`}>{pieTotal > 0 ? `${Math.round(revenuePct)}%` : '—'}</span>
-                    <span className={`text-[9px] uppercase tracking-wide ${headText}`}>Revenue Share</span>
-                  </div>
-                </div>
-                <div className="flex-1 w-full space-y-3">
-                  <div className="flex items-center justify-between">
-                    <span className="flex items-center gap-2 text-sm font-semibold"><span className="h-2.5 w-2.5 rounded-full bg-emerald-500" /> <span className={text}>Revenue</span></span>
-                    <span className={`text-sm font-bold truncate tabular-nums shrink-0 ${text}`}>{ghs(revenueTotal)}</span>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <span className="flex items-center gap-2 text-sm font-semibold"><span className="h-2.5 w-2.5 rounded-full bg-rose-500" /> <span className={text}>Expenses</span></span>
-                    <span className={`text-sm font-bold truncate tabular-nums shrink-0 ${text}`}>{ghs(expenseTotal)}</span>
-                  </div>
-                  <div className={`flex items-center justify-between pt-3 border-t ${rowBorder}`}>
-                    <span className={`text-sm font-semibold ${text}`}>Net Cash Flow</span>
-                    <span className={`text-sm font-bold truncate tabular-nums shrink-0 ${netCashFlow >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>{ghs(netCashFlow)}</span>
-                  </div>
-                </div>
-              </div>
-            )}
+            <FinancialCashFlowChart
+              mode={chartMode}
+              monthlyData={monthlyData}
+              revenueTotal={revenueTotal}
+              expenseTotal={expenseTotal}
+              netCashFlow={netCashFlow}
+              dark={dark}
+            />
           </div>
 
           {/* ── Ledger search ──────────────────────────────────────────

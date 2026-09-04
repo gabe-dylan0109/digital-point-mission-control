@@ -19,6 +19,7 @@ import {
   NavOpsIcon, NavRecorderIcon, NavTimelineIcon, NavVaultIcon,
 } from './NavIcons';
 import NotificationsPanel from './NotificationsPanel';
+import OptimizedAvatar from './OptimizedAvatar';
 import { usePresence } from './providers/PresenceProvider';
 
 interface SidebarProps {
@@ -378,6 +379,19 @@ export default function Sidebar({
     profile: dark ? 'border-zinc-800' : 'border-slate-200',
   };
 
+  const profileAvatar = (
+    <OptimizedAvatar
+      src={currentUser.avatarUrl ?? `/headshots/${currentUser.name}.png`}
+      alt={currentUser.name}
+      size={36}
+      className="rounded-full object-cover shrink-0"
+      fallback={
+        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-zinc-800 text-[10px] font-semibold text-zinc-200">
+          {currentUser.initials}
+        </div>
+      }
+    />
+  );
   const toggleLabel = collapsed ? 'Open sidebar' : 'Close sidebar';
   // Wrapper only: sub-path motion lives on NavIcons. Active rest-scale keeps
   // visual weight; motion-reduce drops it. Row fill (t.active / t.hover)
@@ -541,15 +555,7 @@ export default function Sidebar({
               aria-label={`Profile, ${currentUser.name}`}
               className={`group relative flex items-center justify-center rounded-lg p-1 ${t.hover} transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500/80`}
             >
-              <img
-                src={currentUser.avatarUrl ?? `/headshots/${currentUser.name}.png`}
-                alt=""
-                className="w-9 h-9 rounded-full object-cover shrink-0"
-                onError={(e) => {
-                  e.currentTarget.onerror = null;
-                  e.currentTarget.src = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
-                }}
-              />
+              {profileAvatar}
               <RailTip dark={dark}>{currentUser.name}</RailTip>
             </button>
             <button
@@ -567,15 +573,7 @@ export default function Sidebar({
           onClick={onProfileClick}
           className={`flex items-center gap-3 p-2 rounded-lg cursor-pointer ${t.hover} transition-colors`}
         >
-          <img
-            src={currentUser.avatarUrl ?? `/headshots/${currentUser.name}.png`}
-            alt={currentUser.name}
-            className="w-9 h-9 rounded-full object-cover shrink-0"
-            onError={(e) => {
-              e.currentTarget.onerror = null;
-              e.currentTarget.src = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
-            }}
-          />
+          {profileAvatar}
           <div className="flex-1 min-w-0">
             <div className={`text-sm font-semibold truncate ${dark ? 'text-white' : 'text-zinc-900'}`}>
               {currentUser.name}
