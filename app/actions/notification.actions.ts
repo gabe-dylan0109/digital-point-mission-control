@@ -58,16 +58,14 @@ function taskDeepLink(displayId: string): string {
 /**
  * Builds the deep link for a DM thread.
  *
- * ⚠ NOT '/messages?chatId=…'. Same reason as taskDeepLink: the build manifest
- * registers only '/', '/login' and '/update-password'. Messages is a
- * client-side view (ViewId 'messages') inside '/', so /messages would 404.
+ * Messages is a real App Router segment at `/messages`.
  *
  * `chatId` is the thread UUID rather than a display key — dm_threads has no
  * human-readable identifier, and MessagesView keys `activeThreadId` off the
  * uuid directly.
  */
 function chatDeepLink(threadId: string): string {
-  return `/?chatId=${encodeURIComponent(threadId)}`;
+  return `/messages?chatId=${encodeURIComponent(threadId)}`;
 }
 
 /**

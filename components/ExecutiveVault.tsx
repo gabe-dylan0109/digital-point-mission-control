@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useMemo, useEffect, useCallback } from 'react';
+import { useState, useMemo, useEffect, useCallback, Suspense } from 'react';
 import dynamic from 'next/dynamic';
 import { useOptimisticAction } from '../hooks/useOptimisticAction';
 import type { Task, TaskStatus, DepartmentLabel } from '../lib/types';
@@ -18,7 +18,6 @@ import { fetchFinancialOverview } from '../app/actions/finance.actions';
 import { TRANSACTION_TYPE } from '../lib/finance.constants';
 import { createTask, updateTaskStatus, fetchAssignableProfiles, fetchReviewBottleneck, type AssignableProfileRow, type ReviewBottleneck } from '../app/actions/task.actions';
 import { executeDistributionRun } from '../app/actions/payroll.actions';
-import PayrollHistory from './PayrollHistory';
 import { fetchProjects, type ProjectRow } from '../app/actions/project.actions';
 import { isDailyOperatorProjectStatus } from '../lib/project.constants';
 import {
@@ -40,12 +39,24 @@ import type { ClientDeal, ComplianceRecord, ComplianceStatus } from '../lib/type
 // @react-three/fiber stack into every user's initial bundle, including
 // Tier 2/3 staff who can never see the Vault. ssr:false is also required:
 // three.js touches window/WebGL, which crashes during Next's server render.
-const ActivityMatrix = dynamic(() => import('./ActivityMatrix'), { ssr: false });
+const ActivityMatrix = dynamic(() => import('./ActivityMatrix'), {
+  ssr: false,
+  loading: () => (
+    <div className="h-full w-full animate-pulse bg-zinc-950/80" aria-hidden />
+  ),
+});
+const PayrollHistory = dynamic(() => import('./PayrollHistory'), {
+  loading: () => (
+    <div className="space-y-3" role="status" aria-label="Loading">
+      <div className="h-10 w-48 animate-pulse rounded-xl border border-white/5 bg-zinc-900/70" />
+      <div className="h-40 w-full animate-pulse rounded-xl border border-white/5 bg-zinc-900/70" />
+    </div>
+  ),
+});
 import {
   Lock, Landmark, Scale, Users, KeyRound, Briefcase, X, Plus, CircleDashed, Timer, Eye, CheckCircle2, Search,
   UserPlus, Loader2,
 } from 'lucide-react';
-
 // DP-DIR-009: dropdown options for the Provision New Operator form. Uses
 // lib/data.ts's own DEPARTMENT_LABELS values (excluding 'Unassigned') —
 // deliberately not the department names this task's directive suggested
@@ -898,7 +909,9 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
           this whole component (and therefore this layer) already returned
           null above for anyone else. */}
       <div className="fixed inset-0 z-0 pointer-events-none">
-        <ActivityMatrix auditLog={auditLog} dark={dark} isPaused={isTabTransitioning} />
+        <Suspense fallback={<div className="h-full w-full animate-pulse bg-zinc-950/80" aria-hidden />}>
+          <ActivityMatrix auditLog={auditLog} dark={dark} isPaused={isTabTransitioning} />
+        </Suspense>
       </div>
 
       {/* Explicit stacking wrapper for the rest of the Vault's real content.
@@ -1083,7 +1096,14 @@ export default function ExecutiveVault({ currentUser, dark, auditLog = [], tasks
             {payrollSuccess && <p className="px-6 pb-4 text-xs font-medium text-emerald-400">{payrollSuccess}</p>}
           </div>
 
-          <PayrollHistory dark={dark} refreshKey={payrollHistoryTick} />
+          <Suspense fallback={
+            <div className="space-y-3" role="status" aria-label="Loading">
+              <div className="h-10 w-48 animate-pulse rounded-xl border border-white/5 bg-zinc-900/70" />
+              <div className="h-40 w-full animate-pulse rounded-xl border border-white/5 bg-zinc-900/70" />
+            </div>
+          }>
+            <PayrollHistory dark={dark} refreshKey={payrollHistoryTick} />
+          </Suspense>
         </div>
       )}
 

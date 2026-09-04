@@ -6,9 +6,14 @@ import {
 import type { ArmoryAsset } from '../lib/types';
 import type { User } from '../lib/types';
 import { Package, Pin, Key, Database, ExternalLink, X, BookOpen, FileCheck2, Download, Loader2 } from 'lucide-react';
-import { useState, useEffect, useCallback, useRef } from 'react';
-import KnowledgeVault from './KnowledgeVault';
+import { useState, useEffect, useCallback, useRef, Suspense } from 'react';
+import dynamic from 'next/dynamic';
 import { safeHref } from '../lib/safe-url';
+import { ModuleSkeleton } from './skeletons';
+
+const KnowledgeVault = dynamic(() => import('./KnowledgeVault'), {
+  loading: () => <ModuleSkeleton variant="table" />,
+});
 
 interface ArmoryProps {
   dark: boolean;
@@ -305,7 +310,9 @@ export default function Armory({ dark }: ArmoryProps) {
       </div>
 
       {armoryTab === 'vault' ? (
-        <KnowledgeVault dark={dark} />
+        <Suspense fallback={<ModuleSkeleton variant="table" />}>
+          <KnowledgeVault dark={dark} />
+        </Suspense>
       ) : (
       <>
       <div className="flex items-center justify-between mb-6">

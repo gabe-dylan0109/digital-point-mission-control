@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useMemo, useEffect, useCallback } from 'react';
+import Link from 'next/link';
 import { createBrowserClient } from '@supabase/ssr';
 import {
   fetchNotifications, markNotificationRead, markAllNotificationsRead,
@@ -8,6 +9,7 @@ import {
 } from '../app/actions/notification.actions';
 import type { User, ViewId, Task } from '../lib/types';
 import { isExecutive, selectNotifications, tierAsString, type AuditLogEntry } from '../lib/data';
+import { VIEW_HREF } from '../lib/view-routes';
 import {
   Sun, Moon, LogOut, Bell, ChevronsLeft, ChevronsRight,
 } from 'lucide-react';
@@ -22,6 +24,8 @@ import { usePresence } from './providers/PresenceProvider';
 interface SidebarProps {
   currentView: ViewId;
   setCurrentView: (v: ViewId) => void;
+  /** Full current URL (path + query) so an active Link does not drop params. */
+  activeHref: string;
   currentUser: User;
   dark: boolean;
   onToggleTheme: () => void;
@@ -95,7 +99,7 @@ function RailTip({ children, dark }: { children: string; dark: boolean }) {
 }
 
 export default function Sidebar({
-  currentView, setCurrentView, currentUser, dark, onToggleTheme, onLogout, onProfileClick, tasks, auditLog
+  currentView, setCurrentView, currentUser, dark, onToggleTheme, onLogout, onProfileClick, tasks, auditLog, activeHref
 }: SidebarProps) {
   const exec = isExecutive(currentUser);
   usePresence();
@@ -256,7 +260,7 @@ export default function Sidebar({
               kind: 'dm_message',
               title: 'New message',
               body: row.content,
-              url: `/?chatId=${row.thread_id}`,
+              url: `/messages?chatId=${row.thread_id}`,
               read_at: null,
               created_at: row.created_at,
             };
@@ -426,11 +430,16 @@ export default function Sidebar({
         {visibleNavItems.map(item => {
           const label = (item.id === 'board' && isTier3) ? 'My Desk' : item.label;
           const isActive = currentView === item.id;
+          // Stay on the current URL when already active so a board click does
+          // not strip ?projectId= (Link href="/" would). Prefetch is explicit
+          // so dynamic dashboard segments warm in the background on hover.
+          const href = isActive ? activeHref : VIEW_HREF[item.id];
           return (
-            <button
+            <Link
               key={item.id}
-              type="button"
-              onClick={() => setCurrentView(item.id)}
+              href={href}
+              prefetch
+              scroll={false}
               aria-label={label}
               aria-current={isActive ? 'page' : undefined}
               className={`group relative flex items-center w-full min-w-0 rounded-lg text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500/80 ${
@@ -443,7 +452,7 @@ export default function Sidebar({
               ) : (
                 <span className="truncate" title={label}>{label}</span>
               )}
-            </button>
+            </Link>
           );
         })}
       </div>
@@ -595,18 +604,23 @@ export default function Sidebar({
     <nav className={`flex md:hidden fixed bottom-0 left-0 right-0 z-40 border-t overflow-x-auto ${t.bg}`}>
       {visibleNavItems.map(item => {
         const label = (item.id === 'board' && isTier3) ? 'My Desk' : item.label;
+        const isActive = currentView === item.id;
+        const href = isActive ? activeHref : VIEW_HREF[item.id];
         return (
-          <button
+          <Link
             key={item.id}
-            onClick={() => setCurrentView(item.id)}
+            href={href}
+            prefetch
+            scroll={false}
             title={label}
+            aria-current={isActive ? 'page' : undefined}
             className={`group flex-1 min-w-[4.5rem] flex flex-col items-center justify-center gap-1 py-2.5 text-[10px] font-medium transition-colors ${
-              currentView === item.id ? t.active : `${t.text} ${t.hover} border border-transparent`
+              isActive ? t.active : `${t.text} ${t.hover} border border-transparent`
             }`}
           >
-            <span className={navIconMotion(currentView === item.id)}><item.icon size={18} /></span>
+            <span className={navIconMotion(isActive)}><item.icon size={18} /></span>
             <span className="truncate max-w-full px-1">{label}</span>
-          </button>
+          </Link>
         );
       })}
     </nav>

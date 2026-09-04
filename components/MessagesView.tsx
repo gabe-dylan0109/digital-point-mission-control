@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback, type ElementType } from 'react';
+import { useSearchParams } from 'next/navigation';
 import type { User, DMThread, DMMessage, DMProfile, Task } from '../lib/types';
 import { isExecutive, selectVisibleTasks } from '../lib/data';
 import { createBrowserClient } from '@supabase/ssr';
@@ -274,6 +275,7 @@ interface MessagesViewProps {
 }
 
 export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
+  const searchParams = useSearchParams();
   // DB-backed. Threads arrive from fetchThreads() already scoped to this user
   // by RLS and ordered by dm_threads.updated_at, so the previous
   // client-side participant filter and last-message sort are gone — they were
@@ -478,6 +480,14 @@ export default function MessagesView({ user, dark, tasks }: MessagesViewProps) {
     // it every remount stacks another listener and one click opens N threads.
     return () => window.removeEventListener('dp:open-thread', handler);
   }, [markRead]);
+
+  useEffect(() => {
+    const chatId = searchParams.get('chatId');
+    if (!chatId) return;
+    setIsComposing(false);
+    setActiveThreadId(chatId);
+    void markRead(chatId);
+  }, [searchParams, markRead]);
 
   // Scroll to the latest message. Do NOT key on count — prepending history
   // would snap the viewport down. Thread switches pin instantly (auto) in

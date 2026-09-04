@@ -1,39 +1,18 @@
 'use client';
 
-import { useState, useEffect, useMemo, useCallback, Suspense } from 'react';
+import { useState, useEffect, useMemo, useCallback, type ReactNode } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { createBrowserClient } from '@supabase/ssr';
 import type { User, Task, ViewId } from '../lib/types';
 import { isExecutive, tierAsString, type AuditLogEntry } from '../lib/data';
 import { fetchAuditLogs, logSystemAction } from '../app/actions/audit.actions';
 import { deleteTask } from '../app/actions/task.actions';
+import { isViewPermitted, parseViewParam, VIEW_HREF, viewFromPathname } from '../lib/view-routes';
+import { DashboardContext } from './dashboard-context';
 
 import Sidebar from './Sidebar';
-import MissionBoard from './MissionBoard';
-import Armory from './Armory';
-import TimelineCalendar from './TimelineCalendar';
-import MessagesView from './MessagesView';
-import ExecutiveVault from './ExecutiveVault';
 import ProfileModal from './ProfileModal';
-import DepartmentOps from './DepartmentOps';
 import CommandPalette from './CommandPalette';
-import FinancialLedger from './FinancialLedger';
-import OperationsLog from './OperationsLog';
-
-const VIEW_IDS: readonly ViewId[] = ['board', 'armory', 'timeline', 'messages', 'vault', 'ops', 'finance', 'recorder'];
-
-function parseViewParam(raw: string | null): ViewId {
-  if (raw && (VIEW_IDS as readonly string[]).includes(raw)) return raw as ViewId;
-  return 'board';
-}
-
-/** Same L2 predicates as the previous currentView mount guard. */
-function isViewPermitted(view: ViewId, isTier1: boolean, isTier2: boolean): boolean {
-  if (view === 'vault' && !isTier1) return false;
-  if (view === 'recorder' && !isTier1) return false;
-  if (view === 'finance' && !isTier1 && !isTier2) return false;
-  return true;
-}
 
 /**
  * ZOMBIE TASK FIX. All three delete call sites (Mission Board, Department
@@ -52,7 +31,7 @@ function isViewPermitted(view: ViewId, isTier1: boolean, isTier2: boolean): bool
 interface DashboardShellProps {
   /**
    * The authenticated, RBAC-bearing user resolved server-side in
-   * app/page.tsx from the real Supabase session + profiles row — never mock
+   * app/(dashboard)/layout.tsx from the real Supabase session + profiles row — never mock
    * data. Typed as the same `User` every other view in this app already
    * expects (Sidebar, MissionBoard, etc.), rather than a separately
    * declared, structurally-duplicate shape that would need to be kept in
@@ -70,22 +49,15 @@ interface DashboardShellProps {
    * Server Action exists yet — those changes will not survive a refresh.
    */
   tasks: Task[];
+  children: ReactNode;
 }
 
 /**
- * Everything that used to live directly in app/page.tsx before the auth
- * refactor, minus the mock `loggedIn`/`handleLogin`/<LoginPage /> gate —
- * that's gone entirely. app/page.tsx (now a Server Component) has already
- * enforced a real Supabase session, resolved `currentUser` from the
- * `profiles` table, and fetched live `tasks` before this ever mounts; this
- * component owns only the interactive UI/local client state (theme,
- * current view, DMs, audit log — none of that has a backend yet, so DMs
- * and the audit log start empty rather than seeded from lib/data.ts's mock
- * constants, per the UI Integrity Doctrine: an honest empty state, not
- * fake conversations/notifications standing in for a real backend that
- * doesn't exist yet).
+ * Persistent dashboard chrome. Module bodies live in App Router page
+ * segments so <Link> prefetch + loading.tsx can swap the main pane without
+ * remounting this shell (or re-blocking on the layout's session fetch).
  */
-export default function DashboardShell({ currentUser: initialUser, tasks: initialTasks }: DashboardShellProps) {
+export default function DashboardShell({ currentUser: initialUser, tasks: initialTasks, children }: DashboardShellProps) {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -130,10 +102,14 @@ export default function DashboardShell({ currentUser: initialUser, tasks: initia
     }
   }, []);
 
+  const handleUpdateTask = useCallback((updatedTask: Task) => {
+    setTasks(prev => prev.map(t => t.id === updatedTask.id ? updatedTask : t));
+  }, []);
+
   // Browser-side Supabase client, used only for signOut() — the one auth
   // operation this client shell still needs. Everything else auth-related
   // (session validation, profile fetch) already happened server-side in
-  // app/page.tsx before this component ever rendered.
+  // the dashboard layout before this component ever rendered.
   const supabase = useMemo(
     () => createBrowserClient(
       process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -148,7 +124,7 @@ export default function DashboardShell({ currentUser: initialUser, tasks: initia
 
   // useState(initialTasks) only reads its initializer on first mount — a
   // parent re-render with a new `tasks` prop (exactly what happens after
-  // createTask()'s revalidatePath('/') causes app/page.tsx to re-fetch and
+  // createTask()'s revalidatePath('/') causes the layout to re-fetch and
   // hand down a fresh array) would otherwise be silently ignored, and a
   // just-created task would never actually appear without a hard refresh.
   // This re-syncs local state whenever the server-fetched prop changes.
@@ -162,7 +138,7 @@ export default function DashboardShell({ currentUser: initialUser, tasks: initia
 
   const handleLogout = async () => {
     // Real sign-out: clears the Supabase session cookie the middleware and
-    // app/page.tsx both check. A full navigation (not just client state)
+    // the dashboard layout both check. A full navigation (not just client state)
     // is required afterward so the edge middleware re-evaluates with no
     // session and redirects to /login — a client-state flip alone (the old
     // mock `setLoggedIn(false)`) would no longer be enough now that a real
@@ -192,7 +168,7 @@ export default function DashboardShell({ currentUser: initialUser, tasks: initia
    * session. A client-supplied actor on an audit trail is exactly the value
    * that must never be believed.
    */
-  const handleAddAuditEntry = async (entry: AuditLogEntry) => {
+  const handleAddAuditEntry = useCallback(async (entry: AuditLogEntry) => {
     const result = await logSystemAction({
       type: entry.type,
       message: entry.message,
@@ -204,7 +180,7 @@ export default function DashboardShell({ currentUser: initialUser, tasks: initia
       return;
     }
     await loadAuditLog();
-  };
+  }, [loadAuditLog]);
 
   const isTier1 = isExecutive(currentUser);
   /**
@@ -214,60 +190,59 @@ export default function DashboardShell({ currentUser: initialUser, tasks: initia
    */
   const isTier2 = tierAsString(currentUser.tier).includes('Tier 2');
 
-  /**
-   * URL is the module source of truth (`?view=`). Invalid or unpermitted
-   * values render as Mission Board on this paint — the forbidden module is
-   * never mounted. A follow-up replace (below) strips the bad param so the
-   * address bar matches, without a history entry and without an error toast.
-   */
-  const requestedView = parseViewParam(searchParams.get('view'));
+  const requestedView = viewFromPathname(pathname);
   const currentView: ViewId = isViewPermitted(requestedView, isTier1, isTier2)
     ? requestedView
     : 'board';
 
-  const writeViewParam = useCallback((view: ViewId, mode: 'push' | 'replace') => {
-    const params = new URLSearchParams(searchParams.toString());
-    if (view === 'board') params.delete('view');
-    else params.set('view', view);
-    const qs = params.toString();
-    const href = qs ? `${pathname}?${qs}` : pathname;
-    if (mode === 'push') router.push(href, { scroll: false });
-    else router.replace(href, { scroll: false });
-  }, [searchParams, pathname, router]);
-
   const navigateToView = useCallback((view: ViewId) => {
     const next = isViewPermitted(view, isTier1, isTier2) ? view : 'board';
-    const raw = searchParams.get('view');
-    const alreadyThere =
-      next === currentView &&
-      ((next === 'board' && (raw === null || raw === 'board')) || raw === next);
-    if (alreadyThere) return;
-    writeViewParam(next, 'push');
-  }, [isTier1, isTier2, currentView, searchParams, writeViewParam]);
+    if (viewFromPathname(pathname) === next) return;
+    router.push(VIEW_HREF[next], { scroll: false });
+  }, [isTier1, isTier2, pathname, router]);
 
-  // Silent sanitization: forbidden/unknown `?view=` never stays in the bar.
+  // Silent sanitization: forbidden/unknown module paths never stay in the bar.
+  // Legacy `?view=` bookmarks are rewritten onto the real segment.
   useEffect(() => {
-    const raw = searchParams.get('view');
-    if (currentView === 'board') {
-      if (raw === null) return;
-      writeViewParam('board', 'replace');
+    const rawView = searchParams.get('view');
+    if (rawView) {
+      const next = isViewPermitted(parseViewParam(rawView), isTier1, isTier2)
+        ? parseViewParam(rawView)
+        : 'board';
+      const params = new URLSearchParams(searchParams.toString());
+      params.delete('view');
+      const qs = params.toString();
+      router.replace(qs ? `${VIEW_HREF[next]}?${qs}` : VIEW_HREF[next], { scroll: false });
       return;
     }
-    if (raw === currentView) return;
-    writeViewParam(currentView, 'replace');
-  }, [currentView, searchParams, writeViewParam]);
+    if (currentView === requestedView) return;
+    router.replace(VIEW_HREF[currentView], { scroll: false });
+  }, [currentView, requestedView, searchParams, isTier1, isTier2, router]);
 
   useEffect(() => {
     setShowProfile(false);
   }, [currentView]);
 
+  const dashboardValue = useMemo(() => ({
+    currentUser,
+    tasks,
+    setTasks,
+    dark,
+    auditLog,
+    onAddAuditEntry: handleAddAuditEntry,
+    onDeleteTask: handleDeleteTask,
+    onUpdateTask: handleUpdateTask,
+  }), [currentUser, tasks, dark, auditLog, handleAddAuditEntry, handleDeleteTask, handleUpdateTask]);
+
   const shell = dark ? 'bg-bgApp text-zinc-300' : 'bg-slate-50 text-slate-700';
 
   return (
+    <DashboardContext.Provider value={dashboardValue}>
     <div className={`flex h-screen min-w-0 overflow-hidden ${shell}`}>
       <Sidebar
         currentView={currentView}
         setCurrentView={navigateToView}
+        activeHref={`${pathname}${searchParams.toString() ? `?${searchParams.toString()}` : ''}`}
         currentUser={currentUser}
         dark={dark}
         onToggleTheme={() => setDark(d => !d)}
@@ -316,81 +291,7 @@ export default function DashboardShell({ currentUser: initialUser, tasks: initia
             </button>
           </div>
         )}
-        {currentView === 'board' && (
-          /* Suspense is REQUIRED, not defensive. MissionBoard calls
-             useSearchParams() for the project filter, and Next 14 refuses to
-             build a route containing an unsuspended useSearchParams unless the
-             whole route opts out of static rendering — the error is
-             "useSearchParams() should be wrapped in a suspense boundary",
-             raised at build time, not runtime.
-     
-             This route is already dynamic (app/page.tsx reads cookies), so the
-             build passes either way today. The boundary is here so that stays
-             true if the page is ever made static: without it, that change
-             would fail the build in a file that has nothing to do with search
-             params.
-     
-             The fallback is deliberately null — the board resolves in the same
-             tick client-side, and a spinner would flash on every mount. */
-          <Suspense fallback={null}>
-          <MissionBoard
-            currentUser={currentUser}
-            tasks={tasks}
-            setTasks={fn => setTasks(fn)}
-            dark={dark}
-            auditLog={auditLog}
-            onAddAuditEntry={handleAddAuditEntry}
-            onDeleteTask={handleDeleteTask}
-          />
-          </Suspense>
-        )}
-        {currentView === 'ops' && (
-          <DepartmentOps
-            currentUser={currentUser}
-            tasks={tasks}
-            dark={dark}
-            onUpdateTask={updatedTask => setTasks(prev => prev.map(t => t.id === updatedTask.id ? updatedTask : t))}
-            onDeleteTask={handleDeleteTask}
-          />
-        )}
-        {currentView === 'armory' && <Armory dark={dark} currentUser={currentUser} />}
-        {currentView === 'timeline' && (
-          <TimelineCalendar currentUser={currentUser} tasks={tasks} setTasks={fn => setTasks(fn)} dark={dark} />
-        )}
-        {currentView === 'messages' && (
-          <MessagesView
-            user={currentUser}
-            dark={dark}
-            tasks={tasks}
-          />
-        )}
-        {currentView === 'vault' && isTier1 && (
-          <ExecutiveVault
-            currentUser={currentUser}
-            dark={dark}
-            auditLog={auditLog}
-            tasks={tasks}
-            onUpdateTask={updatedTask => setTasks(prev => prev.map(t => t.id === updatedTask.id ? updatedTask : t))}
-            onDeleteTask={handleDeleteTask}
-          />
-        )}
-        {currentView === 'recorder' && isTier1 && (
-          <OperationsLog currentUser={currentUser} dark={dark} />
-        )}
-        {/* AUDIT FIX (gating asymmetry): this mounted on currentView alone,
-            while 'vault' next to it required isTier1. Now that the Financial
-            Ledger is Tier 1 only in Sidebar.tsx and behind tier-1 RLS, a
-            Tier 2/3 user could still force currentView='finance' via client
-            state and mount the module — the same L2 ghost door already
-            closed for the Vault. The useEffect above redirects them out. */}
-        {/* DP-FIND-91 — mount gate widened to match the Sidebar and the RLS
-            policy. Tier 3 still cannot reach it (isTier3 is filtered out of
-            the nav and redirected by the effect above); Tier 2 now sees their
-            own department's ledger, which is exactly what
-            financials_select_scoped returns them. */}
-        {currentView === 'finance' && (isTier1 || isTier2) && (
-          <FinancialLedger currentUser={currentUser} dark={dark} />
-        )}
+        {isViewPermitted(requestedView, isTier1, isTier2) ? children : null}
       </main>
 
       {showProfile && (
@@ -406,5 +307,6 @@ export default function DashboardShell({ currentUser: initialUser, tasks: initia
           root so it's reachable from any view. */}
       <CommandPalette currentUser={currentUser} dark={dark} onNavigate={navigateToView} />
     </div>
+    </DashboardContext.Provider>
   );
 }
