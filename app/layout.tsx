@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import PresenceProvider from "../components/providers/PresenceProvider";
+import ThemeScript from "../components/ThemeScript";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -13,7 +14,10 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" className="dark">
+    <html lang="en" className="dark" suppressHydrationWarning>
+      <head>
+        <ThemeScript />
+      </head>
       <body className="antialiased">
         <PresenceProvider>{children}</PresenceProvider>
       </body>

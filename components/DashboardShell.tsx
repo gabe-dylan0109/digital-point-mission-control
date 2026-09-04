@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useMemo, useCallback, type ReactNode } from 'react';
+import { useState, useEffect, useLayoutEffect, useMemo, useCallback, type ReactNode } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { createBrowserClient } from '@supabase/ssr';
 import type { User, Task, ViewId } from '../lib/types';
@@ -9,6 +9,7 @@ import { fetchAuditLogs, logSystemAction } from '../app/actions/audit.actions';
 import { deleteTask } from '../app/actions/task.actions';
 import { isViewPermitted, parseViewParam, VIEW_HREF, viewFromPathname } from '../lib/view-routes';
 import { DashboardContext } from './dashboard-context';
+import { applyThemeClass, readStoredTheme, writeStoredTheme } from '../lib/theme';
 
 import Sidebar from './Sidebar';
 import ProfileModal from './ProfileModal';
@@ -72,7 +73,12 @@ export default function DashboardShell({ currentUser: initialUser, tasks: initia
   // Action, never pushed locally. This replaces a useState array that made
   // telemetry look recorded while it lived in one browser tab.
   const [auditLog, setAuditLog] = useState<AuditLogEntry[]>([]);
+  // SSR and first hydrate always use dark so markup matches
+  // `<html className="dark">`. The stored preference is applied in
+  // useLayoutEffect (before paint) — never in the initializer, which would
+  // disagree with the server and throw a hydration mismatch.
   const [dark, setDark] = useState(true);
+  const [themeHydrated, setThemeHydrated] = useState(false);
   const [showProfile, setShowProfile] = useState(false);
   const [taskDeleteError, setTaskDeleteError] = useState<string | null>(null);
 
@@ -118,9 +124,28 @@ export default function DashboardShell({ currentUser: initialUser, tasks: initia
     []
   );
 
+  useLayoutEffect(() => {
+    const stored = readStoredTheme();
+    const isDark = stored !== 'light';
+    setDark(isDark);
+    applyThemeClass(isDark);
+    setThemeHydrated(true);
+  }, []);
+
   useEffect(() => {
-    document.documentElement.classList.toggle('dark', dark);
-  }, [dark]);
+    if (!themeHydrated) return;
+    applyThemeClass(dark);
+    writeStoredTheme(dark ? 'dark' : 'light');
+  }, [dark, themeHydrated]);
+
+  const handleToggleTheme = useCallback(() => {
+    setDark(prev => {
+      const next = !prev;
+      writeStoredTheme(next ? 'dark' : 'light');
+      applyThemeClass(next);
+      return next;
+    });
+  }, []);
 
   // useState(initialTasks) only reads its initializer on first mount — a
   // parent re-render with a new `tasks` prop (exactly what happens after
@@ -245,7 +270,7 @@ export default function DashboardShell({ currentUser: initialUser, tasks: initia
         activeHref={`${pathname}${searchParams.toString() ? `?${searchParams.toString()}` : ''}`}
         currentUser={currentUser}
         dark={dark}
-        onToggleTheme={() => setDark(d => !d)}
+        onToggleTheme={handleToggleTheme}
         onLogout={handleLogout}
         onProfileClick={() => setShowProfile(true)}
         tasks={tasks}
